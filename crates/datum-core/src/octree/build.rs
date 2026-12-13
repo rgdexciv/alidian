@@ -5,7 +5,7 @@ use crate::color;
 use crate::cloud::Points;
 use crate::io::{IoError, PointSource, SourceInfo};
 
-const BATCH: usize = 1 << 16;
+pub(crate) const BATCH: usize = 1 << 16;
 /// Tag for a point that stays in the node being split.
 const KEEP: usize = 8;
 
@@ -41,10 +41,6 @@ struct Work {
 /// Read every point of `src` and index it. `progress` is called with values
 /// rising from 0 to 1.
 pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnMut(f32)) -> Result<Built, IoError> {
-    let grid = opts.grid.clamp(2, 256);
-    let max_leaf = opts.max_leaf.max(1) as usize;
-    let max_depth = opts.max_depth.min(24);
-
     let origin = src.info().anchor.map(|v| if v.is_finite() { v.floor() } else { 0.0 });
     let expected = src.info().count.filter(|n| *n > 0);
     progress(0.0);
@@ -68,20 +64,49 @@ pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnM
     }
 
     let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    for p in &all.pos {
+    grow(&mut lo, &mut hi, &all.pos);
+    let spread = measure(&all);
+    let (root_min, size) = root_cube(lo, hi);
+    let (nodes, chunks) = index(&all, root_min, size, 0, opts, &mut |value| progress(0.5 + 0.5 * value));
+    progress(1.0);
+
+    let tree = Octree { nodes, origin, min: lo, max: hi, spacing: size / grid_of(opts) as f32, total: n as u64, attrs, spread };
+    Ok(Built { tree, chunks, info })
+}
+
+/// The lattice size the options ask for, within what the indexer takes.
+pub(crate) fn grid_of(opts: &BuildOpts) -> u32 {
+    opts.grid.clamp(2, 256)
+}
+
+/// Widen `lo`..`hi` to take in every position.
+pub(crate) fn grow(lo: &mut [f32; 3], hi: &mut [f32; 3], pos: &[[f32; 3]]) {
+    for p in pos {
         for a in 0..3 {
             lo[a] = lo[a].min(p[a]);
             hi[a] = hi[a].max(p[a]);
         }
     }
-    let spread = measure(&all);
-    let extent = (0..3).map(|a| hi[a] - lo[a]).fold(0.0_f32, f32::max);
-    // A cube around the data, a hair larger so points on the far faces are
-    // inside. A single point still gets a cube to live in.
-    let size = if extent > 0.0 { extent * 1.0001 } else { 1.0 };
-    let root_min = [0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5 - size * 0.5);
+}
 
-    let mut nodes = vec![Node { level: 0, min: root_min, size, count: 0, children: [NONE; 8] }];
+/// A cube around the data, a hair larger so points on the far faces are
+/// inside. A single point still gets a cube to live in.
+pub(crate) fn root_cube(lo: [f32; 3], hi: [f32; 3]) -> ([f32; 3], f32) {
+    let extent = (0..3).map(|a| hi[a] - lo[a]).fold(0.0_f32, f32::max);
+    let size = if extent > 0.0 { extent * 1.0001 } else { 1.0 };
+    ([0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5 - size * 0.5), size)
+}
+
+/// Sort `all` into a tree under a cube at depth `level`: every node keeps the
+/// first point in each cell of a lattice over its cube, and the rest go down
+/// to its children. Returns the nodes, root first and every child after its
+/// parent, and the points of each.
+pub(crate) fn index(all: &Points, root_min: [f32; 3], size: f32, level: u8, opts: &BuildOpts, progress: &mut dyn FnMut(f32)) -> (Vec<Node>, Vec<Points>) {
+    let grid = grid_of(opts);
+    let max_leaf = opts.max_leaf.max(1) as usize;
+    let max_depth = opts.max_depth.min(24);
+    let n = all.len();
+    let mut nodes = vec![Node { level, min: root_min, size, count: 0, children: [NONE; 8] }];
     // Where each node's own points start in `order`.
     let mut firsts = vec![0usize];
     let mut order: Vec<u32> = (0..n as u32).collect();
@@ -160,7 +185,7 @@ pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnM
             let start = work.start + starts[octant];
             stack.push(Work { node: child, start, end: start + counts[octant] });
         }
-        progress(0.5 + 0.4 * placed as f32 / n as f32);
+        progress(0.8 * placed as f32 / n.max(1) as f32);
     }
 
     let mut chunks = Vec::with_capacity(nodes.len());
@@ -173,13 +198,10 @@ pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnM
         }
         chunks.push(chunk);
         if k % 256 == 255 {
-            progress((0.9 + 0.1 * (k + 1) as f32 / nodes.len() as f32).min(1.0));
+            progress((0.8 + 0.2 * (k + 1) as f32 / nodes.len() as f32).min(1.0));
         }
     }
-    progress(1.0);
-
-    let tree = Octree { nodes, origin, min: lo, max: hi, spacing: size / grid as f32, total: n as u64, attrs, spread };
-    Ok(Built { tree, chunks, info })
+    (nodes, chunks)
 }
 
 /// The typical heights and intensities of a cloud.
@@ -194,17 +216,28 @@ fn measure(all: &Points) -> Spread {
         for &v in &all.intensity {
             counts[usize::from(v)] += 1;
         }
-        let n = all.intensity.len() as u64;
-        let at = |rank: u64| {
-            let mut seen = 0u64;
-            counts.iter().position(|&c| {
-                seen += u64::from(c);
-                seen > rank
-            })
-        };
-        if let (Some(lo), Some(hi)) = (at(n * 2 / 100), at((n * 98 / 100).min(n - 1))) {
-            spread.intensity = if hi > lo { [lo as f32, hi as f32] } else { [lo as f32 - 0.5, lo as f32 + 0.5] };
+        if let Some(range) = middle_of(&counts) {
+            spread.intensity = range;
         }
     }
     spread
+}
+
+/// The middle 96% of values counted into bins numbered by value: from the
+/// bin holding the 2nd percentile to the one holding the 98th. `None` when
+/// nothing was counted.
+pub(crate) fn middle_of(counts: &[u32]) -> Option<[f32; 2]> {
+    let n: u64 = counts.iter().map(|&c| u64::from(c)).sum();
+    if n == 0 {
+        return None;
+    }
+    let at = |rank: u64| {
+        let mut seen = 0u64;
+        counts.iter().position(|&c| {
+            seen += u64::from(c);
+            seen > rank
+        })
+    };
+    let (lo, hi) = (at(n * 2 / 100)?, at((n * 98 / 100).min(n - 1))?);
+    Some(if hi > lo { [lo as f32, hi as f32] } else { [lo as f32 - 0.5, lo as f32 + 0.5] })
 }

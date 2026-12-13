@@ -5,12 +5,16 @@
 //! twice the density. Drawing a node and all its ancestors therefore shows
 //! that region at the node's density, and no point is stored twice.
 
+mod bucket;
 mod build;
 mod lod;
+mod store;
 
 use crate::cloud::Attrs;
 
+pub use bucket::{build_out_of_core, node_key, plan_buckets, Bucket, OutOfCore, Plan, Slot, Upper, BUCKET_LIMIT, CELL_HARD_LIMIT, COUNT_LEVELS, OUT_OF_CORE_ABOVE};
 pub use build::{build, BuildOpts, Built};
+pub use store::{Blob, ChunkStore, LogStore, MemStore};
 pub use lod::{select, LodView};
 
 /// Marks a missing child.
