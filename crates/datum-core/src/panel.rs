@@ -332,7 +332,11 @@ impl Session {
                     "reading"
                 }
                 JobState::Ready => {
-                    items.push(text(if job.points > 0 { format!("{} points, {}", group_thousands(job.points), job.format) } else { job.format.clone() }, "dim"));
+                    let mut said = if job.points > 0 { format!("{} points, {}", group_thousands(job.points), job.format) } else { job.format.clone() };
+                    if !job.note.is_empty() {
+                        said = format!("{said}, {}", job.note);
+                    }
+                    items.push(text(said, "dim"));
                     "ready"
                 }
                 JobState::Failed => {
@@ -415,6 +419,20 @@ impl Session {
             heading("Drawing"),
             row("Point budget", vec![Widget::Slider { label: "Point budget".into(), value: (self.budget as f64).clamp(500_000.0, 8_000_000.0), min: 500_000.0, max: 8_000_000.0, step: 250_000.0, shown: format!("{millions:.2} M"), run: with("view.budget", json!({}), "points") }]),
             row("Glide between views", vec![toggle("Glide between views", self.motion, run("view.motion", json!({ "on": !self.motion })))]),
+            heading("Files"),
+            row(
+                "Index in parts above",
+                vec![Widget::Slider {
+                    label: "Index in parts above".into(),
+                    value: (self.large_above as f64).clamp(1_000_000.0, 50_000_000.0),
+                    min: 1_000_000.0,
+                    max: 50_000_000.0,
+                    step: 1_000_000.0,
+                    shown: format!("{:.0} M", self.large_above as f64 / 1e6),
+                    run: with("import.large_above", json!({}), "points"),
+                }],
+            ),
+            text("Larger files are sorted in parts kept in this browser's storage, and open at once the next time.", "dim"),
             heading("Layouts"),
         ];
         for name in self.docks.keys() {

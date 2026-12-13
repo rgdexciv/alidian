@@ -52,6 +52,7 @@ static COMMANDS: &[Spec] = &[
     spec("nav.fly", "Steer by flying", "Navigate", &[], true),
     spec("nav.topdown", "Steer like a map", "Navigate", &[], true),
     spec("view.budget", "Set the point budget", "View", &[], false),
+    spec("import.large_above", "Set the size at which files are indexed in parts", "App", &[], false),
     spec("look.point_bigger", "Make points bigger", "Look", &["]"], true),
     spec("look.point_smaller", "Make points smaller", "Look", &["["], true),
     spec("look.round_points", "Round or square points", "Look", &[], true),
@@ -223,6 +224,10 @@ impl Session {
             "nav.orbit" => self.steer(Style::Orbit),
             "nav.fly" => self.steer(Style::Fly),
             "nav.topdown" => self.steer(Style::TopDown),
+            "import.large_above" => {
+                self.large_above = whole(args, "points")?.clamp(crate::settings::LARGE_RANGE.0, crate::settings::LARGE_RANGE.1);
+                self.touch("settings");
+            }
             "view.budget" => {
                 self.budget = whole(args, "points")?.clamp(BUDGET_RANGE.0, BUDGET_RANGE.1);
                 self.touch_all(&["view", "settings"]);

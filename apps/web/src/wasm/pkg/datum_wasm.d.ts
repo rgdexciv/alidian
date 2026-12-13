@@ -38,6 +38,10 @@ export class Engine {
      */
     job_done(job: number, note: string): void;
     job_fail(job: number, message: string): void;
+    /**
+     * Say something about a finished file beside it, such as how it was indexed.
+     */
+    job_note(job: number, note: string): void;
     job_progress(job: number, value: number): void;
     /**
      * The file was read: open it as a scene. Returns the scene's id.
@@ -57,6 +61,10 @@ export class Engine {
      * The text of each label.
      */
     label_texts(): string[];
+    /**
+     * Files with more points than this are indexed in parts.
+     */
+    large_above(): number;
     /**
      * Every measurement as a comma-separated table.
      */
@@ -121,6 +129,11 @@ export class Importer {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * The name this file's index is kept under: its name, size and when it
+     * was last changed, so a changed file is indexed again.
+     */
+    cache_name(): string;
+    /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
      * `Engine.clips_json`.
@@ -132,12 +145,34 @@ export class Importer {
      * The points of one node, as bytes for `Engine.node_load`.
      */
     node(id: number): Uint8Array;
+    /**
+     * How the file was indexed, said beside it when it is ready.
+     */
+    note(): string;
+    /**
+     * Take the file where this file's index is kept. When it holds a
+     * finished index, that is opened and its tree returned, and nothing is
+     * read from the file at all. Otherwise it is emptied for `run_large`.
+     */
+    open_cached(handle: FileSystemSyncAccessHandle): Uint8Array | undefined;
     points(): number;
     /**
-     * Read and index the file, calling `on_progress` with values from 0 to
-     * 1. Returns the tree as bytes for `Engine.scene_open`.
+     * Open the file and decide how to index it: `true` when it has more
+     * points than `large_above` (or than fit in memory) and must be indexed
+     * in parts.
+     */
+    prepare(large_above: number): boolean;
+    /**
+     * Read and index the file in memory, calling `on_progress` with values
+     * from 0 to 1. Returns the tree as bytes for `Engine.scene_open`.
      */
     run(on_progress: Function): Uint8Array;
+    /**
+     * Index a large file in parts. `scratch` is a file for sorting the
+     * points, emptied and closed when done; the index goes to the file given
+     * to `open_cached`, sealed so the next visit opens it at once.
+     */
+    run_large(scratch: FileSystemSyncAccessHandle, on_progress: Function): Uint8Array;
     /**
      * What the reader had to say about the file.
      */
@@ -163,11 +198,13 @@ export interface InitOutput {
     readonly engine_job_begin: (a: number, b: number, c: number) => number;
     readonly engine_job_done: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_fail: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_job_note: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_progress: (a: number, b: number, c: number) => void;
     readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_label_places: (a: number) => [number, number];
     readonly engine_label_texts: (a: number) => [number, number];
+    readonly engine_large_above: (a: number) => number;
     readonly engine_measures_csv: (a: number) => [number, number];
     readonly engine_new: (a: any) => [number, number, number];
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
@@ -185,12 +222,17 @@ export interface InitOutput {
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly importer_cache_name: (a: number) => [number, number];
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly importer_format: (a: number) => [number, number];
     readonly importer_new: (a: any) => number;
     readonly importer_node: (a: number, b: number) => [number, number, number];
+    readonly importer_note: (a: number) => [number, number];
+    readonly importer_open_cached: (a: number, b: any) => [number, number, number];
     readonly importer_points: (a: number) => number;
+    readonly importer_prepare: (a: number, b: number) => [number, number, number];
     readonly importer_run: (a: number, b: any) => [number, number, number];
+    readonly importer_run_large: (a: number, b: any, c: any) => [number, number, number];
     readonly importer_warnings: (a: number) => [number, number];
     readonly start: () => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

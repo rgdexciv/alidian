@@ -113,6 +113,20 @@ impl<B: Blob> LogStore<B> {
     /// The sealed store in `blob`, or `None` when it holds none: never
     /// finished, cut short, or something else entirely.
     pub fn open(mut blob: B) -> Result<Option<LogStore<B>>, IoError> {
+        Ok(Self::sealed(&mut blob)?.map(|(index, end)| LogStore { blob: RefCell::new(blob), end, index }))
+    }
+
+    /// The sealed store in `blob` and `true` when there is one; otherwise a
+    /// new, empty store and `false`.
+    pub fn open_or_create(mut blob: B) -> Result<(LogStore<B>, bool), IoError> {
+        match Self::sealed(&mut blob)? {
+            Some((index, end)) => Ok((LogStore { blob: RefCell::new(blob), end, index }, true)),
+            None => Ok((Self::create(blob)?, false)),
+        }
+    }
+
+    /// The index of a sealed store and where its bytes end, if `blob` holds one.
+    fn sealed(blob: &mut B) -> Result<Option<(HashMap<String, Vec<Piece>>, u64)>, IoError> {
         let len = blob.seek(SeekFrom::End(0)).map_err(io_failed)?;
         if len < FOOTER {
             return Ok(None);
@@ -131,10 +145,7 @@ impl<B: Blob> LogStore<B> {
         let mut raw = vec![0u8; size as usize];
         blob.seek(SeekFrom::Start(at)).map_err(io_failed)?;
         blob.read_exact(&mut raw).map_err(io_failed)?;
-        let Some(index) = parse_index(&raw, at) else {
-            return Ok(None);
-        };
-        Ok(Some(LogStore { blob: RefCell::new(blob), end: len, index }))
+        Ok(parse_index(&raw, at).map(|index| (index, len)))
     }
 
     /// Write the index, so `open` finds everything again.

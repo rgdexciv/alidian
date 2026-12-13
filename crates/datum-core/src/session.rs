@@ -124,6 +124,8 @@ pub struct Session {
     /// What the Keys panel is narrowed to, and the command waiting for a key.
     pub(crate) keys_filter: String,
     pub(crate) capturing: Option<&'static str>,
+    /// Files with more points than this are indexed in parts.
+    pub(crate) large_above: u64,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -201,6 +203,7 @@ impl Session {
             ramp_draft: None,
             keys_filter: String::new(),
             capturing: None,
+            large_above: crate::octree::OUT_OF_CORE_ABOVE,
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),
@@ -388,6 +391,7 @@ impl Session {
             round_points: self.round_points,
             adaptive: self.adaptive,
             budget: self.budget,
+            large_above: self.large_above,
             min_px: self.min_px,
             edl: self.edl,
             theme: self.theme.clone(),
@@ -406,6 +410,7 @@ impl Session {
         self.point_px = settings.point_px;
         self.round_points = settings.round_points;
         self.budget = settings.budget;
+        self.large_above = settings.large_above;
         self.min_px = settings.min_px;
         self.keymap = settings.keymap;
         self.adaptive = settings.adaptive;
@@ -524,6 +529,11 @@ impl Session {
         let ramp = self.ramp_draft.as_ref().or_else(|| ramp::find(&self.ramp, &self.ramps)).or_else(|| ramp::find(ramp::DEFAULT, &[])).map(Ramp::lut).unwrap_or([[128, 128, 128, 255]; 256]);
         let background = if self.theme == "light" { [236.0 / 255.0, 238.0 / 255.0, 241.0 / 255.0] } else { [11.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0] };
         Paint { mode: self.mode, range: [(range[0] - base) as f32, (range[1] - base) as f32], ramp, classes: color::class_colours(), single: self.single, edl: self.edl, background }
+    }
+
+    /// Files with more points than this are indexed in parts.
+    pub fn large_above(&self) -> u64 {
+        self.large_above
     }
 
     pub fn grid_on(&self) -> bool {

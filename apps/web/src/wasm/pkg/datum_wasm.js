@@ -122,6 +122,17 @@ export class Engine {
         wasm.engine_job_fail(this.__wbg_ptr, val2, ptr0, len0);
     }
     /**
+     * Say something about a finished file beside it, such as how it was indexed.
+     * @param {number} job
+     * @param {string} note
+     */
+    job_note(job, note) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(note, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_job_note(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
      * @param {number} job
      * @param {number} value
      */
@@ -210,6 +221,14 @@ export class Engine {
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * Files with more points than this are indexed in parts.
+     * @returns {number}
+     */
+    large_above() {
+        const ret = wasm.engine_large_above(this.__wbg_ptr);
+        return ret;
     }
     /**
      * Every measurement as a comma-separated table.
@@ -468,6 +487,23 @@ export class Importer {
         wasm.__wbg_importer_free(ptr, 0);
     }
     /**
+     * The name this file's index is kept under: its name, size and when it
+     * was last changed, so a changed file is indexed again.
+     * @returns {string}
+     */
+    cache_name() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.importer_cache_name(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
      * `Engine.clips_json`.
@@ -531,6 +567,36 @@ export class Importer {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * How the file was indexed, said beside it when it is ready.
+     * @returns {string}
+     */
+    note() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.importer_note(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Take the file where this file's index is kept. When it holds a
+     * finished index, that is opened and its tree returned, and nothing is
+     * read from the file at all. Otherwise it is emptied for `run_large`.
+     * @param {FileSystemSyncAccessHandle} handle
+     * @returns {Uint8Array | undefined}
+     */
+    open_cached(handle) {
+        const ret = wasm.importer_open_cached(this.__wbg_ptr, handle);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * @returns {number}
      */
     points() {
@@ -538,13 +604,42 @@ export class Importer {
         return ret;
     }
     /**
-     * Read and index the file, calling `on_progress` with values from 0 to
-     * 1. Returns the tree as bytes for `Engine.scene_open`.
+     * Open the file and decide how to index it: `true` when it has more
+     * points than `large_above` (or than fit in memory) and must be indexed
+     * in parts.
+     * @param {number} large_above
+     * @returns {boolean}
+     */
+    prepare(large_above) {
+        const ret = wasm.importer_prepare(this.__wbg_ptr, large_above);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] !== 0;
+    }
+    /**
+     * Read and index the file in memory, calling `on_progress` with values
+     * from 0 to 1. Returns the tree as bytes for `Engine.scene_open`.
      * @param {Function} on_progress
      * @returns {Uint8Array}
      */
     run(on_progress) {
         const ret = wasm.importer_run(this.__wbg_ptr, on_progress);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Index a large file in parts. `scratch` is a file for sorting the
+     * points, emptied and closed when done; the index goes to the file given
+     * to `open_cached`, sealed so the next visit opens it at once.
+     * @param {FileSystemSyncAccessHandle} scratch
+     * @param {Function} on_progress
+     * @returns {Uint8Array}
+     */
+    run_large(scratch, on_progress) {
+        const ret = wasm.importer_run_large(this.__wbg_ptr, scratch, on_progress);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -663,6 +758,9 @@ function __wbg_get_imports() {
         },
         __wbg_clear_ccb3d618da90fea3: function(arg0, arg1) {
             arg0.clear(arg1 >>> 0);
+        },
+        __wbg_close_264222edec0e3164: function(arg0) {
+            arg0.close();
         },
         __wbg_compileShader_11eb6754e9b15970: function(arg0, arg1) {
             arg0.compileShader(arg1);
@@ -807,6 +905,9 @@ function __wbg_get_imports() {
                 wasm.__wbindgen_free(deferred0_0, deferred0_1, 1);
             }
         },
+        __wbg_flush_34f73503687e5840: function() { return handleError(function (arg0) {
+            arg0.flush();
+        }, arguments); },
         __wbg_framebufferTexture2D_2c69ac0ce67faf7d: function(arg0, arg1, arg2, arg3, arg4, arg5) {
             arg0.framebufferTexture2D(arg1 >>> 0, arg2 >>> 0, arg3 >>> 0, arg4, arg5);
         },
@@ -869,6 +970,10 @@ function __wbg_get_imports() {
             const ret = arg0.getShaderParameter(arg1, arg2 >>> 0);
             return ret;
         },
+        __wbg_getSize_c72004a2a12e972a: function() { return handleError(function (arg0) {
+            const ret = arg0.getSize();
+            return ret;
+        }, arguments); },
         __wbg_getSupportedExtensions_f48b337512e8f8ce: function(arg0) {
             const ret = arg0.getSupportedExtensions();
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -897,6 +1002,10 @@ function __wbg_get_imports() {
                 result = false;
             }
             const ret = result;
+            return ret;
+        },
+        __wbg_lastModified_c103c69e6c705fd3: function(arg0) {
+            const ret = arg0.lastModified;
             return ret;
         },
         __wbg_length_186163212ffe79c3: function(arg0) {
@@ -964,6 +1073,10 @@ function __wbg_get_imports() {
         __wbg_readPixels_7c7b54a733248182: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
             arg0.readPixels(arg1, arg2, arg3, arg4, arg5 >>> 0, arg6 >>> 0, arg7);
         }, arguments); },
+        __wbg_read_fd16d549b57ad237: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg0.read(getArrayU8FromWasm0(arg1, arg2), arg3);
+            return ret;
+        }, arguments); },
         __wbg_scissor_17956d9d23dfe025: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.scissor(arg1, arg2, arg3, arg4);
         },
@@ -974,6 +1087,9 @@ function __wbg_get_imports() {
             const ret = Reflect.set(arg0, arg1, arg2);
             return ret;
         }, arguments); },
+        __wbg_set_at_f569a2586a7350aa: function(arg0, arg1) {
+            arg0.at = arg1;
+        },
         __wbg_set_height_ae0610d318c3428c: function(arg0, arg1) {
             arg0.height = arg1 >>> 0;
         },
@@ -1024,6 +1140,9 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_texSubImage2D_a26a8700e734449a: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
             arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
+        }, arguments); },
+        __wbg_truncate_5f8dea9c665ccb45: function() { return handleError(function (arg0, arg1) {
+            arg0.truncate(arg1);
         }, arguments); },
         __wbg_uniform1f_0b36dc15cb2b4991: function(arg0, arg1, arg2) {
             arg0.uniform1f(arg1, arg2);
@@ -1098,6 +1217,10 @@ function __wbg_get_imports() {
             const ret = arg0.width;
             return ret;
         },
+        __wbg_write_d97a1c0a72df2595: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            const ret = arg0.write(getArrayU8FromWasm0(arg1, arg2), arg3);
+            return ret;
+        }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0) {
             // Cast intrinsic for `F64 -> Externref`.
             const ret = arg0;

@@ -4,10 +4,10 @@
 
 import init, { Importer } from "@/wasm/pkg/datum_wasm.js";
 
-export type ToWorker = { type: "open"; file: File } | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string };
+export type ToWorker = { type: "open"; file: File; largeAbove: number } | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string };
 export type FromWorker =
   | { type: "progress"; value: number }
-  | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string }
+  | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string }
   | { type: "node"; id: number; bytes: Uint8Array }
   | { type: "node-error"; id: number; message: string }
   | { type: "export-progress"; job: number; value: number }
@@ -21,14 +21,49 @@ let importer: Importer | null = null;
 
 const send = (message: FromWorker, transfer: Transferable[] = []) => scope.postMessage(message, transfer);
 
+type SyncOpen = { createSyncAccessHandle(options: { mode: string }): Promise<FileSystemSyncAccessHandle> };
+
+/**
+ * A large file is indexed into this site's private storage, which the next
+ * visit opens at once. Rust decides whether the kept index can be used; this
+ * only fetches the storage files it asks for.
+ */
+async function indexLarge(importer: Importer, progress: (value: number) => void): Promise<Uint8Array> {
+  const root = await navigator.storage.getDirectory();
+  const name = importer.cache_name();
+  // Several workers may read one kept index; only the one that builds it writes.
+  const open = async (file: string) => (await root.getFileHandle(file, { create: true }) as unknown as SyncOpen).createSyncAccessHandle({ mode: "readwrite-unsafe" });
+  const kept = importer.open_cached(await open(`${name}.datum`));
+  if (kept) return kept;
+  try {
+    return importer.run_large(await open(`${name}.tmp`), progress);
+  } finally {
+    await root.removeEntry(`${name}.tmp`).catch(() => {});
+    await keepNewest(root, 3);
+  }
+}
+
+/** Keep the newest few indexes; older ones give their room back. Ones in use stay. */
+async function keepNewest(root: FileSystemDirectoryHandle, keep: number) {
+  const kept: Array<[string, number]> = [];
+  for await (const [name, handle] of (root as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+    if (!name.endsWith(".datum") || handle.kind !== "file") continue;
+    const changed = await (handle as FileSystemFileHandle).getFile().then((f) => f.lastModified, () => Date.now());
+    kept.push([name, changed]);
+  }
+  kept.sort((a, b) => b[1] - a[1]);
+  for (const [name] of kept.slice(keep)) await root.removeEntry(name).catch(() => {});
+}
+
 scope.onmessage = async (event: MessageEvent<ToWorker>) => {
   const message = event.data;
   try {
     await ready;
     if (message.type === "open") {
       importer = new Importer(message.file);
-      const tree = importer.run((value: number) => send({ type: "progress", value }));
-      send({ type: "ready", tree, points: importer.points(), warnings: importer.warnings(), format: importer.format() }, [tree.buffer]);
+      const progress = (value: number) => send({ type: "progress", value });
+      const tree = importer.prepare(message.largeAbove) ? await indexLarge(importer, progress) : importer.run(progress);
+      send({ type: "ready", tree, points: importer.points(), warnings: importer.warnings(), format: importer.format(), note: importer.note() }, [tree.buffer]);
     } else if (message.type === "export") {
       if (!importer) throw new Error("No file is open.");
       const job = message.job;

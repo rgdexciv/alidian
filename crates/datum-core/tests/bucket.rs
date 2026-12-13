@@ -230,3 +230,18 @@ fn an_out_of_core_tree_in_a_log_store_opens_again() {
     let total: usize = node_points(&again, &tree).iter().map(Points::len).sum();
     assert_eq!(total, 12_000);
 }
+
+#[test]
+fn open_or_create_reopens_a_sealed_store_and_starts_anything_else_afresh() {
+    let mut store = LogStore::create(Cursor::new(Vec::new())).unwrap();
+    store.put("tree", b"abc").unwrap();
+    store.seal().unwrap();
+    let (again, opened) = LogStore::open_or_create(store.into_inner()).unwrap();
+    assert!(opened);
+    assert_eq!(again.get("tree").unwrap(), b"abc");
+
+    let (fresh, opened) = LogStore::open_or_create(Cursor::new(b"half a build".to_vec())).unwrap();
+    assert!(!opened);
+    assert_eq!(fresh.keys().count(), 0);
+    assert!(fresh.into_inner().into_inner().is_empty(), "the old bytes are gone");
+}

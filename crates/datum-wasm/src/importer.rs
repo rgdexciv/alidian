@@ -1,40 +1,69 @@
 //! Reads a dropped file and indexes it. Runs in a worker with its own copy
 //! of the engine, so a huge or damaged file cannot stall or take down the
 //! view.
+//!
+//! Files up to a size the owner sets are indexed in memory. Larger ones are
+//! indexed in parts kept in this site's private storage; the result is kept
+//! there too, so the same file opens at once the next time.
 
 use crate::jsfile::JsFile;
+use crate::opfs::OpfsFile;
+use datum_core::cloud::Points;
 use datum_core::export::{self, Job};
-use datum_core::io::{self, OpenOpts};
-use datum_core::octree::{self, BuildOpts, Built};
+use datum_core::io::{self, OpenOpts, PointSource};
+use datum_core::octree::{self, build_out_of_core, node_key, BuildOpts, Built, ChunkStore, LogStore, Octree, BUCKET_LIMIT};
 use datum_core::scene;
 use std::io::{Read, Seek, SeekFrom};
 use wasm_bindgen::prelude::*;
+use web_sys::FileSystemSyncAccessHandle;
 
 /// Largest cloud the in-memory indexer takes on. Beyond this the worker
 /// would run out of memory before finishing.
 const MAX_POINTS: u64 = 30_000_000;
+/// Most points written to one exported file; the file is made in memory.
+const MAX_EXPORT: u64 = 30_000_000;
+/// Bytes a point takes at least in the smallest text files, for guessing how
+/// many points a file without a count holds.
+const TEXT_BYTES_PER_POINT: f64 = 24.0;
+
+enum Index {
+    Nothing,
+    Memory(Built),
+    Large { store: LogStore<OpfsFile>, tree: Octree, warnings: Vec<String> },
+}
 
 #[wasm_bindgen]
 pub struct Importer {
     file: web_sys::File,
-    built: Option<Built>,
+    source: Option<Box<dyn PointSource>>,
+    large_above: u64,
+    index: Index,
+    /// The output store of a large file, made fresh and waiting to be filled.
+    cache: Option<LogStore<OpfsFile>>,
     format: &'static str,
+    note: String,
 }
 
 fn fail(message: impl std::fmt::Display) -> JsValue {
     js_sys::Error::new(&message.to_string()).into()
 }
 
+/// What a finished large index keeps beside its tree.
+fn info_json(format: &str, points: u64, warnings: &[String]) -> String {
+    serde_json::json!({ "format": format, "points": points, "warnings": warnings }).to_string()
+}
+
 #[wasm_bindgen]
 impl Importer {
     #[wasm_bindgen(constructor)]
     pub fn new(file: web_sys::File) -> Importer {
-        Importer { file, built: None, format: "" }
+        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new() }
     }
 
-    /// Read and index the file, calling `on_progress` with values from 0 to
-    /// 1. Returns the tree as bytes for `Engine.scene_open`.
-    pub fn run(&mut self, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+    /// Open the file and decide how to index it: `true` when it has more
+    /// points than `large_above` (or than fit in memory) and must be indexed
+    /// in parts.
+    pub fn prepare(&mut self, large_above: f64) -> Result<bool, JsValue> {
         let name = self.file.name();
         let mut file = JsFile::new(self.file.clone()).map_err(|e| fail(format!("The file could not be read: {e}.")))?;
         let mut head = [0u8; 512];
@@ -42,14 +71,86 @@ impl Importer {
         file.seek(SeekFrom::Start(0)).map_err(fail)?;
         let format = io::sniff(&head[..got], &name).ok_or_else(|| fail("This kind of file is not supported. Datum opens LAS, LAZ, PLY, PCD, E57 and text point files (XYZ, TXT, CSV, PTS)."))?;
         self.format = format.name();
+        let source = io::open(Box::new(file), format, &OpenOpts::default()).map_err(fail)?;
+        let count = source.info().count.unwrap_or((self.file.size().max(0.0) / TEXT_BYTES_PER_POINT) as u64);
+        self.large_above = if large_above.is_finite() && large_above >= 1.0 { large_above as u64 } else { u64::MAX };
+        self.source = Some(source);
+        Ok(count > self.large_above.min(MAX_POINTS))
+    }
 
-        let mut source = io::open(Box::new(file), format, &OpenOpts::default()).map_err(fail)?;
-        if let Some(count) = source.info().count.filter(|n| *n > MAX_POINTS) {
-            return Err(fail(format!(
-                "This file holds {count} points. Files over {MAX_POINTS} points need the large-file path, which is not built yet."
-            )));
+    /// The name this file's index is kept under: its name, size and when it
+    /// was last changed, so a changed file is indexed again.
+    pub fn cache_name(&self) -> String {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        let key = format!("{}|{}|{}", self.file.name(), self.file.size(), self.file.last_modified());
+        for byte in key.bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
         }
+        format!("scene-{hash:016x}")
+    }
 
+    /// Take the file where this file's index is kept. When it holds a
+    /// finished index, that is opened and its tree returned, and nothing is
+    /// read from the file at all. Otherwise it is emptied for `run_large`.
+    pub fn open_cached(&mut self, handle: FileSystemSyncAccessHandle) -> Result<Option<js_sys::Uint8Array>, JsValue> {
+        let (store, opened) = LogStore::open_or_create(OpfsFile::new(handle)).map_err(fail)?;
+        if opened {
+            let read = (|| -> Option<(Octree, Vec<u8>, serde_json::Value)> {
+                let bytes = store.get("tree").ok()?;
+                let tree = scene::tree_from_bytes(&bytes).ok()?;
+                let info: serde_json::Value = serde_json::from_slice(&store.get("info").ok()?).ok()?;
+                Some((tree, bytes, info))
+            })();
+            if let Some((tree, bytes, info)) = read {
+                let warnings = info["warnings"].as_array().map(|w| w.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                self.index = Index::Large { store, tree, warnings };
+                self.note = "opened at once: indexed on an earlier visit".into();
+                return Ok(Some(js_sys::Uint8Array::from(&bytes[..])));
+            }
+            // Sealed but not an index this version can use: start again.
+            self.cache = Some(LogStore::create(store.into_inner()).map_err(fail)?);
+            return Ok(None);
+        }
+        self.cache = Some(store);
+        Ok(None)
+    }
+
+    /// Index a large file in parts. `scratch` is a file for sorting the
+    /// points, emptied and closed when done; the index goes to the file given
+    /// to `open_cached`, sealed so the next visit opens it at once.
+    pub fn run_large(&mut self, scratch: FileSystemSyncAccessHandle, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+        let mut out = self.cache.take().ok_or_else(|| fail("The index file was not opened first."))?;
+        let mut source = self.source.take().ok_or_else(|| fail("The file was not opened first."))?;
+        let mut work = LogStore::create(OpfsFile::new(scratch)).map_err(fail)?;
+        let limit = (self.large_above / 10).clamp(1_000, BUCKET_LIMIT);
+        let mut last = -1.0_f32;
+        let mut report = |value: f32| {
+            if value - last >= 0.005 || value >= 1.0 {
+                last = value;
+                let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
+            }
+        };
+        let built = build_out_of_core(&mut *source, &mut work, &mut out, &BuildOpts::default(), limit, &mut report).map_err(fail)?;
+        drop(work);
+        let tree = scene::tree_to_bytes(&built.tree);
+        out.put("tree", &tree).map_err(fail)?;
+        out.put("info", info_json(self.format, built.tree.total, &built.info.warnings).as_bytes()).map_err(fail)?;
+        out.seal().map_err(fail)?;
+        self.index = Index::Large { store: out, tree: built.tree, warnings: built.info.warnings };
+        self.note = "indexed in parts".into();
+        Ok(js_sys::Uint8Array::from(&tree[..]))
+    }
+
+    /// Read and index the file in memory, calling `on_progress` with values
+    /// from 0 to 1. Returns the tree as bytes for `Engine.scene_open`.
+    pub fn run(&mut self, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+        if self.source.is_none() {
+            self.prepare(f64::INFINITY)?;
+        }
+        let mut source = self.source.take().ok_or_else(|| fail("The file was not opened first."))?;
+        if let Some(count) = source.info().count.filter(|n| *n > MAX_POINTS) {
+            return Err(fail(format!("This file holds {count} points, more than fit in memory. Lower \"Index in parts above\" in Settings to index it in parts.")));
+        }
         let mut last = -1.0_f32;
         let mut report = |value: f32| {
             if value - last >= 0.005 || value >= 1.0 {
@@ -60,24 +161,41 @@ impl Importer {
         };
         let built = octree::build(&mut *source, &BuildOpts::default(), &mut report).map_err(fail)?;
         let tree = scene::tree_to_bytes(&built.tree);
-        self.built = Some(built);
+        self.index = Index::Memory(built);
         Ok(js_sys::Uint8Array::from(&tree[..]))
     }
 
     /// The points of one node, as bytes for `Engine.node_load`.
     pub fn node(&self, id: u32) -> Result<js_sys::Uint8Array, JsValue> {
-        let chunk = self.built.as_ref().and_then(|b| b.chunks.get(id as usize)).ok_or_else(|| fail(format!("There is no node {id}.")))?;
-        Ok(js_sys::Uint8Array::from(&scene::encode_node(chunk)[..]))
+        match &self.index {
+            Index::Memory(built) => {
+                let chunk = built.chunks.get(id as usize).ok_or_else(|| fail(format!("There is no node {id}.")))?;
+                Ok(js_sys::Uint8Array::from(&scene::encode_node(chunk)[..]))
+            }
+            Index::Large { store, .. } => Ok(js_sys::Uint8Array::from(&store.get(&node_key(id)).map_err(fail)?[..])),
+            Index::Nothing => Err(fail("No file is open.")),
+        }
     }
 
     /// Write every point that passes the clips as a file of the given kind
     /// ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
     /// `Engine.clips_json`.
     pub fn export(&self, format: &str, clips: &str, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
-        let built = self.built.as_ref().ok_or_else(|| fail("No file is open."))?;
         let format = export::format_named(format).ok_or_else(|| fail(format!("There is no export format \"{format}\".")))?;
         let clips = export::clips_from_json(clips);
-        let job = Job { chunks: &built.chunks, origin: built.tree.origin, attrs: built.tree.attrs, clips: &clips };
+        let gathered: Vec<Points>;
+        let (chunks, tree) = match &self.index {
+            Index::Memory(built) => (&built.chunks[..], &built.tree),
+            Index::Large { store, tree, .. } => {
+                if tree.total > MAX_EXPORT {
+                    return Err(fail(format!("Exports of more than {MAX_EXPORT} points are not possible yet. Clip the cloud to a smaller part and export that.")));
+                }
+                gathered = (0..tree.nodes.len() as u32).map(|id| store.get(&node_key(id)).and_then(|b| scene::decode_node(&b))).collect::<Result<_, _>>().map_err(fail)?;
+                (&gathered[..], tree)
+            }
+            Index::Nothing => return Err(fail("No file is open.")),
+        };
+        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips };
         let mut last = -1.0_f32;
         let mut report = |value: f32| {
             if value - last >= 0.01 || value >= 1.0 {
@@ -91,14 +209,27 @@ impl Importer {
 
     /// What the reader had to say about the file.
     pub fn warnings(&self) -> Vec<String> {
-        self.built.as_ref().map(|b| b.info.warnings.clone()).unwrap_or_default()
+        match &self.index {
+            Index::Memory(built) => built.info.warnings.clone(),
+            Index::Large { warnings, .. } => warnings.clone(),
+            Index::Nothing => Vec::new(),
+        }
     }
 
     pub fn points(&self) -> f64 {
-        self.built.as_ref().map_or(0.0, |b| b.tree.total as f64)
+        match &self.index {
+            Index::Memory(built) => built.tree.total as f64,
+            Index::Large { tree, .. } => tree.total as f64,
+            Index::Nothing => 0.0,
+        }
     }
 
     pub fn format(&self) -> String {
         self.format.to_string()
+    }
+
+    /// How the file was indexed, said beside it when it is ready.
+    pub fn note(&self) -> String {
+        self.note.clone()
     }
 }

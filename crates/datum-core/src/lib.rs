@@ -19,6 +19,7 @@ pub mod panel;
 pub mod pick;
 pub mod ramp;
 pub mod scene;
+pub mod sequence;
 pub mod session;
 pub mod settings;
 pub mod synth;

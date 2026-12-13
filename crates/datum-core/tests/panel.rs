@@ -303,3 +303,28 @@ fn the_settings_panel_keeps_layouts_and_the_point_budget() {
     let view: Value = serde_json::from_str(&s.snapshot("view")).unwrap();
     assert_eq!(view["motion"], true);
 }
+
+#[test]
+fn the_size_at_which_files_are_indexed_in_parts_is_a_setting() {
+    let mut s = Session::new();
+    assert_eq!(s.settings().large_above, datum_core::octree::OUT_OF_CORE_ABOVE);
+    let all = panels(&s);
+    send(&mut s, &find(&all, "settings", "Index in parts above"), json!(5_000_000)).unwrap();
+    assert_eq!(s.settings().large_above, 5_000_000);
+    s.run("import.large_above", &json!({ "points": 3 })).unwrap();
+    assert_eq!(s.settings().large_above, 10_000, "kept to a sensible least");
+    let mut fresh = Session::new();
+    fresh.apply_settings(datum_core::settings::Settings::from_json(&s.settings().to_json()));
+    assert_eq!(fresh.settings().large_above, 10_000, "and kept with the other settings");
+}
+
+#[test]
+fn a_note_on_a_finished_file_shows_with_it() {
+    let mut s = Session::new();
+    let job = s.job_begin("site.laz");
+    s.job_ready(job, 0, 60_000, "LAZ", Vec::new());
+    s.job_note(job, "opened at once: indexed on an earlier visit");
+    let all = panels(&s);
+    let card = widgets(panel(&all, "files")).into_iter().find(|w| w["testid"] == "job").unwrap().clone();
+    assert!(widgets(&card).iter().any(|w| w["text"] == "60,000 points, LAZ, opened at once: indexed on an earlier visit"), "{card}");
+}

@@ -34,6 +34,7 @@ export class Bridge {
         case "ready":
           try {
             scene = engine.job_ready(job, file.name, message.tree, message.points, message.format, message.warnings);
+            if (message.note) engine.job_note(job, message.note);
           } catch {
             // The engine recorded why on the job.
             this.reading.delete(worker);
@@ -79,7 +80,7 @@ export class Bridge {
       }
       stop("Reading stopped unexpectedly. The file may be too large for this device's memory.");
     };
-    worker.postMessage({ type: "open", file } satisfies ToWorker);
+    worker.postMessage({ type: "open", file, largeAbove: engine.large_above() } satisfies ToWorker);
   }
 
   /** Write a scene's points, with the clips that are on, as a file of the given kind. */

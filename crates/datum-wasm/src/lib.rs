@@ -3,6 +3,7 @@
 
 mod importer;
 mod jsfile;
+mod opfs;
 
 use datum_core::gizmo::{self, Overlay};
 use datum_core::nav::{Button, PointerEvent, PointerKind};
@@ -427,6 +428,16 @@ impl Engine {
     /// Every measurement as a comma-separated table.
     pub fn measures_csv(&self) -> String {
         self.session.measures_csv()
+    }
+
+    /// Say something about a finished file beside it, such as how it was indexed.
+    pub fn job_note(&mut self, job: u32, note: &str) {
+        self.session.job_note(job, note);
+    }
+
+    /// Files with more points than this are indexed in parts.
+    pub fn large_above(&self) -> f64 {
+        self.session.large_above() as f64
     }
 
     pub fn job_fail(&mut self, job: u32, message: &str) {

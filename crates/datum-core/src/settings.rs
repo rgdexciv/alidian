@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 pub const POINT_PX_RANGE: (f32, f32) = (1.0, 64.0);
 pub const BUDGET_RANGE: (u64, u64) = (10_000, 50_000_000);
+/// Files with more points than this are indexed in parts, out of memory.
+pub const LARGE_RANGE: (u64, u64) = (10_000, 100_000_000);
 pub const MIN_PX_RANGE: (f32, f32) = (0.0, 2000.0);
 pub const EDL_RANGE: (f32, f32) = (0.0, 3.0);
 /// Ramps a user may keep.
@@ -25,6 +27,8 @@ pub struct Settings {
     pub adaptive: bool,
     /// Points drawn per frame at most.
     pub budget: u64,
+    /// Files with more points than this are indexed in parts.
+    pub large_above: u64,
     /// Parts of the cloud smaller than this on screen are left out.
     pub min_px: f32,
     /// Strength of the depth shading; 0 is off.
@@ -52,6 +56,7 @@ impl Default for Settings {
             round_points: true,
             adaptive: true,
             budget: DEFAULT_BUDGET,
+            large_above: crate::octree::OUT_OF_CORE_ABOVE,
             min_px: 40.0,
             edl: 1.0,
             theme: THEMES[0].to_string(),
@@ -101,6 +106,7 @@ impl Settings {
             round_points: self.round_points,
             adaptive: self.adaptive,
             budget: self.budget.clamp(BUDGET_RANGE.0, BUDGET_RANGE.1),
+            large_above: self.large_above.clamp(LARGE_RANGE.0, LARGE_RANGE.1),
             min_px: clamp_or(self.min_px, MIN_PX_RANGE, defaults.min_px),
             edl: clamp_or(self.edl, EDL_RANGE, defaults.edl),
             theme: if THEMES.contains(&self.theme.as_str()) { self.theme } else { defaults.theme },

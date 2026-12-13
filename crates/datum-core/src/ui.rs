@@ -48,6 +48,8 @@ pub struct Job {
     pub format: String,
     pub warnings: Vec<String>,
     pub message: String,
+    /// Said beside a finished file, such as how it was opened.
+    pub note: String,
 }
 
 /// How well a command matches a search, or `None` when it does not. Every
@@ -212,7 +214,7 @@ impl Session {
     /// A file has started to be read. Returns the job's id.
     pub fn job_begin(&mut self, name: &str) -> u32 {
         self.next_job += 1;
-        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new() });
+        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new(), note: String::new() });
         self.touch("jobs");
         // Whoever opens a file wants to see it being read.
         self.dock.show("files");
@@ -240,6 +242,14 @@ impl Session {
             job.points = points;
             job.format = format.to_string();
             job.warnings = warnings;
+            self.touch("jobs");
+        }
+    }
+
+    /// Say something about a finished file beside it.
+    pub fn job_note(&mut self, id: u32, note: &str) {
+        if let Some(job) = self.job_mut(id) {
+            job.note = note.trim().to_string();
             self.touch("jobs");
         }
     }

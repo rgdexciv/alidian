@@ -1,0 +1,39 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { lasHills } from "./files";
+import { ready, stats } from "./helpers";
+
+type Datum = { run(id: string, args: string): string };
+const run = (page: Page, id: string, args: unknown = null) =>
+  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+
+test("a file over the size limit is indexed in parts, keeps every point, and opens at once the next time", async ({ page }) => {
+  await ready(page);
+  await run(page, "view.motion", { on: false });
+  // Lowered from 20 million so a small file takes the large path.
+  await run(page, "import.large_above", { points: 10_000 });
+  const folder = mkdtempSync(join(tmpdir(), "datum-large-"));
+  const path = join(folder, "site.las");
+  writeFileSync(path, lasHills(60_000));
+
+  await page.getByTestId("file-input").setInputFiles(path);
+  // The card of the file itself, not of its export ("site.las as LAS").
+  const job = page.getByTestId("job").filter({ has: page.getByText("site.las", { exact: true }) });
+  await expect(job).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
+  await expect(job).toContainText("60,000 points, LAS, indexed in parts");
+  await expect.poll(async () => (await stats(page)).points, { timeout: 60_000 }).toBeGreaterThan(5_000);
+
+  // Every point comes back out.
+  const files = page.getByTestId("files-panel");
+  const [download] = await Promise.all([page.waitForEvent("download"), files.getByRole("button", { name: "Export points" }).click()]);
+  const las = readFileSync((await download.path())!);
+  expect(Number(las.readBigUInt64LE(247))).toBe(60_000);
+
+  // The same file again: its index is kept, so nothing is sorted twice.
+  await job.getByRole("button", { name: "Dismiss site.las", exact: true }).click();
+  await page.getByTestId("file-input").setInputFiles(path);
+  await expect(job).toContainText("opened at once", { timeout: 30_000 });
+  await expect.poll(async () => (await stats(page)).total).toBe(120_000);
+});

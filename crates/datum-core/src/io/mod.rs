@@ -5,7 +5,9 @@
 
 #[cfg(feature = "e57")]
 mod e57;
+pub mod kitti;
 pub mod las;
+pub mod nuscenes;
 #[cfg(feature = "laz")]
 mod laz;
 mod lzf;
