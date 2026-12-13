@@ -101,3 +101,30 @@ test("a corner dragged with the edit tool moves, in one step", async ({ page }) 
   expect((await topic<{ preset: string | null }>(page, "view")).preset).toBe("top");
   expect(errors).toEqual([]);
 });
+
+test("the height along a selected line is a chart that reads out on hover and by keys", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { cx, cy } = await hillsFromAbove(page);
+  await page.keyboard.press("l");
+  for (const dx of [-140, 0, 140]) await page.mouse.click(cx + dx, cy + (dx === 0 ? 60 : 0));
+  await page.keyboard.press("Enter");
+
+  const plot = page.getByTestId("draw-panel").getByTestId("plot");
+  await expect(plot).toBeVisible();
+  await expect(plot.locator("figcaption")).toHaveText("Height along Line 1");
+  await expect(plot.locator("circle")).toHaveCount(3);
+  await plot.locator("svg").scrollIntoViewIfNeeded();
+  const box = (await plot.locator("svg").boundingBox())!;
+  await page.mouse.move(box.x + box.width - 14, box.y + box.height / 2);
+  await expect(plot.getByTestId("plot-reading")).toContainText("along, height");
+  await page.mouse.move(box.x - 40, box.y - 40);
+  await expect(plot.getByTestId("plot-reading")).toHaveText("");
+  await plot.locator("svg").focus();
+  await page.keyboard.press("End");
+  const drawn = await topic<Drawn>(page, "draw");
+  const last = drawn.objects[0].points[2][2];
+  await expect(plot.getByTestId("plot-reading")).toContainText(last.toFixed(2));
+  await page.getByTestId("draw-panel").screenshot({ path: test.info().outputPath("draw-panel.png") });
+  expect(errors).toEqual([]);
+});

@@ -5,11 +5,14 @@ use super::tools::ToolKind;
 use super::{geom, Object, Shape};
 use crate::panel::{button, group, row, run, text, toggle, unless, with, Widget};
 use crate::session::Session;
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 use serde_json::{json, Value};
 
 /// At most this many objects or steps are listed by name.
 const LISTED: usize = 200;
+/// A Z strip draws at most this many points, and marks every corner up to `MARKED`.
+const PLOTTED: usize = 1000;
+const MARKED: usize = 50;
 
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
@@ -93,6 +96,21 @@ impl Session {
             ));
         }
 
+        let shaped: Vec<&Object> = d.objects.iter().filter(|o| (d.selected.contains(&o.id) || d.vertices.iter().any(|(id, _)| *id == o.id)) && !matches!(o.shape, Shape::Cuboid { .. })).collect();
+        if let Some(first) = shaped.first() {
+            // The height shown is the first chosen corner's.
+            let shown = d.vertices.iter().next().and_then(|(id, i)| d.objects.get(id)?.shape.points().get(*i).map(|p| p[2])).or_else(|| first.shape.points().first().map(|p| p[2])).unwrap_or(0.0);
+            let mut items = vec![
+                Widget::Number { label: "Height (m)".into(), value: round3(shown), run: with("draw.z_set", json!({}), "z") },
+                button("To the ground", &self.titled("Put the chosen corners on the ground under them", "draw.z_ground"), run("draw.z_ground", Value::Null)),
+                button("Flatten to a plane", "Put the chosen corners on the plane that fits them best", run("draw.flatten", json!({ "plane": true }))),
+            ];
+            if let [one] = shaped[..] {
+                items.extend(self.z_strip(one));
+            }
+            out.push(group("Heights", items));
+        }
+
         if !d.objects.is_empty() {
             let mut items: Vec<Widget> = d
                 .objects
@@ -106,6 +124,32 @@ impl Session {
             out.push(group(format!("Drawn ({})", d.objects.len()), items));
         }
         out
+    }
+
+    /// The height along a line or round a polygon against the distance
+    /// along it in plan, every corner marked.
+    fn z_strip(&self, o: &Object) -> Option<Widget> {
+        let mut points: Vec<DVec3> = o.shape.points().iter().map(|p| DVec3::from(*p)).collect();
+        if matches!(o.shape, Shape::Polygon { .. }) {
+            points.extend(points.first().copied());
+        }
+        if points.len() < 2 {
+            return None;
+        }
+        let (scale, unit) = if self.units.feet { (1.0 / 0.3048, "ft") } else { (1.0, "m") };
+        let mut series: Vec<[f64; 2]> = geom::chainage(&points).iter().zip(&points).map(|(along, p)| [along * scale, p.z * scale]).collect();
+        let corners = series.len();
+        // A long sampled curve is thinned for the chart; its ends stay.
+        let thinned = series.len() > PLOTTED;
+        if let (true, Some(last)) = (thinned, series.last().copied()) {
+            let step = series.len().div_ceil(PLOTTED);
+            series = series.into_iter().step_by(step).collect();
+            if series.last() != Some(&last) {
+                series.push(last);
+            }
+        }
+        let marks = if thinned || corners > MARKED { vec![0, series.len() - 1] } else { (0..series.len()).collect() };
+        Some(Widget::Plot { label: format!("Height along {}", o.name), series, marks, x_label: "Along", y_label: "Height", x_unit: unit, y_unit: unit, decimals: self.units.decimals })
     }
 
     pub(crate) fn history_panel(&self) -> Vec<Widget> {

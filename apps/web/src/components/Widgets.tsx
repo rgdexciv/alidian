@@ -3,6 +3,7 @@
 import { save } from "@/engine/bridge";
 import { run, useStore, useTopic } from "@/engine/store";
 import { chooseFiles, chooseFolder } from "./FileDrop";
+import { Plot, type PlotWidget } from "./Plot";
 
 /** A command with its arguments; `arg` names where a widget's own value goes. */
 interface Run {
@@ -271,6 +272,8 @@ function One({ widget: w }: { widget: Widget }) {
           <Widgets items={w.items ?? []} />
         </div>
       );
+    case "plot":
+      return <Plot w={w as unknown as PlotWidget} />;
     case "action":
       return (
         <button type="button" title={w.title || undefined} aria-label={w.title || undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, false)}`} onClick={() => void act(w.what, (w as { args?: Record<string, unknown> | null }).args ?? null)}>

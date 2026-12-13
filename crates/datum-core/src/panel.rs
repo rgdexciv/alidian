@@ -79,6 +79,9 @@ pub enum Widget {
     /// "picture2" (double size), save the "csv" of measurements, or "export"
     /// a scene (`args` then holds scene, name and format).
     Action { label: String, title: String, what: &'static str, args: Value, disabled: bool, primary: bool },
+    /// A line chart of `series` (x, y pairs in order of x), with the points
+    /// at `marks` drawn as dots.
+    Plot { label: String, series: Vec<[f64; 2]>, marks: Vec<usize>, x_label: &'static str, y_label: &'static str, x_unit: &'static str, y_unit: &'static str, decimals: u8 },
 }
 
 fn heading(text: &str) -> Widget {

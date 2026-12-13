@@ -1146,15 +1146,39 @@ impl Session {
         Ok(())
     }
 
+    /// Put the chosen corners on the ground under them. Corners with no
+    /// points under them keep their height and are named; when none has
+    /// any, nothing changes.
     fn to_ground(&mut self) -> Result<(), String> {
         let chosen: Vec<Object> = self.chosen().into_iter().filter(|o| !matches!(o.shape, Shape::Cuboid { .. })).collect();
-        let places: Vec<DVec3> = chosen.iter().flat_map(|o| self.corners_to_change(o).into_iter().filter_map(|i| o.shape.points().get(i).copied().map(DVec3::from)).collect::<Vec<_>>()).collect();
+        let mut places = Vec::new();
+        let mut names = Vec::new();
+        for o in &chosen {
+            for i in self.corners_to_change(o) {
+                if let Some(p) = o.shape.points().get(i) {
+                    places.push(DVec3::from(*p));
+                    names.push(format!("{} corner {}", o.name, i + 1));
+                }
+            }
+        }
+        if places.is_empty() {
+            return Err("Select a line, a polygon or some corners first.".into());
+        }
         let grounds = self.grounds_at(&places.iter().map(|p| p.truncate()).collect::<Vec<_>>());
+        let bare: Vec<&str> = names.iter().zip(&grounds).filter(|(_, g)| g.is_none()).map(|(n, _)| n.as_str()).collect();
+        let named = |list: &[&str]| match list.len() {
+            0..=3 => list.join(", "),
+            n => format!("{} and {} more", list[..3].join(", "), n - 3),
+        };
+        if bare.len() == places.len() {
+            return Err(format!("There are no points under {}, so no height was changed.", named(&bare)));
+        }
+        let said = (!bare.is_empty()).then(|| format!("No points under {}, so it kept its height.", named(&bare)));
         let lookup: Vec<(DVec3, Option<f64>)> = places.into_iter().zip(grounds).collect();
         let height = move |p: DVec3| lookup.iter().find(|(q, _)| *q == p).and_then(|(_, z)| *z);
-        let missed = self.set_heights("Height to ground", &height)?;
-        if missed > 0 {
-            self.say(&format!("{missed} corners have no points under them and kept their height."));
+        self.set_heights("Height to ground", &height)?;
+        if let Some(message) = said {
+            self.say(&message);
         }
         Ok(())
     }
