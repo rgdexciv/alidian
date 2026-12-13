@@ -108,6 +108,32 @@ async function tour(browser, theme) {
   await run(page, "layout.show_history");
   await settle(page);
   await shoot(page, theme, "08-history");
+
+  // A car labelled with the box tool, its form in the Attributes panel.
+  await run(page, "label.pick", { id: "car" });
+  await run(page, "draw.cuboid");
+  for (const [dx, dy] of [[120, -140], [200, -140], [200, -100]]) await page.mouse.click(cx + dx, cy + dy);
+  await run(page, "layout.show_labels");
+  await run(page, "layout.show_attributes");
+  await settle(page);
+  await shoot(page, theme, "09-labels");
+
+  // Ground painted with the box brush, in the Label colours.
+  await run(page, "label.pick", { id: "ground" });
+  await run(page, "color.mode", { mode: "label" });
+  await run(page, "seg.box");
+  await page.mouse.move(cx - 300, cy + 60);
+  await page.mouse.down();
+  await page.mouse.move(cx - 40, cy + 220, { steps: 8 });
+  await page.mouse.up();
+  await settle(page);
+  await shoot(page, theme, "10-painting");
+
+  // What validation finds, and the label files the Files panel offers.
+  await run(page, "layout.show_validation");
+  await run(page, "layout.show_files");
+  await settle(page);
+  await shoot(page, theme, "11-validation-and-files");
   await page.close();
 }
 

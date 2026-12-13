@@ -3,7 +3,7 @@
 use super::session::{corners, sides};
 use super::tools::ToolKind;
 use super::{geom, Object, Shape};
-use crate::panel::{button, group, row, run, text, toggle, unless, with, Widget};
+use crate::panel::{button, group, labelled, row, run, text, toggle, unless, with, Widget};
 use crate::session::Session;
 use glam::{DVec2, DVec3};
 use serde_json::{json, Value};
@@ -67,11 +67,11 @@ impl Session {
 
         let chosen: Vec<&Object> = d.objects.iter().filter(|o| d.selected.contains(&o.id)).collect();
         if let [one] = chosen[..] {
-            let mut items = vec![Widget::Field { label: "Name".into(), value: one.name.clone(), placeholder: String::new(), live: false, run: with("draw.rename", json!({ "id": one.id.0 }), "name") }];
+            let mut items = vec![labelled(Widget::Field { label: "Name".into(), value: one.name.clone(), placeholder: String::new(), live: false, run: with("draw.rename", json!({ "id": one.id.0 }), "name") })];
             items.push(Widget::Pairs { rows: self.object_facts(one) });
             if let Shape::Cuboid { size, yaw, .. } = one.shape {
                 for (label, field, value) in [("Length (m)", "size_x", size[0]), ("Width (m)", "size_y", size[1]), ("Height (m)", "size_z", size[2]), ("Heading (degrees)", "yaw", yaw.to_degrees())] {
-                    items.push(Widget::Number { label: label.into(), value: round3(value), run: with("draw.update", json!({ "id": one.id.0 }), field) });
+                    items.push(labelled(Widget::Number { label: label.into(), value: round3(value), run: with("draw.update", json!({ "id": one.id.0 }), field) }));
                 }
             }
             out.push(group("Selected", items));
@@ -90,7 +90,7 @@ impl Session {
             out.push(group(
                 "Offset",
                 vec![
-                    Widget::Number { label: "Offset distance (m)".into(), value: d.offset, run: with("draw.offset_distance", json!({}), "m") },
+                    row("Distance (m)", vec![Widget::Number { label: "Offset distance (m)".into(), value: d.offset, run: with("draw.offset_distance", json!({}), "m") }]),
                     button("Offset", &self.titled("Make a parallel copy this far away: positive grows a polygon, and goes to the left of the way a line runs", "draw.offset"), run("draw.offset", Value::Null)),
                 ],
             ));

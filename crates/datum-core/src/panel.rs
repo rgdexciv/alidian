@@ -120,6 +120,15 @@ pub(crate) fn action(label: &str, what: &'static str, args: Value, primary: bool
     Widget::Action { label: label.to_string(), title: String::new(), what, args, disabled: false, primary }
 }
 
+/// A widget that holds a value, with its label shown beside it in a row.
+pub(crate) fn labelled(widget: Widget) -> Widget {
+    let label = match &widget {
+        Widget::Number { label, .. } | Widget::Select { label, .. } | Widget::Field { label, .. } | Widget::Color { label, .. } => label.clone(),
+        _ => return widget,
+    };
+    Widget::Row { label, items: vec![widget] }
+}
+
 pub(crate) fn row(label: &str, items: Vec<Widget>) -> Widget {
     Widget::Row { label: label.to_string(), items }
 }
@@ -267,8 +276,8 @@ impl Session {
                 out.push(group(
                     "Range",
                     vec![
-                        Widget::Number { label: "Range from".into(), value: range[0], run: with("color.range", json!({ "max": range[1] }), "min") },
-                        Widget::Number { label: "Range to".into(), value: range[1], run: with("color.range", json!({ "min": range[0] }), "max") },
+                        row("From", vec![Widget::Number { label: "Range from".into(), value: range[0], run: with("color.range", json!({ "max": range[1] }), "min") }]),
+                        row("To", vec![Widget::Number { label: "Range to".into(), value: range[1], run: with("color.range", json!({ "min": range[0] }), "max") }]),
                         unless(button("Auto", "", run("color.range_auto", Value::Null)), auto),
                     ],
                 ));
@@ -388,7 +397,7 @@ impl Session {
         if let Some((scene, name)) = scenes.iter().find(|(id, _)| *id == self.export_scene).or(scenes.first()).cloned() {
             out.push(heading("Export"));
             if scenes.len() > 1 {
-                out.push(Widget::Select { label: "Scene to export".into(), value: name.clone(), options: scenes.iter().map(|(_, n)| n.clone()).collect(), run: with("export.scene", json!({}), "name") });
+                out.push(labelled(Widget::Select { label: "Scene to export".into(), value: name.clone(), options: scenes.iter().map(|(_, n)| n.clone()).collect(), run: with("export.scene", json!({}), "name") }));
             }
             let formats = [("las", "LAS"), ("ply", "PLY"), ("pcd", "PCD"), ("xyz", "Text")];
             out.push(Widget::Choice { label: "File format".into(), columns: 4, options: formats.iter().map(|(id, label)| option(label, "", self.export_format == *id, run("export.format", json!({ "format": id })))).collect() });

@@ -181,6 +181,12 @@ pub fn widget(panel: &Value, label: &str) -> Option<Value> {
     fn walk(items: &Value, label: &str) -> Option<Value> {
         for w in items.as_array()? {
             if w["label"] == label || w["text"] == label || w["title"] == label {
+                // A row shows the label of the field inside it: the field is what is wanted.
+                if w["w"] == "row" {
+                    if let Some(inner) = w["items"].as_array().and_then(|items| items.iter().find(|i| i["label"] == label)) {
+                        return Some(inner.clone());
+                    }
+                }
                 return Some(w.clone());
             }
             if let Some(found) = walk(&w["items"], label) {

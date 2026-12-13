@@ -4,7 +4,7 @@
 use super::{parse_colour, AttrKind, AttrSpec, Geometry, LabelClass, LineStyle, Taxonomy};
 use crate::draw::tools::ToolKind;
 use crate::draw::{Link, Object, ObjectId, Shape};
-use crate::panel::{button, group, heading, option, row, run, text, unless, with, Widget};
+use crate::panel::{button, group, heading, labelled, option, row, run, text, unless, with, Widget};
 use crate::session::Session;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -687,7 +687,7 @@ impl Session {
                 label.push_str(" (this frame)");
             }
             let set = with("attr.set", json!({ "key": spec.key }), "value");
-            out.push(match &spec.kind {
+            out.push(labelled(match &spec.kind {
                 AttrKind::Choice { options } => {
                     let value = common.as_ref().and_then(Value::as_str).unwrap_or("").to_string();
                     let mut shown = Vec::with_capacity(options.len() + 1);
@@ -705,7 +705,7 @@ impl Session {
                     let on = common.as_ref().and_then(Value::as_bool).unwrap_or(false);
                     Widget::Check { label: if mixed { format!("{label} (several)") } else { label }, on, run: run("attr.set", json!({ "key": spec.key, "value": !on })) }
                 }
-            });
+            }));
         }
         if class.attrs.is_empty() {
             out.push(text(format!("The {} form has no fields; add them in the Labels panel.", class.name), "dim"));
@@ -796,9 +796,9 @@ impl Session {
         }
         let r = &self.labels.rules;
         let mut rules: Vec<Widget> = Rule::ALL.iter().map(|rule| Widget::Check { label: rule.title().into(), on: r.is_on(*rule), run: run("validation.rule", json!({ "rule": rule, "on": !r.is_on(*rule) })) }).collect();
-        rules.push(Widget::Number { label: "Spike height (m)".into(), value: r.z_spike_m, run: with("validation.setting", json!({ "name": "z_spike_m" }), "value") });
-        rules.push(Widget::Number { label: "Repeated within (mm)".into(), value: r.duplicate_mm, run: with("validation.setting", json!({ "name": "duplicate_mm" }), "value") });
-        rules.push(Widget::Number { label: "Key frames at most (apart)".into(), value: r.track_gap_frames as f64, run: with("validation.setting", json!({ "name": "track_gap_frames" }), "value") });
+        rules.push(labelled(Widget::Number { label: "Spike height (m)".into(), value: r.z_spike_m, run: with("validation.setting", json!({ "name": "z_spike_m" }), "value") }));
+        rules.push(labelled(Widget::Number { label: "Repeated within (mm)".into(), value: r.duplicate_mm, run: with("validation.setting", json!({ "name": "duplicate_mm" }), "value") }));
+        rules.push(labelled(Widget::Number { label: "Key frames at most (apart)".into(), value: r.track_gap_frames as f64, run: with("validation.setting", json!({ "name": "track_gap_frames" }), "value") }));
         out.push(group("Rules", rules));
         out
     }
@@ -839,15 +839,15 @@ impl Session {
         if let Some(c) = l.editing.as_deref().and_then(|id| l.taxonomy.find(id)) {
             let at = |field: &str| json!({ "id": c.id, "field": field });
             let mut items = vec![
-                Widget::Field { label: "Label name".into(), value: c.name.clone(), placeholder: String::new(), live: false, run: with("label.class_set", at("name"), "value") },
-                Widget::Color { label: "Label colour".into(), rgb: c.color, run: with("label.class_set", at("color"), "value") },
-                Widget::Select { label: "Line".into(), value: if c.style == LineStyle::Dashed { "dashed" } else { "solid" }.into(), options: vec!["solid".into(), "dashed".into()], run: with("label.class_set", at("style"), "value") },
+                labelled(Widget::Field { label: "Label name".into(), value: c.name.clone(), placeholder: String::new(), live: false, run: with("label.class_set", at("name"), "value") }),
+                labelled(Widget::Color { label: "Label colour".into(), rgb: c.color, run: with("label.class_set", at("color"), "value") }),
+                labelled(Widget::Select { label: "Line".into(), value: if c.style == LineStyle::Dashed { "dashed" } else { "solid" }.into(), options: vec!["solid".into(), "dashed".into()], run: with("label.class_set", at("style"), "value") }),
             ];
             if c.geometry == Geometry::Box {
                 let size = c.size.unwrap_or([[0.0, 100.0]; 3]);
                 for (k, axis) in ["length", "width", "height"].iter().enumerate() {
                     for (e, end) in ["min", "max"].iter().enumerate() {
-                        items.push(Widget::Number { label: format!("{} {} (m)", if e == 0 { "Least" } else { "Most" }, axis), value: size[k][e], run: with("label.class_set", at(&format!("size_{axis}_{end}")), "value") });
+                        items.push(labelled(Widget::Number { label: format!("{} {} (m)", if e == 0 { "Least" } else { "Most" }, axis), value: size[k][e], run: with("label.class_set", at(&format!("size_{axis}_{end}")), "value") }));
                     }
                 }
             }
@@ -856,15 +856,15 @@ impl Session {
             for spec in &c.attrs {
                 let at = |field: &str| json!({ "key": spec.key, "field": field });
                 let mut form = vec![
-                    Widget::Field { label: "Field name".into(), value: spec.name.clone(), placeholder: String::new(), live: false, run: with("attr.spec_set", at("name"), "value") },
+                    labelled(Widget::Field { label: "Field name".into(), value: spec.name.clone(), placeholder: String::new(), live: false, run: with("attr.spec_set", at("name"), "value") }),
                     Widget::Check { label: "Required".into(), on: spec.required, run: run("attr.spec_set", json!({ "key": spec.key, "field": "required", "value": !spec.required })) },
                     Widget::Check { label: "Per frame".into(), on: spec.per_frame, run: run("attr.spec_set", json!({ "key": spec.key, "field": "per_frame", "value": !spec.per_frame })) },
                 ];
                 match &spec.kind {
                     AttrKind::Choice { options } => form.push(Widget::Field { label: "Choices".into(), value: options.join(", "), placeholder: "One, two, three".into(), live: false, run: with("attr.spec_set", at("options"), "value") }),
                     AttrKind::Number { min, max, unit } => {
-                        form.push(Widget::Number { label: "Least".into(), value: min.unwrap_or(0.0), run: with("attr.spec_set", at("min"), "value") });
-                        form.push(Widget::Number { label: "Most".into(), value: max.unwrap_or(0.0), run: with("attr.spec_set", at("max"), "value") });
+                        form.push(labelled(Widget::Number { label: "Least".into(), value: min.unwrap_or(0.0), run: with("attr.spec_set", at("min"), "value") }));
+                        form.push(labelled(Widget::Number { label: "Most".into(), value: max.unwrap_or(0.0), run: with("attr.spec_set", at("max"), "value") }));
                         form.push(Widget::Field { label: "Unit".into(), value: unit.clone(), placeholder: "m/s".into(), live: false, run: with("attr.spec_set", at("unit"), "value") });
                     }
                     AttrKind::Text | AttrKind::Flag => {}

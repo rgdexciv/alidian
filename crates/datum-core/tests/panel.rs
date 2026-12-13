@@ -398,3 +398,34 @@ fn third_party_notices_are_one_click_away_in_settings() {
     let notices = find(&all, "settings", "Third-party notices");
     assert_eq!((notices["w"].as_str(), notices["what"].as_str()), (Some("action"), Some("notices")));
 }
+
+/// Widgets that hold a value and are not inside a row, which would show
+/// their label beside them. A field with a hint inside it (a search box)
+/// needs no label of its own.
+fn unlabelled(widget: &Value, in_row: bool, out: &mut Vec<String>) {
+    let kind = widget["w"].as_str().unwrap_or("");
+    let needs = matches!(kind, "number" | "select" | "color") || (kind == "field" && widget["placeholder"].as_str().unwrap_or("").is_empty());
+    if needs && !in_row {
+        out.push(format!("{kind} {}", widget["label"]));
+    }
+    for key in ["items", "widgets"] {
+        if let Some(children) = widget.get(key).and_then(Value::as_array) {
+            children.iter().for_each(|c| unlabelled(c, kind == "row", out));
+        }
+    }
+}
+
+#[test]
+fn every_value_widget_shows_its_label() {
+    let mut s = session();
+    // A labelled box chosen and its label's form open, so the Draw,
+    // Attributes, Labels and Validation panels show their fields.
+    s.run("label.pick", &json!({ "id": "car" })).unwrap();
+    s.place_box([10.0, 10.0, 1.0], [4.0, 1.8, 1.5], 0.0).unwrap();
+    s.run("label.edit", &json!({ "id": "car" })).unwrap();
+    let mut out = Vec::new();
+    for p in panels(&s).as_array().unwrap() {
+        unlabelled(p, false, &mut out);
+    }
+    assert!(out.is_empty(), "shown without their labels: {out:#?}");
+}
