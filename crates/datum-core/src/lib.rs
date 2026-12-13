@@ -30,6 +30,7 @@ pub mod tool;
 pub mod toolbar;
 pub mod ui;
 pub mod views;
+pub mod workflow;
 pub mod zip;
 
 /// Version of the engine, shown in the page corner.
