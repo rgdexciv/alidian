@@ -13,7 +13,11 @@ pub struct OpfsFile {
 }
 
 fn refused(e: JsValue) -> Error {
-    let said = js_sys::Error::from(e).message();
+    let said = String::from(js_sys::Error::from(e).message());
+    let lower = said.to_lowercase();
+    if lower.contains("space") || lower.contains("quota") {
+        return Error::other("this browser gives Datum too little storage to index the file in parts. A private window gives very little: open Datum in a normal window, or free some disk space");
+    }
     Error::other(format!("the browser's storage refused: {said}"))
 }
 

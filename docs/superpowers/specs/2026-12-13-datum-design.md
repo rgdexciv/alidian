@@ -188,6 +188,17 @@ Visual identity: its own, dark-first, dense like a professional instrument, with
 - Build order inside the first build: Core, Drawing, Annotation, Workflow, with a working app and a check-in at the end of each.
 - Live: https://datum-lime.vercel.app (Vercel project `datum`, root `apps/web`).
 
+### Targets, measured (owner laptop, Intel UHD 620, Edge, 2026-12-13)
+
+Measured with `apps/web/tests/measure.mjs` in a normal browser profile; memory is every process of that browser together.
+
+| File | First points on screen | Fully indexed | Browser memory (before / peak / after) | While moving |
+| --- | --- | --- | --- | --- |
+| 4,000,000 points, 0.10 GB LAS (in memory) | 5.5 s | 6.1 s | 624 / 1,066 / 1,065 MB | 60 fps |
+| 38,000,000 points, 0.99 GB LAS (indexed in parts) | 59.1 s (76.1 s on a first run) | 59.8 s | 581 / 855 / 826 MB | 60 fps |
+
+Against the targets in section 6: memory (under about 2.5 GB) and frame rate (30 fps or better) are met. Time to first points (3 s for 1 GB) is not: nothing shows until the index is built, because the build reads the file three times. A coarse preview shown after the first read is the way to close the gap; it is not built yet. In a private window the browser gives a site too little storage to index a 1 GB file in parts; Datum now says so in plain words.
+
 ### Rust share, measured
 
 Product source only: hand-written Rust in `crates/*/src` against TypeScript, TSX and CSS in `apps/web/src`; generated WASM glue, configuration and tests left out.
