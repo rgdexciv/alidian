@@ -41,6 +41,32 @@ pub fn orthographic(half_w: f32, half_h: f32, near: f32, far: f32) -> Mat4 {
     )
 }
 
+/// The six planes that bound what a view can see.
+pub struct Frustum {
+    /// Each plane as (normal, distance); a point is inside when
+    /// `normal . point + distance >= 0` for all six.
+    planes: [Vec4; 6],
+}
+
+impl Frustum {
+    /// From a projection-times-view matrix with OpenGL clip space.
+    pub fn new(view_proj: &Mat4) -> Frustum {
+        let (r0, r1, r2, r3) = (view_proj.row(0), view_proj.row(1), view_proj.row(2), view_proj.row(3));
+        Frustum { planes: [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 + r2, r3 - r2] }
+    }
+
+    /// False only when the cube is certainly out of view.
+    pub fn touches_cube(&self, min: [f32; 3], size: f32) -> bool {
+        self.planes.iter().all(|p| {
+            // The corner of the cube furthest along the plane normal.
+            let x = if p.x >= 0.0 { min[0] + size } else { min[0] };
+            let y = if p.y >= 0.0 { min[1] + size } else { min[1] };
+            let z = if p.z >= 0.0 { min[2] + size } else { min[2] };
+            p.x * x + p.y * y + p.z * z + p.w >= 0.0
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +83,18 @@ mod tests {
         let m = perspective(1.0, 1.5, 0.5, 100.0);
         assert!((m.project_point3(Vec3::new(0.0, 0.0, -0.5)).z + 1.0).abs() < 1e-5);
         assert!((m.project_point3(Vec3::new(0.0, 0.0, -100.0)).z - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn frustum_keeps_what_is_ahead_and_drops_what_is_behind_or_beside() {
+        // Eye at the origin looking along +X.
+        let f = Frustum::new(&(perspective(1.0, 1.0, 0.1, 100.0) * look_to(Vec3::X, Vec3::Z)));
+        assert!(f.touches_cube([10.0, -1.0, -1.0], 2.0), "straight ahead");
+        assert!(!f.touches_cube([-12.0, -1.0, -1.0], 2.0), "behind");
+        assert!(!f.touches_cube([10.0, 50.0, -1.0], 2.0), "far off to the side");
+        assert!(!f.touches_cube([200.0, -1.0, -1.0], 2.0), "past the far plane");
+        assert!(f.touches_cube([-1.0, -1.0, -1.0], 2.0), "around the eye");
+        assert!(f.touches_cube([5.0, -100.0, -100.0], 200.0), "a huge cube the view is inside");
     }
 
     #[test]

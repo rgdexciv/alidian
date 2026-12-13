@@ -9,6 +9,7 @@ pub mod las;
 #[cfg(feature = "laz")]
 mod laz;
 mod lzf;
+mod mem;
 pub mod pcd;
 pub mod ply;
 mod rows;
@@ -18,6 +19,7 @@ use crate::cloud::{Aabb, Attrs, Points};
 use std::fmt;
 use std::io::{Read, Seek, SeekFrom};
 
+pub use mem::MemSource;
 pub use xyz::XyzColumns;
 
 pub trait ReadSeek: Read + Seek {}

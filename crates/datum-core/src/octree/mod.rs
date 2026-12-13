@@ -1,0 +1,47 @@
+//! The spatial index that makes large clouds drawable.
+//!
+//! Every node of the tree holds a thinned-out sample of the points inside its
+//! cube; the points that did not make the sample live in its children, at
+//! twice the density. Drawing a node and all its ancestors therefore shows
+//! that region at the node's density, and no point is stored twice.
+
+mod build;
+mod lod;
+
+use crate::cloud::Attrs;
+
+pub use build::{build, BuildOpts, Built};
+pub use lod::{select, LodView};
+
+/// Marks a missing child.
+pub const NONE: u32 = u32::MAX;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    /// Depth in the tree; the root is 0.
+    pub level: u8,
+    /// Lowest corner of the node's cube, relative to the scene origin.
+    pub min: [f32; 3],
+    /// Side of the cube.
+    pub size: f32,
+    /// Points stored in this node itself.
+    pub count: u32,
+    /// Index of each child in `Octree::nodes`, or `NONE`. Bit 0 of the slot
+    /// number is the upper half in x, bit 1 in y, bit 2 in z.
+    pub children: [u32; 8],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Octree {
+    /// The root is node 0. Empty for an empty cloud.
+    pub nodes: Vec<Node>,
+    /// World position that every stored position is relative to.
+    pub origin: [f64; 3],
+    /// Tight bounds of the points, relative to `origin`.
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    /// Distance between neighbouring points in the root's sample.
+    pub spacing: f32,
+    pub total: u64,
+    pub attrs: Attrs,
+}
