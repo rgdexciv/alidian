@@ -10,7 +10,7 @@ use crate::jsfile::JsFile;
 use crate::opfs::OpfsFile;
 use datum_core::cloud::Points;
 use datum_core::export::{self, Job};
-use datum_core::io::{self, OpenOpts, PointSource};
+use datum_core::io::{self, OpenOpts, PointSource, Vlr};
 use datum_core::octree::{self, build_out_of_core, node_key, BuildOpts, Built, ChunkStore, LogStore, Octree, BUCKET_LIMIT};
 use datum_core::scene;
 use std::io::{Read, Seek, SeekFrom};
@@ -42,6 +42,8 @@ pub struct Importer {
     cache: Option<LogStore<OpfsFile>>,
     format: &'static str,
     note: String,
+    /// The source's coordinate-system records, written back into LAS exports.
+    crs: Vec<Vlr>,
 }
 
 fn fail(message: impl std::fmt::Display) -> JsValue {
@@ -49,15 +51,15 @@ fn fail(message: impl std::fmt::Display) -> JsValue {
 }
 
 /// What a finished large index keeps beside its tree.
-fn info_json(format: &str, points: u64, warnings: &[String]) -> String {
-    serde_json::json!({ "format": format, "points": points, "warnings": warnings }).to_string()
+fn info_json(format: &str, points: u64, warnings: &[String], crs: &[Vlr]) -> String {
+    serde_json::json!({ "format": format, "points": points, "warnings": warnings, "crs": crs }).to_string()
 }
 
 #[wasm_bindgen]
 impl Importer {
     #[wasm_bindgen(constructor)]
     pub fn new(file: web_sys::File) -> Importer {
-        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new() }
+        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new() }
     }
 
     /// Open the file and decide how to index it: `true` when it has more
@@ -103,6 +105,7 @@ impl Importer {
             })();
             if let Some((tree, bytes, info)) = read {
                 let warnings = info["warnings"].as_array().map(|w| w.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                self.crs = serde_json::from_value(info["crs"].clone()).unwrap_or_default();
                 self.index = Index::Large { store, tree, warnings };
                 self.note = "opened at once: indexed on an earlier visit".into();
                 return Ok(Some(js_sys::Uint8Array::from(&bytes[..])));
@@ -134,7 +137,8 @@ impl Importer {
         drop(work);
         let tree = scene::tree_to_bytes(&built.tree);
         out.put("tree", &tree).map_err(fail)?;
-        out.put("info", info_json(self.format, built.tree.total, &built.info.warnings).as_bytes()).map_err(fail)?;
+        out.put("info", info_json(self.format, built.tree.total, &built.info.warnings, &built.info.crs).as_bytes()).map_err(fail)?;
+        self.crs = built.info.crs.clone();
         out.seal().map_err(fail)?;
         self.index = Index::Large { store: out, tree: built.tree, warnings: built.info.warnings };
         self.note = "indexed in parts".into();
@@ -161,6 +165,7 @@ impl Importer {
         };
         let built = octree::build(&mut *source, &BuildOpts::default(), &mut report).map_err(fail)?;
         let tree = scene::tree_to_bytes(&built.tree);
+        self.crs = built.info.crs.clone();
         self.index = Index::Memory(built);
         Ok(js_sys::Uint8Array::from(&tree[..]))
     }
@@ -195,7 +200,7 @@ impl Importer {
             }
             Index::Nothing => return Err(fail("No file is open.")),
         };
-        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips };
+        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips, crs: &self.crs };
         let mut last = -1.0_f32;
         let mut report = |value: f32| {
             if value - last >= 0.01 || value >= 1.0 {
@@ -226,6 +231,11 @@ impl Importer {
 
     pub fn format(&self) -> String {
         self.format.to_string()
+    }
+
+    /// What is said beside a finished export of the given kind.
+    pub fn export_note(&self, format: &str) -> String {
+        export::format_named(format).map_or("saved", export::note).to_string()
     }
 
     /// How the file was indexed, said beside it when it is ready.

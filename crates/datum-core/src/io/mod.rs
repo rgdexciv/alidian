@@ -103,6 +103,16 @@ pub fn sniff(head: &[u8], name: &str) -> Option<Format> {
     }
 }
 
+/// A variable-length record of a LAS file, kept when it says which
+/// coordinate system the cloud is in (user "LASF_Projection").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Vlr {
+    pub user: String,
+    pub record: u16,
+    pub description: String,
+    pub data: Vec<u8>,
+}
+
 /// What a source knows about itself. `warnings` can grow while reading.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceInfo {
@@ -114,6 +124,8 @@ pub struct SourceInfo {
     /// A world coordinate inside the cloud, to choose a scene origin from.
     pub anchor: [f64; 3],
     pub warnings: Vec<String>,
+    /// The records that say which coordinate system the cloud is in.
+    pub crs: Vec<Vlr>,
 }
 
 pub trait PointSource {

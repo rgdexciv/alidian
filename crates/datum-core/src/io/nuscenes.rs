@@ -103,8 +103,10 @@ pub fn open(folder: &dyn Folder) -> Result<Option<Sequence>, IoError> {
     let mut cameras: Vec<Camera> = Vec::new();
     let mut first: Option<(DMat4, i64)> = None;
     let mut token = scene.first_sample_token.as_str();
+    let mut steps = 0usize;
     while let Some(sample) = sample_by.get(token) {
-        if frames.len() > samples.len() {
+        steps += 1;
+        if steps > samples.len() {
             break; // the samples loop back on themselves
         }
         token = sample.next.as_str();

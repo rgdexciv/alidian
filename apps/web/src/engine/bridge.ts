@@ -61,7 +61,7 @@ export class Bridge {
         case "exported": {
           const base = file.name.replace(/\.[^.]+$/, "");
           save(new Blob([message.bytes as BlobPart]), `${base}-export.${message.format}`);
-          engine.job_done(message.job, "saved");
+          engine.job_done(message.job, message.note);
           break;
         }
         case "export-error":

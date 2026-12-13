@@ -16,7 +16,7 @@ impl MemSource {
     /// Points in world coordinates.
     pub fn new(pos: Vec<[f64; 3]>) -> MemSource {
         let anchor = pos.iter().copied().find(|p| p.iter().all(|v| v.is_finite())).unwrap_or([0.0; 3]);
-        let info = SourceInfo { count: Some(pos.len() as u64), bounds: None, attrs: Attrs::default(), anchor, warnings: Vec::new() };
+        let info = SourceInfo { count: Some(pos.len() as u64), bounds: None, attrs: Attrs::default(), anchor, warnings: Vec::new(), crs: Vec::new() };
         MemSource { pos, rgb: Vec::new(), intensity: Vec::new(), class: Vec::new(), next: 0, info }
     }
 

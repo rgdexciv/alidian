@@ -245,3 +245,31 @@ fn open_or_create_reopens_a_sealed_store_and_starts_anything_else_afresh() {
     assert_eq!(fresh.keys().count(), 0);
     assert!(fresh.into_inner().into_inner().is_empty(), "the old bytes are gone");
 }
+
+#[test]
+fn a_sealed_index_whose_pieces_overrun_the_data_is_refused_not_trusted() {
+    let mut store = LogStore::create(Cursor::new(Vec::new())).unwrap();
+    store.put("a", &[7u8; 64]).unwrap();
+    store.seal().unwrap();
+    let mut bytes = store.into_inner().into_inner();
+    // Rewrite the index so key "a" lists its one 64-byte piece a thousand times.
+    let len = bytes.len();
+    let at = u64::from_le_bytes(bytes[len - 16..len - 8].try_into().unwrap()) as usize;
+    let mut index = Vec::new();
+    index.extend_from_slice(&1u32.to_le_bytes());
+    index.extend_from_slice(&1u16.to_le_bytes());
+    index.extend_from_slice(b"a");
+    index.extend_from_slice(&1000u32.to_le_bytes());
+    for _ in 0..1000 {
+        index.extend_from_slice(&0u64.to_le_bytes());
+        index.extend_from_slice(&64u32.to_le_bytes());
+    }
+    bytes.truncate(at);
+    bytes.extend_from_slice(&index);
+    bytes.extend_from_slice(b"DATUMLOG");
+    bytes.extend_from_slice(&(at as u64).to_le_bytes());
+    bytes.extend_from_slice(&(index.len() as u64).to_le_bytes());
+    let opened = LogStore::open(Cursor::new(bytes)).unwrap();
+    let ok = opened.map_or(true, |s| s.get("a").is_err());
+    assert!(ok, "pieces adding up to more than the file holds mean a damaged index");
+}

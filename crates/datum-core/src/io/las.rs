@@ -1,6 +1,6 @@
 //! LAS 1.0 to 1.4, point formats 0 to 10.
 
-use super::{take, Buffered, IoError, PointSource, ReadSeek, SourceInfo};
+use super::{take, Buffered, IoError, PointSource, ReadSeek, SourceInfo, Vlr};
 use crate::cloud::{Aabb, Attrs, Points};
 
 /// Smallest legal record for each point format.
@@ -27,6 +27,7 @@ pub(crate) struct Header {
     pub bounds: Option<Aabb>,
     /// Start of the extended records that may follow the points (LAS 1.4).
     pub evlr_at: u64,
+    pub evlr_count: u32,
 }
 
 pub(crate) fn parse_header(b: &[u8]) -> Result<Header, IoError> {
@@ -61,6 +62,7 @@ pub(crate) fn parse_header(b: &[u8]) -> Result<Header, IoError> {
     let legacy = u64::from(u32::from_le_bytes(take(b, 107)));
     let modern = if minor >= 4 { u64::from_le_bytes(take(b, 247)) } else { 0 };
     let evlr_at = if minor >= 4 { u64::from_le_bytes(take(b, 235)) } else { 0 };
+    let evlr_count = if minor >= 4 { u32::from_le_bytes(take(b, 243)) } else { 0 };
     Ok(Header {
         format,
         compressed: raw_format & 0x80 != 0,
@@ -73,7 +75,61 @@ pub(crate) fn parse_header(b: &[u8]) -> Result<Header, IoError> {
         offset,
         bounds,
         evlr_at,
+        evlr_count,
     })
+}
+
+/// Text from a fixed-width field: up to the first zero byte, trimmed.
+fn field_text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or(&[])).trim().to_string()
+}
+
+/// Read exactly `len` bytes at `at`, or `None` when the file ends first.
+fn read_at(r: &mut Buffered, at: u64, len: usize) -> Result<Option<Vec<u8>>, IoError> {
+    let mut out = vec![0u8; len];
+    r.seek(at)?;
+    Ok((r.read(&mut out)? == len).then_some(out))
+}
+
+/// The records that say which coordinate system the cloud is in, from the
+/// records after the header and, in LAS 1.4, those after the points.
+fn read_crs(r: &mut Buffered, h: &Header, file_len: u64) -> Result<Vec<Vlr>, IoError> {
+    const CRS_USER: &str = "LASF_Projection";
+    const MOST: u64 = 16 << 20;
+    let mut out = Vec::new();
+    let mut at = h.header_size;
+    for _ in 0..h.vlr_count.min(10_000) {
+        let Some(head) = read_at(r, at, 54)?.filter(|_| at + 54 <= h.points_at) else {
+            break;
+        };
+        let len = u64::from(u16::from_le_bytes([head[20], head[21]]));
+        if at + 54 + len > h.points_at {
+            break;
+        }
+        if field_text(&head[2..18]) == CRS_USER {
+            if let Some(data) = read_at(r, at + 54, len as usize)? {
+                out.push(Vlr { user: CRS_USER.into(), record: u16::from_le_bytes([head[18], head[19]]), description: field_text(&head[22..54]), data });
+            }
+        }
+        at += 54 + len;
+    }
+    let mut at = h.evlr_at;
+    for _ in 0..if h.evlr_at > 0 { h.evlr_count.min(10_000) } else { 0 } {
+        let Some(head) = read_at(r, at, 60)? else {
+            break;
+        };
+        let len = u64::from_le_bytes(take(&head, 20));
+        if at.saturating_add(60).saturating_add(len) > file_len {
+            break;
+        }
+        if field_text(&head[2..18]) == CRS_USER && len <= MOST {
+            if let Some(data) = read_at(r, at + 60, len as usize)? {
+                out.push(Vlr { user: CRS_USER.into(), record: u16::from_le_bytes([head[18], head[19]]), description: field_text(&head[28..60]), data });
+            }
+        }
+        at += 60 + len;
+    }
+    Ok(out)
 }
 
 /// Turns raw point records into columns.
@@ -181,9 +237,14 @@ pub fn open(reader: Box<dyn ReadSeek>) -> Result<Box<dyn PointSource>, IoError> 
     let got = r.read(&mut head)?;
     head.truncate(got);
     let h = parse_header(&head)?;
+    let file_len = r.len()?;
+    let crs = read_crs(&mut r, &h, file_len)?;
+    r.seek(got as u64)?;
     let mut decoder = Decoder::new(&h);
     let mut scratch = vec![0u8; h.record_len];
-    let mut anchor = h.bounds.map(|b| b.min);
+    // The origin comes from the points themselves: header bounds are often
+    // stale, zero, or stretched by one stray point.
+    let mut anchor = None;
     let mut warnings = Vec::new();
 
     let (records, total) = if h.compressed {
@@ -228,7 +289,18 @@ pub fn open(reader: Box<dyn ReadSeek>) -> Result<Box<dyn PointSource>, IoError> 
     if decoder.has_rgb() {
         attrs.insert(Attrs::RGB);
     }
-    let info = SourceInfo { count: Some(total), bounds: h.bounds, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings };
+    let mut bounds = h.bounds;
+    if let (Some(b), Some(a)) = (bounds, anchor) {
+        let holds = (0..3).all(|k| {
+            let slack = (b.max[k] - b.min[k]).abs() * 0.01 + 1.0;
+            a[k] >= b.min[k] - slack && a[k] <= b.max[k] + slack
+        });
+        if !holds {
+            warnings.push("The header's bounds do not hold the points, so they were ignored.".into());
+            bounds = None;
+        }
+    }
+    let info = SourceInfo { count: Some(total), bounds, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings, crs };
     Ok(Box::new(LasSource { records, points_at: h.points_at, record_len: h.record_len, decoder, total, next: 0, bad: 0, info, scratch }))
 }
 

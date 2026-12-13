@@ -36,7 +36,7 @@ fn attrs(full: bool) -> Attrs {
 }
 
 fn run(format: Format, chunks: &[Points], full: bool, clips: &[Clip]) -> Vec<u8> {
-    let job = Job { chunks, origin: ORIGIN, attrs: attrs(full), clips };
+    let job = Job { chunks, origin: ORIGIN, attrs: attrs(full), clips, crs: &[] };
     export::export(&job, format, &mut |_| {}).expect("the export writes")
 }
 
@@ -137,7 +137,7 @@ fn export_of_zero_points_writes_a_valid_empty_file() {
 
 #[test]
 fn formats_that_cannot_be_written_say_what_to_use_instead() {
-    let job = Job { chunks: &[], origin: ORIGIN, attrs: Attrs::default(), clips: &[] };
+    let job = Job { chunks: &[], origin: ORIGIN, attrs: Attrs::default(), clips: &[], crs: &[] };
     for format in [Format::Laz, Format::E57] {
         let err = export::export(&job, format, &mut |_| {}).unwrap_err();
         assert!(matches!(&err, IoError::Unsupported(m) if m.contains("LAS")), "{err:?}");
@@ -147,7 +147,7 @@ fn formats_that_cannot_be_written_say_what_to_use_instead() {
 #[test]
 fn progress_rises_to_one() {
     let src = chunks(2000, true);
-    let job = Job { chunks: &src, origin: ORIGIN, attrs: attrs(true), clips: &[] };
+    let job = Job { chunks: &src, origin: ORIGIN, attrs: attrs(true), clips: &[], crs: &[] };
     let mut seen = Vec::new();
     export::export(&job, Format::Ply, &mut |p| seen.push(p)).unwrap();
     assert!(seen.windows(2).all(|w| w[1] >= w[0]));
@@ -177,4 +177,21 @@ fn measurements_as_a_table() {
     assert_eq!(lines[1], "\"Kerb, \"\"north\"\"\",distance,Length,5.000 m,\"0.000 0.000 0.000; 3.000 0.000 4.000\"");
     assert!(lines.iter().any(|l| l.starts_with("Peg,point,X,512000.500,")));
     assert_eq!(export::measures_csv(&[], &Units::default()), "name,kind,value,amount,points\n");
+}
+
+#[test]
+fn las_export_keeps_the_coordinate_system_reserves_its_size_and_reads_back() {
+    use datum_core::io::{self as dio, OpenOpts, Vlr};
+    let wkt = b"PROJCS[\"WGS 84 / UTM zone 51N\"]".to_vec();
+    let crs = vec![Vlr { user: "LASF_Projection".into(), record: 2112, description: "WKT".into(), data: wkt.clone() }];
+    let parts = chunks(100, true);
+    let job = Job { chunks: &parts, origin: ORIGIN, attrs: attrs(true), clips: &[], crs: &crs };
+    let bytes = export::export(&job, Format::Las, &mut |_| {}).unwrap();
+    assert!(bytes.capacity() - bytes.len() < 64, "the file's size was known before writing it");
+    assert_eq!(bytes[6] & 0x10, 0x10, "the WKT bit is set");
+    let src = dio::open(Box::new(std::io::Cursor::new(bytes)), Format::Las, &OpenOpts::default()).unwrap();
+    assert_eq!(src.info().crs, crs);
+    assert_eq!(src.info().count, Some(100));
+    assert!(export::note(Format::Las).contains("GPS time"), "what LAS export does not keep is said");
+    assert_eq!(export::note(Format::Ply), "saved");
 }

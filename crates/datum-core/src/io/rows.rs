@@ -135,7 +135,7 @@ impl<R: RowReader> Rows<R> {
             attrs.insert(Attrs::CLASS);
         }
         let kept_warnings = warnings.len();
-        let info = SourceInfo { count: shape.count, bounds: None, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings };
+        let info = SourceInfo { count: shape.count, bounds: None, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings, crs: Vec::new() };
         Ok(Rows { inner, shape, rgb, intensity, info, row: 0, bad: 0, done: false, kept_warnings })
     }
 

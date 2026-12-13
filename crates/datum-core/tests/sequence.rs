@@ -157,3 +157,15 @@ fn a_folder_without_a_known_recording_is_refused() {
     let empty = MemFolder::new().with("training/velodyne_points/data/readme.txt", b"no sweeps".to_vec());
     assert!(matches!(sequence::open(&empty), Err(IoError::Format(_))));
 }
+
+#[test]
+fn a_sample_chain_that_loops_back_ends_instead_of_hanging() {
+    let folder = MemFolder::new()
+        .with("v1.0-mini/scene.json", r#"[{"token": "s0", "name": "scene-0001", "first_sample_token": "a"}]"#)
+        .with("v1.0-mini/sample.json", r#"[{"token": "a", "timestamp": 1, "next": "b"}, {"token": "b", "timestamp": 2, "next": "a"}]"#)
+        .with("v1.0-mini/sample_data.json", "[]")
+        .with("v1.0-mini/ego_pose.json", "[]")
+        .with("v1.0-mini/calibrated_sensor.json", "[]")
+        .with("v1.0-mini/sensor.json", "[]");
+    assert!(matches!(sequence::open(&folder), Err(IoError::Format(_))));
+}

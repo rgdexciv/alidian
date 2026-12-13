@@ -5,7 +5,7 @@
 
 use crate::clip::{self, Clip};
 use crate::cloud::{Aabb, Attrs, Points};
-use crate::io::{Format, IoError};
+use crate::io::{Format, IoError, Vlr};
 use crate::measure::{Measure, Units};
 
 /// What to write.
@@ -17,6 +17,37 @@ pub struct Job<'a> {
     /// Which attributes the cloud carries.
     pub attrs: Attrs,
     pub clips: &'a [Clip],
+    /// The source's coordinate-system records, written into LAS output.
+    pub crs: &'a [Vlr],
+}
+
+/// What is said beside a finished export: LAS output cannot carry
+/// everything a LAS input may have held.
+pub fn note(format: Format) -> &'static str {
+    match format {
+        Format::Las => "saved; GPS time, point source and scan angle are not kept",
+        _ => "saved",
+    }
+}
+
+/// A LAS record of the coordinate system, as variable-length (`extended`
+/// false, data up to 65,535 bytes) or extended (after the points).
+fn las_record(out: &mut Vec<u8>, vlr: &Vlr, extended: bool) {
+    let field = |text: &str, len: usize| {
+        let mut b = text.as_bytes().to_vec();
+        b.resize(len, 0);
+        b
+    };
+    out.extend_from_slice(&[0, 0]);
+    out.extend(field(&vlr.user, 16));
+    out.extend_from_slice(&vlr.record.to_le_bytes());
+    if extended {
+        out.extend_from_slice(&(vlr.data.len() as u64).to_le_bytes());
+    } else {
+        out.extend_from_slice(&(vlr.data.len() as u16).to_le_bytes());
+    }
+    out.extend(field(&vlr.description, 32));
+    out.extend_from_slice(&vlr.data);
 }
 
 const LAS_HEADER: usize = 375;
@@ -47,10 +78,24 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
         bounds = Aabb { min: job.origin, max: job.origin };
     }
 
+    // Records that fit go after the header; bigger ones after the points.
+    let (short, long): (Vec<&Vlr>, Vec<&Vlr>) = job.crs.iter().partition(|v| v.data.len() <= usize::from(u16::MAX));
+    let short_bytes: usize = short.iter().map(|v| 54 + v.data.len()).sum();
+    let long_bytes: usize = long.iter().map(|v| 60 + v.data.len()).sum();
+    let n = count as usize;
+    let size = match format {
+        Format::Las => LAS_HEADER + short_bytes + n * if rgb { 36 } else { 30 } + long_bytes,
+        Format::Ply | Format::Pcd => 512 + n * (24 + if rgb { 4 } else { 0 } + if intensity { 2 } else { 0 } + usize::from(class)),
+        _ => 64 + n * 48,
+    };
     let mut out: Vec<u8> = Vec::new();
+    out.reserve_exact(size);
     match format {
         Format::Las => {
             out.resize(LAS_HEADER, 0);
+            if job.crs.iter().any(|v| v.record == 2112) {
+                out[6] |= 0x10; // the coordinate system is given as WKT
+            }
             out[0..4].copy_from_slice(b"LASF");
             out[24] = 1;
             out[25] = 4;
@@ -58,7 +103,8 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
                 out[at..at + 5].copy_from_slice(b"Datum");
             }
             out[94..96].copy_from_slice(&(LAS_HEADER as u16).to_le_bytes());
-            out[96..100].copy_from_slice(&(LAS_HEADER as u32).to_le_bytes());
+            out[96..100].copy_from_slice(&((LAS_HEADER + short_bytes) as u32).to_le_bytes());
+            out[100..104].copy_from_slice(&(short.len() as u32).to_le_bytes());
             out[104] = if rgb { 7 } else { 6 };
             out[105..107].copy_from_slice(&(if rgb { 36u16 } else { 30 }).to_le_bytes());
             for axis in 0..3 {
@@ -69,6 +115,10 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
             }
             out[247..255].copy_from_slice(&count.to_le_bytes());
             out[255..263].copy_from_slice(&count.to_le_bytes());
+            out[243..247].copy_from_slice(&(long.len() as u32).to_le_bytes());
+            for vlr in &short {
+                las_record(&mut out, vlr, false);
+            }
         }
         Format::Ply => {
             let mut header = format!("ply\nformat binary_little_endian 1.0\ncomment written by Datum\nelement vertex {count}\nproperty double x\nproperty double y\nproperty double z\n");
@@ -187,6 +237,13 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
         done += chunk.len();
         if total > 0 {
             progress((done as f32 / total as f32).min(1.0));
+        }
+    }
+    if format == Format::Las && !long.is_empty() {
+        let at = out.len() as u64;
+        out[235..243].copy_from_slice(&at.to_le_bytes());
+        for vlr in &long {
+            las_record(&mut out, vlr, true);
         }
     }
     progress(1.0);

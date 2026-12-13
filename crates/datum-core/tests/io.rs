@@ -452,3 +452,67 @@ fn garbage_never_panics() {
         }
     }
 }
+
+/// A LAS file with one variable-length record placed after its header.
+fn with_vlr(mut bytes: Vec<u8>, user: &str, record: u16, data: &[u8]) -> Vec<u8> {
+    let header = usize::from(u16::from_le_bytes([bytes[94], bytes[95]]));
+    let mut vlr = vec![0u8; 54];
+    vlr[2..2 + user.len()].copy_from_slice(user.as_bytes());
+    vlr[18..20].copy_from_slice(&record.to_le_bytes());
+    vlr[20..22].copy_from_slice(&(data.len() as u16).to_le_bytes());
+    vlr.extend_from_slice(data);
+    let points_at = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) + vlr.len() as u32;
+    bytes[96..100].copy_from_slice(&points_at.to_le_bytes());
+    bytes[100..104].copy_from_slice(&1u32.to_le_bytes());
+    bytes.splice(header..header, vlr);
+    bytes
+}
+
+#[test]
+fn the_origin_comes_from_the_points_when_header_bounds_lie() {
+    let pts: Vec<P> = sample(50, false)
+        .into_iter()
+        .map(|mut p| {
+            p.x += 512_000.0;
+            p.y += 4_180_000.0;
+            p
+        })
+        .collect();
+    let good = las_bytes(2, 1, &pts, 0.001, [512_000.0, 4_180_000.0, 0.0], None);
+    let near = |a: [f64; 3]| (a[0] - pts[0].x).abs() < 1.0 && (a[1] - pts[0].y).abs() < 1.0;
+
+    // Bounds all zero, as some writers leave them.
+    let mut zeroed = good.clone();
+    zeroed[179..227].fill(0);
+    let src = open(zeroed, Format::Las).unwrap();
+    assert!(near(src.info().anchor), "{:?}", src.info().anchor);
+    assert!(src.info().warnings.iter().any(|w| w.contains("bounds")), "{:?}", src.info().warnings);
+
+    // Bounds that are a box somewhere else.
+    let mut elsewhere = good.clone();
+    for axis in 0..3 {
+        elsewhere[179 + axis * 16..187 + axis * 16].copy_from_slice(&1.0f64.to_le_bytes());
+        elsewhere[187 + axis * 16..195 + axis * 16].copy_from_slice(&0.0f64.to_le_bytes());
+    }
+    let src = open(elsewhere, Format::Las).unwrap();
+    assert!(near(src.info().anchor));
+    assert!(src.info().bounds.is_none(), "bounds that do not hold the points are dropped");
+
+    let src = open(good, Format::Las).unwrap();
+    assert!(near(src.info().anchor) && src.info().warnings.is_empty() && src.info().bounds.is_some());
+}
+
+#[test]
+fn coordinate_system_records_are_kept() {
+    let keys: Vec<u8> = (0..32u8).collect();
+    let bytes = with_vlr(las_bytes(2, 1, &sample(20, false), 0.001, [0.0; 3], None), "LASF_Projection", 34735, &keys);
+    let src = open(bytes, Format::Las).unwrap();
+    assert_eq!(src.info().crs.len(), 1);
+    assert_eq!((src.info().crs[0].user.as_str(), src.info().crs[0].record), ("LASF_Projection", 34735));
+    assert_eq!(src.info().crs[0].data, keys);
+    let (points, _) = read_all(with_vlr(las_bytes(2, 1, &sample(20, false), 0.001, [0.0; 3], None), "LASF_Projection", 34735, &keys), Format::Las, [0.0; 3], 7);
+    assert_eq!(points.len(), 20, "the points still read after the record");
+
+    let other = with_vlr(las_bytes(2, 1, &sample(5, false), 0.001, [0.0; 3], None), "SomeVendor", 1, b"x");
+    assert!(open(other, Format::Las).unwrap().info().crs.is_empty(), "only coordinate systems are kept");
+}

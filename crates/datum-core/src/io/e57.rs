@@ -43,7 +43,7 @@ pub fn open(reader: Source) -> Result<Box<dyn PointSource>, IoError> {
         attrs.insert(Attrs::INTENSITY);
     }
     let count = clouds.iter().map(|c| c.records).fold(0u64, u64::saturating_add);
-    let info = SourceInfo { count: Some(count), bounds: None, attrs, anchor: [0.0; 3], warnings: Vec::new() };
+    let info = SourceInfo { count: Some(count), bounds: None, attrs, anchor: [0.0; 3], warnings: Vec::new(), crs: Vec::new() };
     let mut source = E57Source { scan: None, reader, clouds, cloud: 0, row: 0, skipped: 0, done: false, has_rgb, has_intensity, info };
 
     // Find a first point to anchor the scene on.

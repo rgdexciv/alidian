@@ -240,7 +240,10 @@ impl<B: Blob> ChunkStore for LogStore<B> {
 
     fn get(&self, key: &str) -> Result<Vec<u8>, IoError> {
         let pieces = self.index.get(key).ok_or_else(|| missing(key))?;
-        let total: usize = pieces.iter().map(|p| p.len as usize).sum();
+        // A part cannot be longer than the whole file: pieces adding up to
+        // more mean a damaged index, not a reason to run out of memory.
+        let total = pieces.iter().try_fold(0u64, |sum, p| sum.checked_add(u64::from(p.len))).filter(|t| *t <= self.end).and_then(|t| usize::try_from(t).ok());
+        let total = total.ok_or_else(|| IoError::Io(format!("The kept index is damaged: part \"{key}\" is longer than the file.")))?;
         let mut out = vec![0u8; total];
         let mut blob = self.blob.borrow_mut();
         let mut filled = 0;
