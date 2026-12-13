@@ -90,6 +90,23 @@ async function tour(browser, theme) {
   await run(page, "layout.show_keys");
   await settle(page);
   await shoot(page, theme, "06-ramp-and-keys");
+
+  // Drawn from above: a polygon, and a line chosen with the edit tool, its
+  // corner handles and its height chart in the Draw panel.
+  await run(page, "view.top");
+  await run(page, "draw.polygon");
+  for (const [dx, dy] of [[-260, -160], [-40, -190], [-20, 10], [-240, 40], [-260, -160]]) await page.mouse.click(cx + dx, cy + dy);
+  await run(page, "draw.polyline");
+  for (const [dx, dy] of [[40, 120], [180, 60], [300, 150]]) await page.mouse.click(cx + dx, cy + dy);
+  await page.keyboard.press("Enter");
+  await run(page, "draw.edit");
+  await settle(page);
+  await shoot(page, theme, "07-drawing");
+
+  // Every change, named, in the History panel.
+  await run(page, "layout.show_history");
+  await settle(page);
+  await shoot(page, theme, "08-history");
   await page.close();
 }
 

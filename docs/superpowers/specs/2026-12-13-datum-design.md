@@ -210,6 +210,7 @@ Product source only: hand-written Rust in `crates/*/src` against TypeScript, TSX
 | Core Task 12, panels described by Rust, before the dock | 9,963 | 1,132 | 89.8% |
 | End of Core Task 12 (dock, toolbar, design pass) | 10,419 | 1,560 | 87.0% |
 | After dead topic types were removed, with Task 13 part 1 | 11,093 | 1,489 | 88.2% |
+| End of Drawing (tools, snapping, undo, heights, project file; one chart widget added to the page) | 15,783 | 1,957 | 89.0% |
 
 Under the 90% target. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The rest of Core and the Drawing, Annotation and Workflow blocks are mostly Rust, with their panels as data, so the share is expected to rise; it is measured again at the end of each block. Alongside: 189 lines of GLSL shaders, 4,345 lines of Rust tests, 1,507 lines of browser tests.
 
