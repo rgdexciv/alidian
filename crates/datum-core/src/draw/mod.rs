@@ -110,6 +110,8 @@ impl Ids {
 #[derive(Clone, Debug, Default)]
 pub struct Objects {
     list: Vec<Object>,
+    /// Classes painted on the clouds' points.
+    pub(crate) painted: crate::annotate::classes::PointClasses,
 }
 
 impl Objects {
@@ -127,6 +129,11 @@ impl Objects {
 
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
+    }
+
+    /// The classes painted on points.
+    pub fn painted(&self) -> &crate::annotate::classes::PointClasses {
+        &self.painted
     }
 
     /// Put an object in, in place of one with the same id, or take it out.

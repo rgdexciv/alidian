@@ -53,7 +53,8 @@ impl Session {
                     self.tool("slope", "measure.slope", kind(Kind::Slope)),
                 ],
             },
-            ToolGroup { label: "Draw", tools: ToolKind::ALL.iter().map(|k| self.tool(k.glyph(), k.command(), self.drawing.tool == Some(*k))).collect() },
+            ToolGroup { label: "Draw", tools: ToolKind::DRAW.iter().map(|k| self.tool(k.glyph(), k.command(), self.drawing.tool == Some(*k))).collect() },
+            ToolGroup { label: "Paint", tools: ToolKind::PAINT.iter().map(|k| self.tool(k.glyph(), k.command(), self.drawing.tool == Some(*k))).collect() },
             ToolGroup { label: "Clip", tools: vec![self.tool("box", "clip.box", false), self.tool("slice", "clip.slab", false), self.tool("levels", "clip.height", false)] },
             ToolGroup { label: "View", tools: vec![self.tool("fit", "view.fit", false), self.tool("grid", "view.grid", self.grid), self.tool("commands", "palette.open", self.palette.open)] },
         ]

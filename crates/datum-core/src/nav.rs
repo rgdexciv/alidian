@@ -78,6 +78,8 @@ pub(crate) struct Drag {
     pivot: Option<Vec3>,
     /// The press took hold of a drawn corner: the drag moves it, not the view.
     edit: bool,
+    /// The press began a painting stroke: the drag paints, not turns the view.
+    paint: bool,
 }
 
 /// A camera move in progress.
@@ -229,7 +231,12 @@ impl Session {
                 // With the edit tool, a press on a selected object's corner or
                 // middle handle takes hold of it.
                 if ev.button == Button::Left && self.grab(view, ev.x, ev.y, ev.mods & SHIFT != 0) {
-                    self.drag = Some(Drag { view, mode: Mode::Orbit, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube: false, button: ev.button, pivot: None, edit: true });
+                    self.drag = Some(Drag { view, mode: Mode::Orbit, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube: false, button: ev.button, pivot: None, edit: true, paint: false });
+                    return;
+                }
+                // With a painting tool, a press starts a stroke.
+                if ev.button == Button::Left && self.paint_start(view, ev.x, ev.y) {
+                    self.drag = Some(Drag { view, mode: Mode::Orbit, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube: false, button: ev.button, pivot: None, edit: false, paint: true });
                     return;
                 }
                 let Some(mode) = self.mode_for(view, ev.button, ev.mods) else {
@@ -238,7 +245,7 @@ impl Session {
                 let on_cube = view == 0 && self.cube_rect().is_some_and(|r| inside(r, ev.x, ev.y));
                 // Turning pivots on whatever part of the cloud was grabbed.
                 let pivot = if mode == Mode::Orbit && !on_cube { pick::pick(self, view, ev.x, ev.y, pick::RADIUS_PX).map(|hit| hit.local) } else { None };
-                self.drag = Some(Drag { view, mode, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube, button: ev.button, pivot, edit: false });
+                self.drag = Some(Drag { view, mode, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube, button: ev.button, pivot, edit: false, paint: false });
             }
             PointerKind::Move => {
                 let Some(mut drag) = self.drag.take() else {
@@ -248,6 +255,11 @@ impl Session {
                     self.draw_hover(view, ev.x, ev.y);
                     return;
                 };
+                if drag.paint {
+                    self.paint_move(ev.x, ev.y);
+                    self.drag = Some(drag);
+                    return;
+                }
                 if drag.edit {
                     drag.moved |= (ev.x - drag.start.0).abs() + (ev.y - drag.start.1).abs() > CLICK_SLOP;
                     if drag.moved {
@@ -282,6 +294,11 @@ impl Session {
                 };
                 if drag.edit {
                     self.grab_release();
+                    return;
+                }
+                if drag.paint {
+                    self.paint_move(ev.x, ev.y);
+                    self.paint_end();
                     return;
                 }
                 if drag.moved {

@@ -62,8 +62,11 @@ fn arcs_and_curves_become_lines() {
 #[test]
 fn every_tool_says_what_to_do_next() {
     for kind in ToolKind::ALL {
-        assert!(!kind.hint(0).is_empty() && !kind.title().is_empty() && kind.command().starts_with("draw."));
+        // Drawing tools run draw.* commands; painting tools seg.* ones.
+        let area = if kind.paints() { "seg." } else { "draw." };
+        assert!(!kind.hint(0).is_empty() && !kind.title().is_empty() && kind.command().starts_with(area), "{kind:?}");
     }
+    assert_eq!(ToolKind::ALL.len(), ToolKind::DRAW.len() + ToolKind::PAINT.len());
     assert_eq!(ToolKind::Cuboid.takes(), Some(3));
     assert_eq!(ToolKind::Polyline.takes(), None);
 }

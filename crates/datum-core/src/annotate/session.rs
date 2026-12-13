@@ -21,11 +21,17 @@ pub struct Labels {
     pub linking: Option<String>,
     /// Which validation rules are on, and their thresholds.
     pub rules: super::validate::RuleSettings,
+    /// A painting stroke under way.
+    pub stroke: Option<super::paint::Stroke>,
+    /// The brush's reach, in pixels.
+    pub brush_px: f32,
+    /// Which points a stroke may take.
+    pub ground_mode: super::GroundMode,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default() }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any }
     }
 }
 
@@ -36,6 +42,7 @@ pub fn geometry_of_tool(kind: ToolKind) -> Option<Geometry> {
         ToolKind::Polygon => Some(Geometry::Polygon),
         ToolKind::Cuboid => Some(Geometry::Box),
         ToolKind::Edit | ToolKind::Cut => None,
+        ToolKind::Brush | ToolKind::Lasso | ToolKind::Rect => Some(Geometry::Points),
     }
 }
 
@@ -113,6 +120,20 @@ impl Session {
                     None => Err("This needs the \"key\" of a field.".into()),
                 },
                 "attr.spec_add" => self.spec_add(text_arg("kind")),
+                "seg.radius" => match args.get("px").and_then(Value::as_f64).filter(|v| v.is_finite()) {
+                    Some(px) => {
+                        self.labels.brush_px = (px as f32).clamp(2.0, 200.0);
+                        Ok(())
+                    }
+                    None => Err("This needs a number called \"px\".".into()),
+                },
+                "seg.ground" => match args.get("mode").cloned().map(serde_json::from_value::<super::GroundMode>) {
+                    Some(Ok(mode)) => {
+                        self.labels.ground_mode = mode;
+                        Ok(())
+                    }
+                    _ => Err("This needs a \"mode\": any, only or skip.".into()),
+                },
                 "validation.rule" => {
                     let rule: Option<super::validate::Rule> = args.get("rule").and_then(|r| serde_json::from_value(r.clone()).ok());
                     match (rule, args.get("on").and_then(Value::as_bool)) {
@@ -768,6 +789,11 @@ impl Session {
         if let Some(g) = self.drawing.tool.and_then(geometry_of_tool) {
             let now = l.picked.get(&g).and_then(|id| l.taxonomy.find(id)).map_or("no label".to_string(), |c| c.name.clone());
             out.push(Widget::Text { text: format!("New {} get {now}. 1 to 9 pick another, 0 none.", g.title().to_lowercase()), tone: "plain", testid: "labels-hint" });
+        }
+        if self.drawing.tool.is_some_and(ToolKind::paints) {
+            let mode = |m: super::GroundMode, label: &str, title: &str| option(label, title, l.ground_mode == m, run("seg.ground", json!({ "mode": m })));
+            out.push(Widget::Choice { label: "Paint".into(), columns: 3, options: vec![mode(super::GroundMode::Any, "Any point", "Paint every point the stroke takes"), mode(super::GroundMode::Only, "Ground only", "Paint only points on the ground"), mode(super::GroundMode::Skip, "Above ground", "Paint only points standing on the ground")] });
+            out.push(row("Brush", vec![Widget::Slider { label: "Brush size".into(), value: f64::from(l.brush_px), min: 2.0, max: 120.0, step: 1.0, shown: format!("{} px", l.brush_px), run: with("seg.radius", json!({}), "px") }]));
         }
         for g in [Geometry::Box, Geometry::Line, Geometry::Polygon, Geometry::Points] {
             let picked = l.picked.get(&g);

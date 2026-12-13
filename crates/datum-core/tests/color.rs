@@ -139,7 +139,8 @@ fn a_mode_the_cloud_cannot_show_is_refused_with_a_reason() {
     s.run("color.mode", &json!({ "mode": "single" })).unwrap();
     assert_eq!(s.color_mode(), Mode::Single);
     let available: Vec<String> = look(&s)["modes"].as_array().unwrap().iter().filter(|m| m["available"] == true).map(|m| m["id"].as_str().unwrap().to_string()).collect();
-    assert_eq!(available, ["height", "distance", "single"]);
+    // Painted labels need nothing of the cloud: always there.
+    assert_eq!(available, ["height", "distance", "single", "label"]);
 }
 
 #[test]

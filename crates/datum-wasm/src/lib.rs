@@ -51,6 +51,8 @@ pub struct Engine {
     /// The clip revision the uploaded nodes were filtered with, and whether
     /// any clip was being applied on the CPU then.
     clip_rev: u32,
+    /// The painted labels' colours as last uploaded.
+    label_rev: u64,
     cpu_clipped: bool,
 }
 
@@ -104,6 +106,7 @@ impl Engine {
             spin: false,
             tables_rev: 0,
             clip_rev: 0,
+            label_rev: 0,
             cpu_clipped: false,
         })
     }
@@ -169,6 +172,15 @@ impl Engine {
         if look != self.tables_rev {
             self.renderer.set_tables(&paint.ramp, &paint.classes);
             self.tables_rev = look;
+        }
+        // Painted labels are coloured as points go to the GPU: when they
+        // change, or the mode does, the nodes go over again.
+        let label_rev = self.session.label_paint_rev();
+        if label_rev != self.label_rev {
+            self.label_rev = label_rev;
+            for key in self.session.loaded_keys() {
+                self.upload_node(key);
+            }
         }
         // Clips the shader cannot do are applied as points go to the GPU, so a
         // change to them means handing the nodes over again.
@@ -258,6 +270,9 @@ impl Engine {
             return;
         };
         let (mut pos, mut rgba, mut aux) = (node.points.pos.clone(), node.points.gpu_rgba(), node.points.gpu_aux());
+        if let Some(painted) = self.session.label_rgba(key, &rgba) {
+            rgba = painted;
+        }
         if self.session.needs_cpu_clip() {
             // Leave out the points that outlines and other CPU-side clips hide.
             if let Some(origin) = self.session.scene(datum_core::session::split_key(key).0).map(|s| s.tree.origin) {

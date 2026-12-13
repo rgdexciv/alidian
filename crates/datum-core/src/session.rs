@@ -562,7 +562,7 @@ impl Session {
                 let (dist, span) = (f64::from(self.camera.dist), f64::from(self.camera.span));
                 return [(dist - span).max(0.0), dist + span];
             }
-            Mode::Rgb | Mode::Class | Mode::Single => return [0.0, 1.0],
+            Mode::Rgb | Mode::Class | Mode::Single | Mode::Label => return [0.0, 1.0],
         }
         if lo.is_finite() && hi.is_finite() && hi > lo {
             [lo, hi]

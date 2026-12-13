@@ -511,7 +511,7 @@ impl Session {
 
     /// The pointer moved with a drawing tool in hand.
     pub(crate) fn draw_hover(&mut self, view: Option<usize>, x: f32, y: f32) {
-        if self.drawing.tool.is_none() || self.drawing.tool == Some(ToolKind::Edit) {
+        if self.drawing.tool.is_none_or(|k| k == ToolKind::Edit || k.paints()) {
             return;
         }
         let from = self.drawing.draft.last().copied();
@@ -533,6 +533,7 @@ impl Session {
         match kind {
             ToolKind::Edit => self.edit_click(view, x, y, add),
             ToolKind::Cut => self.cut_click(view, x, y),
+            ToolKind::Brush | ToolKind::Lasso | ToolKind::Rect => {}
             _ => self.place(kind, view, x, y),
         }
         true
@@ -1415,7 +1416,22 @@ impl Session {
                 }
             }
         }
-        if let Some(kind) = d.tool.filter(|k| *k != ToolKind::Edit) {
+        // A painting stroke under way, as its path (a lasso closed, a box as its rectangle).
+        if let Some(stroke) = &self.labels.stroke {
+            let path: Vec<Vec3> = match (stroke.kind, stroke.screen.first(), stroke.screen.last()) {
+                (ToolKind::Rect, Some(a), Some(b)) => [(a.0, a.1), (b.0, a.1), (b.0, b.1), (a.0, b.1), (a.0, a.1)].iter().filter_map(|(x, y)| self.snap(stroke.view, *x, *y, None)).map(|s| self.local(s.point)).collect(),
+                _ => stroke.world.iter().map(|p| self.local(*p)).collect(),
+            };
+            for w in path.windows(2) {
+                pen.segment(w[0], w[1], DRAFT);
+            }
+            if let (ToolKind::Lasso, Some(a), Some(b)) = (stroke.kind, path.first(), path.last()) {
+                if path.len() > 2 {
+                    pen.segment(*b, *a, DRAFT);
+                }
+            }
+        }
+        if let Some(kind) = d.tool.filter(|k| *k != ToolKind::Edit && !k.paints()) {
             let mut points: Vec<Vec3> = d.draft.iter().map(|p| self.local(*p)).collect();
             if let Some(h) = d.hover {
                 points.push(self.local(h.point));

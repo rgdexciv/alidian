@@ -14,10 +14,12 @@ pub enum Mode {
     Distance,
     /// One colour for every point.
     Single,
+    /// The labels painted on points; the rest in their own colour.
+    Label,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 7] = [Mode::Rgb, Mode::Intensity, Mode::Height, Mode::Class, Mode::Return, Mode::Distance, Mode::Single];
+    pub const ALL: [Mode; 8] = [Mode::Rgb, Mode::Intensity, Mode::Height, Mode::Class, Mode::Return, Mode::Distance, Mode::Single, Mode::Label];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -28,6 +30,7 @@ impl Mode {
             Mode::Return => "return",
             Mode::Distance => "distance",
             Mode::Single => "single",
+            Mode::Label => "label",
         }
     }
 
@@ -40,6 +43,7 @@ impl Mode {
             Mode::Return => "Return number",
             Mode::Distance => "Distance",
             Mode::Single => "One colour",
+            Mode::Label => "Painted labels",
         }
     }
 
@@ -54,7 +58,7 @@ impl Mode {
             Mode::Intensity => Some(Attrs::INTENSITY),
             Mode::Class => Some(Attrs::CLASS),
             Mode::Return => Some(Attrs::RETURNS),
-            Mode::Height | Mode::Distance | Mode::Single => None,
+            Mode::Height | Mode::Distance | Mode::Single | Mode::Label => None,
         }
     }
 
@@ -84,7 +88,9 @@ impl Mode {
 
     /// The number the point shader knows this mode by.
     pub fn shader_id(self) -> i32 {
-        Mode::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32
+        // Painted labels are drawn as true colour, from colours worked out per point.
+        let shown = if self == Mode::Label { Mode::Rgb } else { self };
+        Mode::ALL.iter().position(|m| *m == shown).unwrap_or(0) as i32
     }
 }
 

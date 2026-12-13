@@ -19,10 +19,25 @@ pub enum ToolKind {
     Spline,
     Edit,
     Cut,
+    /// Paints the points under a brush.
+    Brush,
+    /// Paints the points inside a loop drawn on the screen.
+    Lasso,
+    /// Paints the points inside a rectangle on the screen.
+    Rect,
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 7] = [ToolKind::Polyline, ToolKind::Polygon, ToolKind::Cuboid, ToolKind::Arc, ToolKind::Spline, ToolKind::Edit, ToolKind::Cut];
+    /// The tools that draw and edit objects.
+    pub const DRAW: [ToolKind; 7] = [ToolKind::Polyline, ToolKind::Polygon, ToolKind::Cuboid, ToolKind::Arc, ToolKind::Spline, ToolKind::Edit, ToolKind::Cut];
+    /// The tools that paint classes on points.
+    pub const PAINT: [ToolKind; 3] = [ToolKind::Brush, ToolKind::Lasso, ToolKind::Rect];
+    pub const ALL: [ToolKind; 10] = [ToolKind::Polyline, ToolKind::Polygon, ToolKind::Cuboid, ToolKind::Arc, ToolKind::Spline, ToolKind::Edit, ToolKind::Cut, ToolKind::Brush, ToolKind::Lasso, ToolKind::Rect];
+
+    /// Whether the tool paints points rather than drawing objects.
+    pub fn paints(self) -> bool {
+        matches!(self, ToolKind::Brush | ToolKind::Lasso | ToolKind::Rect)
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -33,6 +48,9 @@ impl ToolKind {
             ToolKind::Spline => "Curve",
             ToolKind::Edit => "Edit",
             ToolKind::Cut => "Cut",
+            ToolKind::Brush => "Brush",
+            ToolKind::Lasso => "Lasso",
+            ToolKind::Rect => "Box select",
         }
     }
 
@@ -46,6 +64,9 @@ impl ToolKind {
             ToolKind::Spline => "draw.spline",
             ToolKind::Edit => "draw.edit",
             ToolKind::Cut => "draw.cut",
+            ToolKind::Brush => "seg.brush",
+            ToolKind::Lasso => "seg.lasso",
+            ToolKind::Rect => "seg.box",
         }
     }
 
@@ -58,6 +79,9 @@ impl ToolKind {
             ToolKind::Spline => "spline",
             ToolKind::Edit => "vertex",
             ToolKind::Cut => "cut",
+            ToolKind::Brush => "brush",
+            ToolKind::Lasso => "lasso",
+            ToolKind::Rect => "rect",
         }
     }
 
@@ -89,6 +113,9 @@ impl ToolKind {
             (ToolKind::Edit, _) => "Click an object to select it, Shift for more. Drag a corner to move it; a middle handle adds one.",
             (ToolKind::Cut, 0) => "Click on a line where to cut it, or click the start of a cut across a polygon.",
             (ToolKind::Cut, _) => "Click the end of the cut, beyond the polygon's other side.",
+            (ToolKind::Brush, _) => "Drag over the points to paint them with the picked label.",
+            (ToolKind::Lasso, _) => "Drag round the points to paint; letting go closes the loop.",
+            (ToolKind::Rect, _) => "Drag a rectangle over the points to paint.",
         }
     }
 }
@@ -191,5 +218,6 @@ pub fn finish(kind: ToolKind, placed: &[DVec3], tolerance: f64, span: &dyn Fn(&[
             Ok(Shape::Polyline { points: arrays(&geom::spline(&points, tolerance)) })
         }
         ToolKind::Edit | ToolKind::Cut => Err("This tool changes shapes; it does not make them.".into()),
+        ToolKind::Brush | ToolKind::Lasso | ToolKind::Rect => Err("This tool paints points; it does not make shapes.".into()),
     }
 }

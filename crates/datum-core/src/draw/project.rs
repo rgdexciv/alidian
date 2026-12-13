@@ -56,6 +56,9 @@ impl Session {
         out.insert("objects".into(), serde_json::to_value(d.objects.iter().collect::<Vec<_>>()).unwrap_or_else(|_| json!([])));
         out.insert("measures".into(), Value::Array(measures));
         out.insert("history".into(), json!(history));
+        let painted = self.drawing.objects.painted();
+        let scans: serde_json::Map<String, Value> = painted.scans.iter().filter(|(_, v)| v.iter().any(|c| *c != 0)).map(|(k, v)| (k.clone(), json!({ "total": v.len(), "runs": crate::annotate::classes::encode(v) }))).collect();
+        out.insert("painted".into(), json!({ "codes": painted.codes, "scans": scans }));
         out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked, "rules": self.labels.rules }));
         Value::Object(out).to_string()
     }
@@ -110,6 +113,25 @@ impl Session {
                 Some((taxonomy, picked, rules))
             }
         };
+        let painted = match file.remove("painted") {
+            None => None,
+            Some(v) => {
+                let codes: Vec<String> = v.get("codes").cloned().and_then(|c| serde_json::from_value(c).ok()).ok_or("The project's painted points could not be read.")?;
+                if codes.len() > 255 {
+                    return Err("The project paints more than 255 labels.".into());
+                }
+                let mut scans = BTreeMap::new();
+                for (key, scan) in v.get("scans").and_then(Value::as_object).into_iter().flatten() {
+                    let total = scan.get("total").and_then(Value::as_u64).filter(|t| *t <= 2_000_000_000).ok_or("The project's painted points could not be read.")? as usize;
+                    let runs: Vec<(u32, u8)> = scan.get("runs").cloned().and_then(|r| serde_json::from_value(r).ok()).ok_or("The project's painted points could not be read.")?;
+                    if runs.iter().any(|(_, code)| usize::from(*code) > codes.len()) {
+                        return Err("The project's painted points use a label it does not list.".into());
+                    }
+                    scans.insert(key.clone(), crate::annotate::classes::decode(&runs, total).map_err(|e| format!("The project's painted points are damaged: {e}"))?);
+                }
+                Some(crate::annotate::classes::PointClasses { codes, scans, rev: 0 })
+            }
+        };
         let earlier: Vec<String> = list(&mut file, "history", "history")?.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         file.remove("datum");
         file.remove("version");
@@ -131,6 +153,9 @@ impl Session {
             }
             d.history = History::default();
         }
+        let rev = d.objects.painted.rev + 1;
+        d.objects.painted = painted.unwrap_or_default();
+        d.objects.painted.rev = rev;
         d.selected.clear();
         d.vertices.clear();
         d.draft.clear();

@@ -14,10 +14,10 @@ pub struct StepInfo {
 }
 
 #[derive(Clone, Debug)]
-struct Change {
-    id: ObjectId,
-    before: Option<Object>,
-    after: Option<Object>,
+enum Change {
+    Object { id: ObjectId, before: Option<Object>, after: Option<Object> },
+    /// Points of a scan given a code: each point with the code it had.
+    Points { scan: String, before: Vec<(u32, u8)>, code: u8 },
 }
 
 #[derive(Clone, Debug)]
@@ -46,7 +46,27 @@ impl History {
                 continue;
             }
             objects.set(&id, after.clone());
-            recorded.push(Change { id, before, after });
+            recorded.push(Change::Object { id, before, after });
+        }
+        if recorded.is_empty() {
+            return false;
+        }
+        self.steps.truncate(self.done);
+        self.steps.push(Step { name: name.to_string(), at, changes: recorded });
+        self.done = self.steps.len();
+        true
+    }
+
+    /// Give points of scans one code as one named step: `parts` holds each
+    /// scan's key, its point count and the points. A step that changes no
+    /// point is not recorded.
+    pub fn apply_points(&mut self, objects: &mut Objects, name: &str, at: u64, code: u8, parts: Vec<(String, usize, Vec<u32>)>) -> bool {
+        let mut recorded = Vec::new();
+        for (scan, total, indices) in parts {
+            let before = objects.painted.set(&scan, total, &indices, code);
+            if !before.is_empty() {
+                recorded.push(Change::Points { scan, before, code });
+            }
         }
         if recorded.is_empty() {
             return false;
@@ -61,7 +81,10 @@ impl History {
     pub fn undo(&mut self, objects: &mut Objects) -> Option<String> {
         let step = self.steps.get(self.done.checked_sub(1)?)?;
         for change in step.changes.iter().rev() {
-            objects.set(&change.id, change.before.clone());
+            match change {
+                Change::Object { id, before, .. } => objects.set(id, before.clone()),
+                Change::Points { scan, before, .. } => objects.painted.restore(scan, before),
+            }
         }
         self.done -= 1;
         Some(step.name.clone())
@@ -71,7 +94,13 @@ impl History {
     pub fn redo(&mut self, objects: &mut Objects) -> Option<String> {
         let step = self.steps.get(self.done)?;
         for change in &step.changes {
-            objects.set(&change.id, change.after.clone());
+            match change {
+                Change::Object { id, after, .. } => objects.set(id, after.clone()),
+                Change::Points { scan, before, code } => {
+                    let indices: Vec<u32> = before.iter().map(|(i, _)| *i).collect();
+                    objects.painted.set(scan, 0, &indices, *code);
+                }
+            }
         }
         self.done += 1;
         Some(step.name.clone())
