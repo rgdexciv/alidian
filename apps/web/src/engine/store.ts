@@ -38,6 +38,22 @@ export interface RampInfo {
   stops: Array<[number, [number, number, number]]>;
 }
 
+export interface ClipInfo {
+  id: number;
+  name: string;
+  kind: "box" | "slab" | "polygon" | "height";
+  keep: "inside" | "outside";
+  on: boolean;
+  center?: number[];
+  half?: number[];
+  /** Degrees. */
+  yaw?: number;
+  thickness?: number;
+  corners?: number;
+  min?: number;
+  max?: number;
+}
+
 export interface Topics {
   commands: CommandInfo[];
   scene: { scenes: SceneInfo[]; origin: [number, number, number]; total: number };
@@ -80,6 +96,7 @@ export interface Topics {
     kinds: Array<{ id: string; title: string }>;
     units: { feet: boolean; decimals: number };
   };
+  clip: { items: ClipInfo[] };
 }
 
 interface Store {

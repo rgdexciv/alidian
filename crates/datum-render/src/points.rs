@@ -46,6 +46,17 @@ pub(crate) struct PointPass {
     u_range: Uniform,
     u_base_z: Uniform,
     u_single: Uniform,
+    u_box_count: Uniform,
+    u_box_center: Uniform,
+    u_box_half: Uniform,
+    u_box_turn: Uniform,
+    u_box_keep: Uniform,
+    u_slab_count: Uniform,
+    u_slab_normal: Uniform,
+    u_slab_point: Uniform,
+    u_slab_half: Uniform,
+    u_slab_keep: Uniform,
+    u_height: Uniform,
     ramp: glow::Texture,
     classes: glow::Texture,
     nodes: BTreeMap<u32, Node>,
@@ -83,6 +94,17 @@ impl PointPass {
             u_range: uniform("u_range"),
             u_base_z: uniform("u_base_z"),
             u_single: uniform("u_single"),
+            u_box_count: uniform("u_box_count"),
+            u_box_center: uniform("u_box_center[0]"),
+            u_box_half: uniform("u_box_half[0]"),
+            u_box_turn: uniform("u_box_turn[0]"),
+            u_box_keep: uniform("u_box_keep[0]"),
+            u_slab_count: uniform("u_slab_count"),
+            u_slab_normal: uniform("u_slab_normal[0]"),
+            u_slab_point: uniform("u_slab_point[0]"),
+            u_slab_half: uniform("u_slab_half[0]"),
+            u_slab_keep: uniform("u_slab_keep[0]"),
+            u_height: uniform("u_height"),
             ramp: unsafe { table(gl, true)? },
             classes: unsafe { table(gl, false)? },
             nodes: BTreeMap::new(),
@@ -182,6 +204,27 @@ impl PointPass {
             gl.uniform_1_i32(self.u_mode.as_ref(), frame.mode);
             gl.uniform_2_f32(self.u_range.as_ref(), frame.range[0], frame.range[1]);
             gl.uniform_3_f32(self.u_single.as_ref(), frame.single[0], frame.single[1], frame.single[2]);
+            let keep = |inside: bool| if inside { 1.0 } else { -1.0 };
+            let boxes = &frame.clip.boxes[..frame.clip.boxes.len().min(4)];
+            gl.uniform_1_i32(self.u_box_count.as_ref(), boxes.len() as i32);
+            if !boxes.is_empty() {
+                gl.uniform_3_f32_slice(self.u_box_center.as_ref(), boxes.iter().flat_map(|b| b.center).collect::<Vec<f32>>().as_slice());
+                gl.uniform_3_f32_slice(self.u_box_half.as_ref(), boxes.iter().flat_map(|b| b.half).collect::<Vec<f32>>().as_slice());
+                gl.uniform_2_f32_slice(self.u_box_turn.as_ref(), boxes.iter().flat_map(|b| b.turn).collect::<Vec<f32>>().as_slice());
+                gl.uniform_1_f32_slice(self.u_box_keep.as_ref(), boxes.iter().map(|b| keep(b.inside)).collect::<Vec<f32>>().as_slice());
+            }
+            let slabs = &frame.clip.slabs[..frame.clip.slabs.len().min(4)];
+            gl.uniform_1_i32(self.u_slab_count.as_ref(), slabs.len() as i32);
+            if !slabs.is_empty() {
+                gl.uniform_3_f32_slice(self.u_slab_normal.as_ref(), slabs.iter().flat_map(|s| s.normal).collect::<Vec<f32>>().as_slice());
+                gl.uniform_3_f32_slice(self.u_slab_point.as_ref(), slabs.iter().flat_map(|s| s.point).collect::<Vec<f32>>().as_slice());
+                gl.uniform_1_f32_slice(self.u_slab_half.as_ref(), slabs.iter().map(|s| s.half).collect::<Vec<f32>>().as_slice());
+                gl.uniform_1_f32_slice(self.u_slab_keep.as_ref(), slabs.iter().map(|s| keep(s.inside)).collect::<Vec<f32>>().as_slice());
+            }
+            match frame.clip.height {
+                Some((range, inside)) => gl.uniform_3_f32(self.u_height.as_ref(), range[0], range[1], keep(inside)),
+                None => gl.uniform_3_f32(self.u_height.as_ref(), 0.0, 0.0, 0.0),
+            }
             for (i, key) in keys.iter().enumerate() {
                 let Some(node) = self.nodes.get(key) else {
                     continue;

@@ -46,6 +46,10 @@ pub struct Engine {
     spin: bool,
     /// The look revision the renderer's colour tables were made from.
     tables_rev: u32,
+    /// The clip revision the uploaded nodes were filtered with, and whether
+    /// any clip was being applied on the CPU then.
+    clip_rev: u32,
+    cpu_clipped: bool,
 }
 
 fn webgl2(canvas: &HtmlCanvasElement) -> Result<WebGl2RenderingContext, JsValue> {
@@ -97,6 +101,8 @@ impl Engine {
             bench_keys: Vec::new(),
             spin: false,
             tables_rev: 0,
+            clip_rev: 0,
+            cpu_clipped: false,
         })
     }
 
@@ -156,6 +162,19 @@ impl Engine {
             self.renderer.set_tables(&paint.ramp, &paint.classes);
             self.tables_rev = look;
         }
+        // Clips the shader cannot do are applied as points go to the GPU, so a
+        // change to them means handing the nodes over again.
+        let clip_rev = self.session.revision("clip");
+        if clip_rev != self.clip_rev {
+            let now = self.session.needs_cpu_clip();
+            if now || self.cpu_clipped {
+                for key in self.session.loaded_keys() {
+                    self.upload_node(key);
+                }
+            }
+            self.cpu_clipped = now;
+            self.clip_rev = clip_rev;
+        }
         let session = &self.session;
         let bench = !self.bench_keys.is_empty();
         let has_cloud = bench || session.scenes().next().is_some();
@@ -164,7 +183,15 @@ impl Engine {
         // Build what goes over the points first, so the views can borrow it.
         let grids: Vec<Option<Overlay>> = session.viewports().iter().map(|port| (has_cloud && session.grid_on()).then(|| gizmo::grid(&port.camera, ground))).collect();
         // Nothing to find one's way around until a cloud is open.
-        let overs: Vec<Overlay> = (0..session.viewports().len()).map(|index| session.measure_overlay(index)).collect();
+        let overs: Vec<Overlay> = (0..session.viewports().len())
+            .map(|index| {
+                let mut over = session.measure_overlay(index);
+                let clips = session.clip_overlay(index);
+                over.lines.extend(clips.lines);
+                over.tris.extend(clips.tris);
+                over
+            })
+            .collect();
         let cube = session.cube_rect().filter(|_| has_cloud).map(|rect| (rect, gizmo::cube_camera(&session.camera), gizmo::view_cube(&session.camera, session.cube_hover())));
 
         let views: Vec<ViewDraw<'_>> = session
@@ -192,6 +219,7 @@ impl Engine {
                         near,
                         far,
                         ortho: port.camera.ortho,
+                        clip: if bench { Default::default() } else { session.gpu_clips(port.camera.eye()) },
                     },
                     keys: if bench { &self.bench_keys } else { &port.draw },
                     sizes: if bench { &[] } else { &port.sizes },
@@ -215,11 +243,34 @@ impl Engine {
     }
 
     fn upload_node(&mut self, key: u32) {
-        if let Some(node) = self.session.node(key) {
-            // A failed upload leaves the node undrawn; the next context
-            // restore tries again.
-            let _ = self.renderer.upload(key, node.base, node.shift, &node.points.pos, &node.points.gpu_rgba(), &node.points.gpu_aux());
+        let Some(node) = self.session.node(key) else {
+            return;
+        };
+        let (mut pos, mut rgba, mut aux) = (node.points.pos.clone(), node.points.gpu_rgba(), node.points.gpu_aux());
+        if self.session.needs_cpu_clip() {
+            // Leave out the points that outlines and other CPU-side clips hide.
+            if let Some(origin) = self.session.scene(datum_core::session::split_key(key).0).map(|s| s.tree.origin) {
+                let keep: Vec<bool> = pos.iter().map(|p| self.session.cpu_clip_shows([0, 1, 2].map(|k| origin[k] + f64::from(p[k])))).collect();
+                let mut at = 0;
+                pos.retain(|_| {
+                    at += 1;
+                    keep[at - 1]
+                });
+                at = 0;
+                rgba.retain(|_| {
+                    at += 1;
+                    keep[at - 1]
+                });
+                at = 0;
+                aux.retain(|_| {
+                    at += 1;
+                    keep[at - 1]
+                });
+            }
         }
+        // A failed upload leaves the node undrawn; the next context restore
+        // tries again.
+        let _ = self.renderer.upload(key, node.base, node.shift, &pos, &rgba, &aux);
     }
 
     /// What the last frame drew, the median time between the last 60 frames,

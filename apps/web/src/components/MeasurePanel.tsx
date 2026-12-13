@@ -46,9 +46,16 @@ export function MeasurePanel() {
             <li key={item.id} className="rounded border border-[var(--line)] px-2 py-1.5" data-testid="measurement">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="truncate text-[11.5px] text-[var(--ink)]">{item.name}</span>
-                <button type="button" className={quiet} aria-label={`Delete ${item.name}`} onClick={() => run("measure.delete", { id: item.id })}>
-                  Delete
-                </button>
+                <span className="flex shrink-0">
+                  {item.kind === "area" ? (
+                    <button type="button" className={quiet} aria-label={`Clip to ${item.name}`} onClick={() => run("clip.from_area", { id: item.id })}>
+                      Clip
+                    </button>
+                  ) : null}
+                  <button type="button" className={quiet} aria-label={`Delete ${item.name}`} onClick={() => run("measure.delete", { id: item.id })}>
+                    Delete
+                  </button>
+                </span>
               </div>
               <dl className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-3 text-[11.5px]">
                 {item.values.map((value) => (

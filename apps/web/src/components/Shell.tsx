@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { Engine } from "@/engine/load";
 import { useStore, useTopic } from "@/engine/store";
+import { ClipPanel } from "./ClipPanel";
 import { CommandList } from "./CommandList";
 import { DropZone } from "./DropZone";
 import { Labels } from "./Labels";
@@ -19,7 +20,7 @@ function StatusLine() {
   const drawn = status?.drawn ?? 0;
   const total = scene?.total ?? 0;
   return (
-    <div className="pointer-events-none absolute bottom-2 right-3 flex items-center gap-3 text-[11px] tabular-nums text-[var(--ink-dim)]">
+    <div className="pointer-events-none absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-3 text-[11px] tabular-nums text-[var(--ink-dim)]">
       {status?.message ? (
         <span className="text-[var(--warn)]" role="status" data-testid="message">
           {status.message}
@@ -50,6 +51,7 @@ export function Shell() {
       <ViewBar />
       <LookPanel />
       <MeasurePanel />
+      <ClipPanel />
       <StatusLine />
       <CommandList />
     </main>

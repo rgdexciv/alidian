@@ -4,6 +4,7 @@
 //! upload, evict and draw.
 
 use crate::camera::{Camera, Preset};
+use crate::clip::Clip;
 use crate::cloud::{Attrs, Points};
 use crate::color::{self, Mode, Paint};
 use crate::keymap::Keymap;
@@ -107,6 +108,8 @@ pub struct Session {
     pub(crate) measures: Vec<Measure>,
     pub(crate) next_measure: u64,
     pub(crate) units: Units,
+    pub(crate) clips: Vec<Clip>,
+    pub(crate) next_clip: u64,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -174,6 +177,8 @@ impl Session {
             measures: Vec::new(),
             next_measure: 0,
             units: defaults.units,
+            clips: Vec::new(),
+            next_clip: 0,
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),

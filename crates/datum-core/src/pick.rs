@@ -87,6 +87,10 @@ pub fn pick(session: &Session, view: usize, x: f32, y: f32, radius_px: f32) -> O
             };
             if better {
                 let world = [0, 1, 2].map(|k| scene.tree.origin[k] + f64::from(p[k]));
+                // What a clip hides cannot be picked.
+                if !session.clip_shows(world) {
+                    continue;
+                }
                 let hit = Hit { world, local: Vec3::from(*p) + shift, scene: scene_id, node: node_id, point: i as u32, index: held.points.index.get(i).copied().unwrap_or(0) };
                 best = Some((depth, share, hit));
             }

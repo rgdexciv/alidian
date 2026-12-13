@@ -20,10 +20,52 @@ uniform vec3 u_single;
 uniform sampler2D u_ramp;     // 256 x 1
 uniform sampler2D u_classes;  // 256 x 1
 
+// Clips, positioned relative to the eye. A keep value above 0 keeps what is
+// inside the shape, below 0 what is outside.
+uniform int u_box_count;
+uniform vec3 u_box_center[4];
+uniform vec3 u_box_half[4];
+uniform vec2 u_box_turn[4];   // cosine and sine of the box's turn
+uniform float u_box_keep[4];
+uniform int u_slab_count;
+uniform vec3 u_slab_normal[4];
+uniform vec3 u_slab_point[4];
+uniform float u_slab_half[4];
+uniform float u_slab_keep[4];
+uniform vec3 u_height;        // lowest, highest, and keep (0 for no height clip)
+
 out vec3 v_color;
+
+bool clipped(vec3 rel) {
+  for (int i = 0; i < 4; i++) {
+    if (i >= u_box_count) break;
+    vec3 d = rel - u_box_center[i];
+    vec2 t = u_box_turn[i];
+    vec3 q = vec3(d.x * t.x + d.y * t.y, d.y * t.x - d.x * t.y, d.z);
+    bool inside = all(lessThanEqual(abs(q), u_box_half[i]));
+    if (inside != (u_box_keep[i] > 0.0)) return true;
+  }
+  for (int i = 0; i < 4; i++) {
+    if (i >= u_slab_count) break;
+    bool inside = abs(dot(rel - u_slab_point[i], u_slab_normal[i])) <= u_slab_half[i];
+    if (inside != (u_slab_keep[i] > 0.0)) return true;
+  }
+  if (u_height.z != 0.0) {
+    bool inside = rel.z >= u_height.x && rel.z <= u_height.y;
+    if (inside != (u_height.z > 0.0)) return true;
+  }
+  return false;
+}
 
 void main() {
   vec3 rel = a_pos + u_offset;
+  if (clipped(rel)) {
+    // Send the point where nothing is drawn.
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 1.0;
+    v_color = vec3(0.0);
+    return;
+  }
   vec4 clip = u_view_proj * vec4(rel, 1.0);
   gl_Position = clip;
 

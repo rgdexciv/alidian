@@ -84,6 +84,16 @@ static COMMANDS: &[Spec] = &[
     spec("measure.rename", "Rename a measurement", "Measure", &[], false),
     spec("measure.clear", "Delete every measurement", "Measure", &[], false),
     spec("units.set", "Choose units and decimals", "App", &[], false),
+    spec("clip.box", "Clip to a box", "Clip", &[], true),
+    spec("clip.slab", "Clip to a slice", "Clip", &[], true),
+    spec("clip.height", "Clip to a range of heights", "Clip", &[], true),
+    spec("clip.polygon", "Clip to an outline", "Clip", &[], false),
+    spec("clip.from_area", "Clip to a measured area", "Clip", &[], false),
+    spec("clip.update", "Change a clip", "Clip", &[], false),
+    spec("clip.toggle", "Switch a clip on or off", "Clip", &[], false),
+    spec("clip.invert", "Keep the other side of a clip", "Clip", &[], false),
+    spec("clip.delete", "Delete a clip", "Clip", &[], false),
+    spec("clip.clear", "Delete every clip", "Clip", &[], true),
     spec("scene.close", "Close a scene", "Scene", &[], false),
     spec("palette.open", "Open the command list", "App", &["Ctrl+K"], true),
     spec("palette.close", "Close the command list", "App", &[], false),
@@ -399,7 +409,10 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => return Err(format!("There is no command \"{id}\".")),
+            _ => match self.clip_command(id, args) {
+                Some(result) => result?,
+                None => return Err(format!("There is no command \"{id}\".")),
+            },
         }
         Ok(Value::Null)
     }

@@ -9,6 +9,7 @@ mod edl;
 mod lines;
 mod points;
 
+use datum_core::clip::GpuClips;
 use datum_core::gizmo::Overlay;
 use edl::EdlPass;
 use glam::{Mat4, Vec3};
@@ -41,6 +42,8 @@ pub struct FrameParams {
     pub near: f32,
     pub far: f32,
     pub ortho: bool,
+    /// Clips the shader applies, relative to this view's eye.
+    pub clip: GpuClips,
 }
 
 /// A small view of its own drawn on top of a view, such as the view cube.

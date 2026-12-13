@@ -1,6 +1,7 @@
 //! Datum core: everything that does not need a browser.
 
 pub mod camera;
+pub mod clip;
 pub mod cloud;
 pub mod color;
 pub mod command;
