@@ -76,7 +76,9 @@ impl Session {
     fn prelabel_run(&mut self) -> Result<(), String> {
         let points = self.prelabel_points();
         if points.is_empty() {
-            return Err("There are no points in view to look at.".into());
+            self.labels.proposals.clear();
+            self.say("There are no points in view to look at: open a cloud, or move the view onto one.");
+            return Ok(());
         }
         let proposer = GeometricProposer::default();
         self.labels.proposals = proposer.propose(&points, &self.labels.taxonomy);
