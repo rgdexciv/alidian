@@ -68,12 +68,29 @@ const TURN_AFTER: f64 = 0.3;
 /// prediction grown by `SEARCH_MARGIN`; its size kept, its heading taken
 /// from the way it moved (the end nearer its old heading). `None` when
 /// fewer than `LEAST_POINTS` are there. Returns the box and its new velocity.
+/// Where Follow can find a box in the next frame: the middle of its reach
+/// in plan, how far round that it may look, and the heights it looks between.
+/// The window starts at the predicted place and moves at most five times
+/// by less than its own size.
+pub fn follow_reach(prev: &BoxPose, velocity: glam::DVec3) -> (glam::DVec2, f64, [f64; 2]) {
+    let half = [prev.size[0] / 2.0 + SEARCH_MARGIN, prev.size[1] / 2.0 + SEARCH_MARGIN, prev.size[2] / 2.0 + SEARCH_MARGIN];
+    let at = glam::DVec3::from(prev.center) + velocity;
+    (at.truncate(), half[0].hypot(half[1]) * 6.0, [at.z - half[2], at.z + half[2]])
+}
+
 pub fn follow(prev: BoxPose, velocity: glam::DVec3, points: &[glam::DVec3], ground: &dyn Fn(glam::DVec2) -> Option<f64>) -> Option<(BoxPose, glam::DVec3)> {
     use glam::{DVec2, DVec3};
     let start = DVec3::from(prev.center);
     let (s, c) = prev.yaw.sin_cos();
     let half = [prev.size[0] / 2.0 + SEARCH_MARGIN, prev.size[1] / 2.0 + SEARCH_MARGIN, prev.size[2] / 2.0 + SEARCH_MARGIN];
-    let standing: Vec<DVec3> = points.iter().copied().filter(|p| p.is_finite() && ground(p.truncate()).is_none_or(|g| p.z - g > ABOVE_GROUND)).collect();
+    // Only points the window can reach are looked at, and only they are asked for their ground.
+    let (mid, reach, heights) = follow_reach(&prev, velocity);
+    let standing: Vec<DVec3> = points
+        .iter()
+        .copied()
+        .filter(|p| p.is_finite() && (p.truncate() - mid).length() <= reach && (heights[0]..=heights[1]).contains(&p.z))
+        .filter(|p| ground(p.truncate()).is_none_or(|g| p.z - g > ABOVE_GROUND))
+        .collect();
     let around = |at: DVec3| -> Option<DVec3> {
         let inside: Vec<&DVec3> = standing
             .iter()

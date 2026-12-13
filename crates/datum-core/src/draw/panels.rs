@@ -67,10 +67,13 @@ impl Session {
 
         let chosen: Vec<&Object> = d.objects.iter().filter(|o| d.selected.contains(&o.id)).collect();
         if let [one] = chosen[..] {
+            // A followed box as it is on the frame shown.
+            let now = Object { shape: self.shape_now(one).into_owned(), ..one.clone() };
             let mut items = vec![labelled(Widget::Field { label: "Name".into(), value: one.name.clone(), placeholder: String::new(), live: false, run: with("draw.rename", json!({ "id": one.id.0 }), "name") })];
-            items.push(Widget::Pairs { rows: self.object_facts(one) });
-            if let Shape::Cuboid { size, yaw, .. } = one.shape {
-                for (label, field, value) in [("Length (m)", "size_x", size[0]), ("Width (m)", "size_y", size[1]), ("Height (m)", "size_z", size[2]), ("Heading (degrees)", "yaw", yaw.to_degrees())] {
+            items.push(Widget::Pairs { rows: self.object_facts(&now) });
+            if let Shape::Cuboid { center, size, yaw } = now.shape {
+                let fields = [("Middle X (m)", "cx", center[0]), ("Middle Y (m)", "cy", center[1]), ("Middle Z (m)", "cz", center[2]), ("Length (m)", "size_x", size[0]), ("Width (m)", "size_y", size[1]), ("Height (m)", "size_z", size[2]), ("Heading (degrees)", "yaw", yaw.to_degrees())];
+                for (label, field, value) in fields {
                     items.push(labelled(Widget::Number { label: label.into(), value: round3(value), run: with("draw.update", json!({ "id": one.id.0 }), field) }));
                 }
             }

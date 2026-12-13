@@ -123,6 +123,7 @@ impl Session {
 
     /// Stop showing the recording and close its frames.
     pub fn recording_close(&mut self) {
+        self.labels.proposals.clear();
         if let Some(rec) = self.recording.take() {
             for scene in rec.open.into_values() {
                 self.scene_close(scene);

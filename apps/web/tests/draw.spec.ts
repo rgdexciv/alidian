@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { lasHills } from "./files";
-import { ready, stats, topic } from "./helpers";
+import { keptProject, ready, stats, topic } from "./helpers";
 
 type Datum = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
@@ -139,7 +139,7 @@ test("drawn lines come back after a reload, export as GeoJSON, and a saved proje
   await page.mouse.click(cx + 120, cy + 40);
   await page.keyboard.press("Enter");
   const drawn = (await topic<Drawn>(page, "draw")).objects[0];
-  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("datum-project") ?? "")).toContain(drawn.id);
+  await expect.poll(() => keptProject(page)).toContain(drawn.id);
 
   // The page keeps drawings, not clouds: the cloud is opened again.
   ({ cx, cy } = await hillsFromAbove(page, true));
@@ -169,6 +169,36 @@ test("drawn lines come back after a reload, export as GeoJSON, and a saved proje
   expect((await topic<Drawn>(page, "draw")).objects).toHaveLength(0);
   await page.getByTestId("project-input").setInputFiles({ name: "datum-project.datum", mimeType: "application/json", buffer: await readFile((await project.path())!) });
   await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.map((o) => o.id)).toEqual([drawn.id]);
-  expect((await topic<Drawn>(page, "draw")).steps.map((s) => s.name)).toEqual(["Delete", "Open project"]);
+  // Opening starts the history again; undoing it brings back the project before.
+  expect((await topic<Drawn>(page, "draw")).steps.map((s) => s.name)).toEqual(["Open project"]);
+  expect(errors).toEqual([]);
+});
+
+test("a project bigger than local storage is kept and comes back after a reload", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { cx, cy } = await hillsFromAbove(page);
+  await page.keyboard.press("l");
+  await page.mouse.click(cx - 120, cy);
+  await page.mouse.click(cx + 120, cy + 40);
+  await page.keyboard.press("Enter");
+  await page.getByTestId("tab-files").click();
+  const files = page.getByTestId("files-panel");
+  const [download] = await Promise.all([page.waitForEvent("download"), files.getByRole("button", { name: "Save project" }).click()]);
+  // The saved project with a scan of 1.2 million points painted every other point: about 7 MB.
+  const project = JSON.parse(await readFile((await download.path())!, "utf8"));
+  const runs = Array.from({ length: 1_200_000 }, (_, i) => [1, i % 2]);
+  project.painted = { codes: ["ground"], scans: { "survey.las|1200000": { total: 1_200_000, runs } } };
+  const text = JSON.stringify(project);
+  expect(text.length).toBeGreaterThan(6_000_000);
+  await page.getByTestId("project-input").setInputFiles({ name: "big.datum", mimeType: "application/json", buffer: Buffer.from(text) });
+  await expect.poll(async () => (await keptProject(page)).length, { timeout: 30_000 }).toBeGreaterThan(6_000_000);
+
+  // A reload takes the kept project up again, and keeps it again whole.
+  await hillsFromAbove(page, true);
+  await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.length, { timeout: 30_000 }).toBe(1);
+  await page.waitForTimeout(1500);
+  expect((await keptProject(page)).length).toBeGreaterThan(6_000_000);
+  expect((await topic<{ message: string }>(page, "status")).message).not.toContain("could not be kept");
   expect(errors).toEqual([]);
 });

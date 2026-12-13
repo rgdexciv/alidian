@@ -152,6 +152,8 @@ impl Objects {
 
 pub mod geom;
 
+pub mod ground;
+
 pub mod export;
 
 pub mod ops;

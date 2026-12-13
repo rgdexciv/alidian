@@ -59,22 +59,37 @@ impl History {
 
     /// Give points of scans one code as one named step: `parts` holds each
     /// scan's key, its point count and the points. A step that changes no
-    /// point is not recorded.
-    pub fn apply_points(&mut self, objects: &mut Objects, name: &str, at: u64, code: u8, parts: Vec<(String, usize, Vec<u32>)>) -> bool {
+    /// point is not recorded. Returns how many points changed.
+    pub fn apply_points(&mut self, objects: &mut Objects, name: &str, at: u64, code: u8, parts: Vec<(String, usize, Vec<u32>)>) -> usize {
         let mut recorded = Vec::new();
+        let mut changed = 0;
         for (scan, total, indices) in parts {
             let before = objects.painted.set(&scan, total, &indices, code);
             if !before.is_empty() {
+                changed += before.len();
                 recorded.push(Change::Points { scan, before, code });
             }
         }
         if recorded.is_empty() {
-            return false;
+            return 0;
         }
         self.steps.truncate(self.done);
         self.steps.push(Step { name: name.to_string(), at, changes: recorded });
         self.done = self.steps.len();
-        true
+        changed
+    }
+
+    /// A step that only names something the session undoes itself (opening
+    /// a project): it changes no object here.
+    pub fn mark(&mut self, name: &str, at: u64) {
+        self.steps.truncate(self.done);
+        self.steps.push(Step { name: name.to_string(), at, changes: Vec::new() });
+        self.done = self.steps.len();
+    }
+
+    /// Whether the next step to undo is a mark.
+    pub fn next_undo_is_mark(&self) -> bool {
+        self.done.checked_sub(1).and_then(|i| self.steps.get(i)).is_some_and(|s| s.changes.is_empty())
     }
 
     /// Undo the last step done; its name, or `None` when there is none.

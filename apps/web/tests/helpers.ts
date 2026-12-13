@@ -15,7 +15,14 @@ export interface Stats {
 export async function ready(page: Page, keepSettings = false): Promise<void> {
   await page.goto("/");
   if (!keepSettings) {
-    await page.evaluate(() => window.localStorage.clear());
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          window.localStorage.clear();
+          const gone = indexedDB.deleteDatabase("datum");
+          gone.onsuccess = gone.onerror = gone.onblocked = () => done();
+        }),
+    );
     await page.reload();
   }
   await page.waitForFunction(() => Boolean((window as unknown as { __datum?: unknown }).__datum), null, { timeout: 60_000 });
@@ -148,4 +155,28 @@ export async function hillsFromAbove(page: Page, keepStorage = false) {
   await page.waitForTimeout(300);
   const box = (await page.getByTestId("stage").boundingBox())!;
   return { cx: box.x + box.width / 2, cy: box.y + box.height / 2 };
+}
+
+/** The project the page keeps between visits, as text ("" when there is none). */
+export async function keptProject(page: Page): Promise<string> {
+  return page.evaluate(
+    () =>
+      new Promise<string>((done) => {
+        const open = indexedDB.open("datum", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("kept");
+        open.onerror = () => done("");
+        open.onsuccess = () => {
+          const db = open.result;
+          const get = db.transaction("kept", "readonly").objectStore("kept").get("datum-project");
+          get.onsuccess = () => {
+            db.close();
+            done(typeof get.result === "string" ? get.result : "");
+          };
+          get.onerror = () => {
+            db.close();
+            done("");
+          };
+        };
+      }),
+  );
 }

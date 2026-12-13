@@ -101,6 +101,15 @@ impl Session {
         self.drawing.objects.iter().filter(|o| o.label.as_deref() == Some(id)).count()
     }
 
+    /// How many points are painted with a label.
+    pub(crate) fn count_painted(&self, id: &str) -> usize {
+        let painted = self.drawing.objects.painted();
+        let Some(code) = painted.codes.iter().position(|c| c == id).and_then(|p| u8::try_from(p + 1).ok()) else {
+            return 0;
+        };
+        painted.scans.values().map(|list| list.iter().filter(|c| **c == code).count()).sum()
+    }
+
     pub(crate) fn label_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
         let text_arg = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let result = if let Some(n) = id.strip_prefix("label.key_").and_then(|n| n.parse::<usize>().ok()) {
@@ -307,6 +316,7 @@ impl Session {
 
     fn label_set(&mut self, id: &str, field: &str, value: &Value) -> Result<(), String> {
         let used = self.count_labelled(id);
+        let painted = self.count_painted(id);
         let mut list = self.labels.taxonomy.clone();
         let class = list.classes.iter_mut().find(|c| c.id == id).ok_or("There is no such label.")?;
         match field {
@@ -327,6 +337,9 @@ impl Session {
                 let g = value.as_str().and_then(geometry_named).ok_or("A label is a line, polygon, box or points.")?;
                 if g != class.geometry && used > 0 {
                     return Err(format!("{used} objects are labelled {}; their label keeps its geometry.", class.name));
+                }
+                if g != class.geometry && painted > 0 {
+                    return Err(format!("{painted} points are painted {}; the label keeps its geometry.", class.name));
                 }
                 class.geometry = g;
             }
@@ -356,6 +369,10 @@ impl Session {
             let (s, them) = if used == 1 { ("", "it") } else { ("s", "them") };
             return Err(format!("{used} object{s} labelled {}; relabel or delete {them} first.", class.name));
         }
+        let painted = self.count_painted(id);
+        if painted > 0 {
+            return Err(format!("{painted} points are painted {}; clear them first.", class.name));
+        }
         if let Some(other) = self.labels.taxonomy.classes.iter().find(|c| c.links.iter().any(|r| r.to.iter().any(|t| t == id))) {
             return Err(format!("{}'s links point to it; change them first.", other.name));
         }
@@ -371,7 +388,8 @@ impl Session {
     /// use labels it lacks.
     pub fn labels_load(&mut self, text: &str) -> Result<(), String> {
         let list = Taxonomy::from_json(text)?;
-        let used: BTreeSet<&str> = self.drawing.objects.iter().filter_map(|o| o.label.as_deref()).collect();
+        let mut used: BTreeSet<&str> = self.drawing.objects.iter().filter_map(|o| o.label.as_deref()).collect();
+        used.extend(self.drawing.objects.painted().codes.iter().map(String::as_str).filter(|id| self.count_painted(id) > 0));
         let missing: Vec<&str> = used.into_iter().filter(|id| list.find(id).is_none()).collect();
         if !missing.is_empty() {
             return Err(format!("This list has no {} that objects here use; it was not opened.", missing.iter().take(3).copied().collect::<Vec<_>>().join(", ")));
@@ -751,16 +769,27 @@ impl Session {
     /// Take the user to a finding: its frame, its object selected, the view on it.
     fn validation_go(&mut self, id: ObjectId, frame: Option<usize>) -> Result<(), String> {
         let o = self.drawing.objects.get(&id).cloned().ok_or("That object is no longer there.")?;
-        if let Some(f) = frame.or(o.frame) {
+        // A followed box is shown on a frame it is on: this one when it is
+        // there, else its first key frame.
+        let tracked = o.track.as_ref().and_then(|t| {
+            let current = self.recording.as_ref()?.current;
+            if t.at(current).is_some() {
+                None
+            } else {
+                t.keys.keys().next().copied()
+            }
+        });
+        if let Some(f) = frame.or(o.frame).or(tracked) {
             if self.recording.is_some() {
                 self.frame_go(f);
             }
         }
+        let now = crate::draw::Object { shape: self.shape_now(&o).into_owned(), ..o.clone() };
         self.drawing.selected = [id].into();
         self.drawing.vertices.clear();
         let mut to = self.camera.clone();
-        to.target = self.to_local(super::validate::middle(&o).to_array());
-        to.dist = (super::validate::reach(&o) * 2.0).max(8.0) as f32;
+        to.target = self.to_local(super::validate::middle(&now).to_array());
+        to.dist = (super::validate::reach(&now) * 2.0).max(8.0) as f32;
         self.go(to);
         Ok(())
     }

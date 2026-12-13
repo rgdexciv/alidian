@@ -2,7 +2,7 @@
 //! positions becomes a track, edits on other frames add key frames, and
 //! "Follow" walks forward frame by frame, keeping the box on its points.
 
-use super::track::{follow, BoxPose, Track};
+use super::track::{follow, follow_reach, BoxPose, Track};
 use crate::draw::tools::ToolKind;
 use crate::draw::{Object, ObjectId, Shape};
 use crate::session::{split_key, Session};
@@ -118,6 +118,7 @@ impl Session {
         });
         let pose = pose.ok_or("That track has no key frames.")?;
         track.keys.insert(frame, pose);
+        o.shape = Shape::Cuboid { center: pose.center, size: pose.size, yaw: pose.yaw };
         let at = self.now();
         let d = &mut self.drawing;
         d.history.apply(&mut d.objects, "Key frame", at, vec![(o.id.clone(), Some(o))]);
@@ -136,6 +137,9 @@ impl Session {
             return Err("A followed box keeps at least one key frame; delete the box instead.".into());
         }
         track.keys.remove(&frame);
+        if let Some(p) = track.at(frame).or_else(|| track.keys.values().next().copied()) {
+            o.shape = Shape::Cuboid { center: p.center, size: p.size, yaw: p.yaw };
+        }
         let at = self.now();
         let d = &mut self.drawing;
         d.history.apply(&mut d.objects, "Delete key frame", at, vec![(o.id.clone(), Some(o))]);
@@ -175,6 +179,8 @@ impl Session {
         if self.current_frame() != Some(next) || !self.scene_settled(scene) {
             return;
         }
+        // The frame's points within the box's reach, and the ground under them from one grid.
+        let (mid, reach, heights) = follow_reach(&job.pose, job.velocity);
         let mut points = Vec::new();
         for key in self.loaded_keys() {
             let (s, _) = split_key(key);
@@ -185,9 +191,16 @@ impl Session {
                 continue;
             };
             let o = sc.tree.origin;
-            points.extend(held.points.pos.iter().map(|p| DVec3::new(o[0] + f64::from(p[0]), o[1] + f64::from(p[1]), o[2] + f64::from(p[2]))));
+            points.extend(
+                held.points
+                    .pos
+                    .iter()
+                    .map(|p| DVec3::new(o[0] + f64::from(p[0]), o[1] + f64::from(p[1]), o[2] + f64::from(p[2])))
+                    .filter(|p| (p.truncate() - mid).length() <= reach && (heights[0]..=heights[1]).contains(&p.z)),
+            );
         }
-        let ground = |xy: glam::DVec2| self.ground_at(xy);
+        let grid = self.ground_grid(mid - glam::DVec2::splat(reach), mid + glam::DVec2::splat(reach));
+        let ground = |xy: glam::DVec2| grid.at(xy);
         match follow(job.pose, job.velocity, &points, &ground) {
             Some((pose, velocity)) => {
                 if let Some(mut o) = self.drawing.objects.get(&job.id).cloned() {
@@ -220,7 +233,11 @@ impl Session {
         };
         let after = self.drawing.objects.get(&job.id).cloned();
         self.drawing.objects.set(&job.id, Some(job.before.clone()));
-        if let Some(after) = after {
+        if let Some(mut after) = after {
+            // The box as it ends, where the follow left it.
+            if let Some(p) = after.track.as_ref().and_then(|t| t.keys.values().next_back().copied()) {
+                after.shape = Shape::Cuboid { center: p.center, size: p.size, yaw: p.yaw };
+            }
             let at = self.now();
             let d = &mut self.drawing;
             d.history.apply(&mut d.objects, "Follow", at, vec![(job.id.clone(), Some(after))]);

@@ -20,7 +20,9 @@ pub fn decode(runs: &[(u32, u8)], len: usize) -> Result<Vec<u8>, String> {
     if total != len as u64 {
         return Err(format!("The painted classes cover {total} points, but the scan has {len}."));
     }
-    let mut out = Vec::with_capacity(len);
+    let mut out = Vec::new();
+    // Asked for, not demanded: a scan too big for the page is refused, not fatal.
+    out.try_reserve_exact(len).map_err(|_| format!("{len} painted points need more memory than this page has."))?;
     for &(n, c) in runs {
         out.resize(out.len() + n as usize, c);
     }

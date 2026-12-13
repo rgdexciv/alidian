@@ -114,6 +114,8 @@ pub struct Drawing {
     pub(crate) extra: serde_json::Map<String, Value>,
     /// The names of the steps an opened project was made with.
     pub(crate) earlier: Vec<String>,
+    /// The project as it was before one was opened, for undoing the open.
+    pub(crate) before_open: Option<String>,
 }
 
 impl Default for Drawing {
@@ -132,6 +134,7 @@ impl Default for Drawing {
             grab: None,
             last_click: None,
             extra: serde_json::Map::new(),
+            before_open: None,
             earlier: Vec::new(),
         }
     }
@@ -241,9 +244,10 @@ impl Session {
     /// measuring tool down and brings the Draw panel forward.
     pub(crate) fn take_draw_tool(&mut self, kind: Option<ToolKind>) {
         self.grab_release();
-        if kind.is_some() {
+        if let Some(kind) = kind {
             self.take_tool(None);
-            self.dock.show("draw");
+            // A painting tool's options (label, brush, ground) are in the Labels panel.
+            self.dock.show(if kind.paints() { "labels" } else { "draw" });
             self.touch("layout");
         }
         let d = &mut self.drawing;
@@ -266,7 +270,7 @@ impl Session {
     /// windows in plan (lowest and highest corner), in world coordinates.
     /// Every loaded part of the shown scenes counts, whatever the view shows,
     /// and parts whose cube misses every window are not read at all.
-    fn points_near(&self, windows: &[(DVec2, DVec2)], mut each: impl FnMut(DVec3)) {
+    pub(crate) fn points_near(&self, windows: &[(DVec2, DVec2)], mut each: impl FnMut(DVec3)) {
         if windows.is_empty() {
             return;
         }
@@ -994,6 +998,7 @@ impl Session {
         } else {
             match id {
                 "draw.finish" => self.finish_draw(),
+                "edit.undo" if self.drawing.history.next_undo_is_mark() && self.drawing.before_open.is_some() => self.undo_open(),
                 "edit.undo" => match self.drawing.history.undo(&mut self.drawing.objects) {
                     Some(name) => {
                         self.say(&format!("Undone: {name}."));
@@ -1072,10 +1077,15 @@ impl Session {
 
     /// Undo or redo until the first `n` steps are done.
     fn go_to_step(&mut self, n: usize) {
+        // An open project's first step is the open itself, undone whole.
+        let marked = self.drawing.before_open.is_some();
         let d = &mut self.drawing;
         let done = d.history.steps().iter().filter(|s| !s.undone).count();
         if n < done {
-            d.history.undo_to(&mut d.objects, n);
+            d.history.undo_to(&mut d.objects, n.max(usize::from(marked)));
+            if n == 0 && marked {
+                let _ = self.undo_open();
+            }
         } else {
             for _ in done..n {
                 if d.history.redo(&mut d.objects).is_none() {
@@ -1138,8 +1148,21 @@ impl Session {
 
     /// The frame changed: objects it hides are let go, and a drawing begun
     /// on the last frame is dropped, so nothing unseen is changed.
+    /// Undo opening a project: the project before it comes back whole, its
+    /// drawing, painted points and label list together.
+    fn undo_open(&mut self) -> Result<(), String> {
+        let before = self.drawing.before_open.take().ok_or("There is nothing to undo.")?;
+        self.project_load(&before, false)?;
+        self.say("Undone: Open project.");
+        Ok(())
+    }
+
     pub(crate) fn drawing_frame_changed(&mut self) {
         self.grab_release();
+        if !self.labels.proposals.is_empty() {
+            self.labels.proposals.clear();
+            self.touch("labels");
+        }
         let hidden: Vec<ObjectId> = self.drawing.objects.iter().filter(|o| !self.shown(o)).map(|o| o.id.clone()).collect();
         let d = &mut self.drawing;
         d.selected.retain(|id| !hidden.contains(id));
@@ -1236,7 +1259,7 @@ impl Session {
             }
             let step = if moved { "Key frame" } else { "Change box" };
             let d = &mut self.drawing;
-            d.history.apply(&mut d.objects, step, at, vec![(id, Some(Object { track: Some(track), ..o }))]);
+            d.history.apply(&mut d.objects, step, at, vec![(id, Some(Object { track: Some(track), shape: Shape::Cuboid { center, size, yaw }, ..o }))]);
             return Ok(());
         }
         let d = &mut self.drawing;

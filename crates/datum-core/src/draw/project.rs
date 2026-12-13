@@ -2,7 +2,7 @@
 //! that made them, as JSON. Fields a later version adds are kept as they are
 //! and written back, so opening and saving here never loses them.
 
-use super::{History, Object, ObjectId, Objects, Shape};
+use super::{History, Object, Objects, Shape};
 use crate::annotate::{Geometry, Taxonomy};
 use std::collections::BTreeMap;
 use crate::measure::{Kind, Measure};
@@ -11,6 +11,9 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub const PROJECT_VERSION: u64 = 1;
+
+/// Painted points a project may hold in all, one byte each.
+const MOST_PAINTED: u64 = 1_000_000_000;
 
 /// No surveyed place is further than this from zero, in metres.
 const FARTHEST: f64 = 1e9;
@@ -122,13 +125,22 @@ impl Session {
                     return Err("The project paints more than 255 labels.".into());
                 }
                 let mut scans = BTreeMap::new();
+                let mut held = 0u64;
                 for (key, scan) in v.get("scans").and_then(Value::as_object).into_iter().flatten() {
-                    let total = scan.get("total").and_then(Value::as_u64).filter(|t| *t <= 2_000_000_000).ok_or("The project's painted points could not be read.")? as usize;
+                    let total = scan.get("total").and_then(Value::as_u64).ok_or("The project's painted points could not be read.")?;
                     let runs: Vec<(u32, u8)> = scan.get("runs").cloned().and_then(|r| serde_json::from_value(r).ok()).ok_or("The project's painted points could not be read.")?;
                     if runs.iter().any(|(_, code)| usize::from(*code) > codes.len()) {
                         return Err("The project's painted points use a label it does not list.".into());
                     }
-                    scans.insert(key.clone(), crate::annotate::classes::decode(&runs, total).map_err(|e| format!("The project's painted points are damaged: {e}"))?);
+                    // A scan with nothing painted needs nothing kept.
+                    if runs.iter().all(|(_, code)| *code == 0) {
+                        continue;
+                    }
+                    held += total;
+                    if total > MOST_PAINTED || held > MOST_PAINTED {
+                        return Err(format!("The project's painted points cover {held} points, more than the {MOST_PAINTED} this page can hold."));
+                    }
+                    scans.insert(key.clone(), crate::annotate::classes::decode(&runs, total as usize).map_err(|e| format!("The project's painted points are damaged: {e}"))?);
                 }
                 Some(crate::annotate::classes::PointClasses { codes, scans, rev: 0 })
             }
@@ -137,23 +149,25 @@ impl Session {
         file.remove("datum");
         file.remove("version");
 
-        // Everything is checked: now the drawing changes.
+        // Everything is checked: now the drawing changes. The project before
+        // an open is kept, so undoing the open brings it all back.
+        let before = step.then(|| self.project_json());
+        self.labels.proposals.clear();
         let (count, measured) = (objects.len(), measures.len());
         let at = self.now();
         let d = &mut self.drawing;
-        if step {
-            let incoming: HashSet<ObjectId> = objects.iter().map(|o| o.id.clone()).collect();
-            let mut changes: Vec<(ObjectId, Option<Object>)> = d.objects.iter().filter(|o| !incoming.contains(&o.id)).map(|o| (o.id.clone(), None)).collect();
-            changes.extend(objects.into_iter().map(|o| (o.id.clone(), Some(o))));
-            d.history.apply(&mut d.objects, "Open project", at, changes);
-        } else {
-            d.objects = Objects::default();
-            for o in objects {
-                let id = o.id.clone();
-                d.objects.set(&id, Some(o));
-            }
-            d.history = History::default();
+        // Undo steps from before would replay against another project's
+        // labels and points: the history starts again from the open.
+        d.objects = Objects::default();
+        for o in objects {
+            let id = o.id.clone();
+            d.objects.set(&id, Some(o));
         }
+        d.history = History::default();
+        if step {
+            d.history.mark("Open project", at);
+        }
+        d.before_open = before;
         let rev = d.objects.painted.rev + 1;
         d.objects.painted = painted.unwrap_or_default();
         d.objects.painted.rev = rev;

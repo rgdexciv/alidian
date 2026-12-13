@@ -1,6 +1,7 @@
 // What the panels read. Every value here is a copy of something the engine
 // decided; components render it and send commands back, nothing more.
 
+import { keep, recall } from "./kept";
 import { create } from "zustand";
 import { Engine } from "./load";
 
@@ -45,30 +46,73 @@ interface Store {
 }
 
 const SETTINGS_KEY = "datum-settings";
-/** The drawing and measurements, kept as they change so a reload loses nothing. */
+/** The project (drawing, labels, painted points, measurements), kept as it changes so a reload loses nothing. */
 const PROJECT_KEY = "datum-project";
 let keepTimer: ReturnType<typeof setTimeout> | null = null;
 let keepFailed = false;
+/** Nothing is kept until what was kept before has been taken up. */
+let restored = false;
 
-/** Keep the project in the browser a moment after the drawing stops changing. */
+function keepFailedOnce(engine: Engine) {
+  // Said once: the storage is full or blocked, or the engine has gone.
+  if (keepFailed) return;
+  keepFailed = true;
+  try {
+    engine.say("The project could not be kept in this browser, its storage is full or blocked. Save the project to a file to keep it.");
+  } catch {
+    // The engine has gone with its page.
+  }
+}
+
+/** Keep the project in the browser a moment after it stops changing. */
 function keepProject(engine: Engine) {
+  if (!restored) return;
   if (keepTimer) clearTimeout(keepTimer);
   keepTimer = setTimeout(() => {
     keepTimer = null;
+    let text: string;
     try {
-      window.localStorage.setItem(PROJECT_KEY, engine.project_json());
-      keepFailed = false;
+      text = engine.project_json();
     } catch {
-      // Said once: the storage is full or blocked, or the engine has gone.
-      if (keepFailed) return;
-      keepFailed = true;
-      try {
-        engine.say("The drawing could not be kept in this browser, its storage is full or blocked. Save the project to a file to keep it.");
-      } catch {
-        // The engine has gone with its page.
-      }
+      return; // The engine has gone with its page.
     }
+    keep(PROJECT_KEY, text).then(
+      () => {
+        keepFailed = false;
+      },
+      () => keepFailedOnce(engine),
+    );
   }, 800);
+}
+
+/** Take up the project kept on an earlier visit (or, from before, in local storage). */
+async function restoreProject(engine: Engine) {
+  let kept: string | null = null;
+  try {
+    kept = await recall(PROJECT_KEY);
+  } catch {
+    // The database can be blocked; local storage may still hold an older keep.
+  }
+  let older: string | null = null;
+  try {
+    older = window.localStorage.getItem(PROJECT_KEY);
+  } catch {
+    // Storage can be blocked.
+  }
+  kept ??= older;
+  if (useStore.getState().engine === engine && kept) {
+    // A kept project that cannot be read is set aside, never written over.
+    if (!engine.project_restore(kept)) await keep(`${PROJECT_KEY}-backup`, kept).catch(() => undefined);
+  }
+  if (older !== null) {
+    try {
+      window.localStorage.removeItem(PROJECT_KEY);
+    } catch {
+      // Nothing to tidy where storage is blocked.
+    }
+  }
+  restored = true;
+  if (useStore.getState().engine === engine) keepProject(engine);
 }
 
 export const useStore = create<Store>(() => ({ engine: null, topics: {}, openFiles: () => {}, exportScene: () => {}, openFolder: () => {} }));
@@ -87,14 +131,9 @@ export function attach(engine: Engine, openFiles: Store["openFiles"], exportScen
   } catch {
     // Storage can be blocked; the defaults are fine.
   }
-  try {
-    const kept = window.localStorage.getItem(PROJECT_KEY);
-    // A kept drawing that cannot be read is set aside, never written over.
-    if (kept && !engine.project_restore(kept)) window.localStorage.setItem(`${PROJECT_KEY}-backup`, kept);
-  } catch {
-    // Storage can be blocked; the page starts with nothing drawn.
-  }
+  restored = false;
   useStore.setState({ engine, topics: {}, openFiles, exportScene, openFolder });
+  void restoreProject(engine);
   sync(engine);
 }
 
@@ -111,7 +150,7 @@ export function sync(engine: Engine) {
     seen.set(topic, revision);
     const text = engine.snapshot(topic);
     (changed ??= {})[topic] = JSON.parse(text);
-    if (topic === "draw" || topic === "measure") keepProject(engine);
+    if (topic === "draw" || topic === "measure" || topic === "labels") keepProject(engine);
     if (topic === "settings") {
       try {
         window.localStorage.setItem(SETTINGS_KEY, text);
