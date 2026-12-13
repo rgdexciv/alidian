@@ -499,6 +499,44 @@ impl Engine {
         self.session.say(text);
     }
 
+    /// Everything drawn and measured, as the text of a `.datum` project file.
+    pub fn project_json(&self) -> String {
+        self.session.project_json()
+    }
+
+    /// Open a project the person chose, as one step Undo can take back. A
+    /// refusal is said on the status line; false then.
+    pub fn project_open(&mut self, text: &str) -> bool {
+        match self.session.project_load(text, true) {
+            Ok(()) => true,
+            Err(message) => {
+                self.session.say(&message);
+                false
+            }
+        }
+    }
+
+    /// Restore the project kept in this browser, with an empty history.
+    pub fn project_restore(&mut self, text: &str) -> bool {
+        match self.session.project_load(text, false) {
+            Ok(()) => true,
+            Err(message) => {
+                self.session.say(&format!("The drawing kept in this browser could not be read, so it was set aside. {message}"));
+                false
+            }
+        }
+    }
+
+    /// Every drawn object as GeoJSON, in the cloud's own coordinates.
+    pub fn drawing_geojson(&self) -> String {
+        datum_core::draw::export::geojson(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
+    }
+
+    /// Every drawn object as an ASCII DXF.
+    pub fn drawing_dxf(&self) -> String {
+        datum_core::draw::export::dxf(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
+    }
+
     /// Scenes closed since the last call; the page lets their readers go.
     pub fn take_closed(&mut self) -> Vec<u32> {
         self.session.take_closed()

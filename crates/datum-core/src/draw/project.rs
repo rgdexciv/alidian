@@ -1,0 +1,136 @@
+//! The project file: drawn objects, measurements and the names of the steps
+//! that made them, as JSON. Fields a later version adds are kept as they are
+//! and written back, so opening and saving here never loses them.
+
+use super::{History, Object, ObjectId, Objects, Shape};
+use crate::measure::{Kind, Measure};
+use crate::session::Session;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+pub const PROJECT_VERSION: u64 = 1;
+
+/// No surveyed place is further than this from zero, in metres.
+const FARTHEST: f64 = 1e9;
+
+fn usable(p: &[f64; 3]) -> bool {
+    p.iter().all(|v| v.is_finite() && v.abs() <= FARTHEST)
+}
+
+/// Why an object from a file cannot be drawn, if it cannot.
+fn damage(o: &Object) -> Option<&'static str> {
+    if o.id.0.trim().is_empty() {
+        return Some("it has no id");
+    }
+    match &o.shape {
+        Shape::Polyline { points } if points.len() < 2 => Some("a line needs two corners"),
+        Shape::Polygon { points } if points.len() < 3 => Some("a polygon needs three corners"),
+        Shape::Polyline { points } | Shape::Polygon { points } if !points.iter().all(usable) => Some("a corner is not a usable number"),
+        Shape::Cuboid { center, size, yaw } if !(usable(center) && usable(size) && yaw.is_finite()) => Some("its place or size is not a usable number"),
+        Shape::Cuboid { size, .. } if size.iter().any(|v| *v <= 0.0) => Some("a box needs some size in every direction"),
+        _ => None,
+    }
+}
+
+/// The list under `key`, or none when the file has no such field.
+fn list(file: &mut serde_json::Map<String, Value>, key: &str, what: &str) -> Result<Vec<Value>, String> {
+    match file.remove(key) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(items)) => Ok(items),
+        Some(_) => Err(format!("The project's {what} could not be read.")),
+    }
+}
+
+impl Session {
+    /// Everything drawn and measured, as the text of a `.datum` file.
+    pub fn project_json(&self) -> String {
+        let d = &self.drawing;
+        let mut out = d.extra.clone();
+        let mut history = d.earlier.clone();
+        history.extend(d.history.steps().into_iter().filter(|s| !s.undone).map(|s| s.name));
+        let measures: Vec<Value> = self.measures.iter().map(|m| json!({ "kind": m.kind.id(), "name": m.name, "points": m.points })).collect();
+        out.insert("datum".into(), json!("project"));
+        out.insert("version".into(), json!(PROJECT_VERSION));
+        out.insert("objects".into(), serde_json::to_value(d.objects.iter().collect::<Vec<_>>()).unwrap_or_else(|_| json!([])));
+        out.insert("measures".into(), Value::Array(measures));
+        out.insert("history".into(), json!(history));
+        Value::Object(out).to_string()
+    }
+
+    /// Open a project in place of what is drawn and measured. With `step`,
+    /// opening is one step of the history, so Undo brings back what was
+    /// there; without, the history starts empty (a project kept in the
+    /// browser, restored when the page opens). Every part is checked first:
+    /// a damaged file changes nothing.
+    pub fn project_load(&mut self, text: &str, step: bool) -> Result<(), String> {
+        let Ok(Value::Object(mut file)) = serde_json::from_str::<Value>(text) else {
+            return Err("This file could not be read as a Datum project.".into());
+        };
+        if file.get("datum").and_then(Value::as_str) != Some("project") {
+            return Err("This file is not a Datum project.".into());
+        }
+        let version = file.get("version").and_then(Value::as_u64).ok_or("The project does not say which version of Datum wrote it.")?;
+
+        let mut objects = Vec::new();
+        let mut ids = HashSet::new();
+        for (n, value) in list(&mut file, "objects", "drawn objects")?.into_iter().enumerate() {
+            let o: Object = serde_json::from_value(value).map_err(|_| format!("Drawn object {} in the project could not be read.", n + 1))?;
+            if let Some(why) = damage(&o) {
+                return Err(format!("{} in the project is damaged: {why}.", o.name));
+            }
+            if !ids.insert(o.id.clone()) {
+                return Err(format!("Two drawn objects in the project have the same id ({}).", o.id.0));
+            }
+            objects.push(o);
+        }
+        let mut measures = Vec::new();
+        for (n, value) in list(&mut file, "measures", "measurements")?.into_iter().enumerate() {
+            let kind = value.get("kind").and_then(Value::as_str).and_then(Kind::parse);
+            let points: Option<Vec<[f64; 3]>> = value.get("points").cloned().and_then(|p| serde_json::from_value(p).ok());
+            let name = value.get("name").and_then(Value::as_str).unwrap_or("").trim().chars().take(80).collect::<String>();
+            match (kind, points) {
+                (Some(kind), Some(points)) if points.len() >= kind.needs() && points.iter().all(usable) => measures.push((kind, name, points)),
+                _ => return Err(format!("Measurement {} in the project could not be read.", n + 1)),
+            }
+        }
+        let earlier: Vec<String> = list(&mut file, "history", "history")?.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        file.remove("datum");
+        file.remove("version");
+
+        // Everything is checked: now the drawing changes.
+        let (count, measured) = (objects.len(), measures.len());
+        let at = self.now();
+        let d = &mut self.drawing;
+        if step {
+            let incoming: HashSet<ObjectId> = objects.iter().map(|o| o.id.clone()).collect();
+            let mut changes: Vec<(ObjectId, Option<Object>)> = d.objects.iter().filter(|o| !incoming.contains(&o.id)).map(|o| (o.id.clone(), None)).collect();
+            changes.extend(objects.into_iter().map(|o| (o.id.clone(), Some(o))));
+            d.history.apply(&mut d.objects, "Open project", at, changes);
+        } else {
+            d.objects = Objects::default();
+            for o in objects {
+                let id = o.id.clone();
+                d.objects.set(&id, Some(o));
+            }
+            d.history = History::default();
+        }
+        d.selected.clear();
+        d.vertices.clear();
+        d.draft.clear();
+        d.extra = file;
+        d.earlier = earlier;
+        self.measures.clear();
+        for (kind, name, points) in measures {
+            self.next_measure += 1;
+            let mut m = Measure::new(self.next_measure, kind, points);
+            m.name = if name.is_empty() { format!("{} {}", kind.title(), self.measures.len() + 1) } else { name };
+            self.measures.push(m);
+        }
+        self.touch_all(&["draw", "measure"]);
+        if step {
+            let newer = if version > PROJECT_VERSION { " It was saved by a newer Datum; what this one does not know is kept as it was." } else { "" };
+            self.say(&format!("Opened the project: {count} drawn objects and {measured} measurements.{newer}"));
+        }
+        Ok(())
+    }
+}

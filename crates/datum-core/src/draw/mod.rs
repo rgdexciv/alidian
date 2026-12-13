@@ -124,6 +124,8 @@ pub mod tools;
 
 mod panels;
 
+pub mod project;
+
 mod session;
 
 pub use session::{DrawSettings, Drawing, Snap, SnapKind};

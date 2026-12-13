@@ -21,6 +21,16 @@ export class Bridge {
   constructor(private engine: Engine) {}
 
   open(file: File, job?: number, columns?: string[]) {
+    // A project file holds drawings and measurements, not points.
+    if (job === undefined && /\.datum$/i.test(file.name)) {
+      file.text().then(
+        (text) => {
+          if (!this.disposed) this.engine.project_open(text);
+        },
+        () => this.engine.say(`${file.name} could not be read.`),
+      );
+      return;
+    }
     if (this.reading.size >= 2) {
       this.queue.push({ file, job, columns });
       return;

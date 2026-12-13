@@ -84,6 +84,38 @@ export class Engine {
         }
     }
     /**
+     * Every drawn object as an ASCII DXF.
+     * @returns {string}
+     */
+    drawing_dxf() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_drawing_dxf(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Every drawn object as GeoJSON, in the cloud's own coordinates.
+     * @returns {string}
+     */
+    drawing_geojson() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_drawing_geojson(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      * @param {number} time_ms
      */
@@ -348,6 +380,45 @@ export class Engine {
      */
     pointer(kind, x, y, button, buttons, mods) {
         wasm.engine_pointer(this.__wbg_ptr, kind, x, y, button, buttons, mods);
+    }
+    /**
+     * Everything drawn and measured, as the text of a `.datum` project file.
+     * @returns {string}
+     */
+    project_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_project_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Open a project the person chose, as one step Undo can take back. A
+     * refusal is said on the status line; false then.
+     * @param {string} text
+     * @returns {boolean}
+     */
+    project_open(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_project_open(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
+     * Restore the project kept in this browser, with an empty history.
+     * @param {string} text
+     * @returns {boolean}
+     */
+    project_restore(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_project_restore(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
     }
     /**
      * Whether a recording is open; when it closes, its reader can go.

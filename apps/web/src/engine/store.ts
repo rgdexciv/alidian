@@ -45,6 +45,31 @@ interface Store {
 }
 
 const SETTINGS_KEY = "datum-settings";
+/** The drawing and measurements, kept as they change so a reload loses nothing. */
+const PROJECT_KEY = "datum-project";
+let keepTimer: ReturnType<typeof setTimeout> | null = null;
+let keepFailed = false;
+
+/** Keep the project in the browser a moment after the drawing stops changing. */
+function keepProject(engine: Engine) {
+  if (keepTimer) clearTimeout(keepTimer);
+  keepTimer = setTimeout(() => {
+    keepTimer = null;
+    try {
+      window.localStorage.setItem(PROJECT_KEY, engine.project_json());
+      keepFailed = false;
+    } catch {
+      // Said once: the storage is full or blocked, or the engine has gone.
+      if (keepFailed) return;
+      keepFailed = true;
+      try {
+        engine.say("The drawing could not be kept in this browser, its storage is full or blocked. Save the project to a file to keep it.");
+      } catch {
+        // The engine has gone with its page.
+      }
+    }
+  }, 800);
+}
 
 export const useStore = create<Store>(() => ({ engine: null, topics: {}, openFiles: () => {}, exportScene: () => {}, openFolder: () => {} }));
 
@@ -61,6 +86,13 @@ export function attach(engine: Engine, openFiles: Store["openFiles"], exportScen
     if (saved && engine.settings_load(saved).length > 0) window.localStorage.setItem(`${SETTINGS_KEY}-backup`, saved);
   } catch {
     // Storage can be blocked; the defaults are fine.
+  }
+  try {
+    const kept = window.localStorage.getItem(PROJECT_KEY);
+    // A kept drawing that cannot be read is set aside, never written over.
+    if (kept && !engine.project_restore(kept)) window.localStorage.setItem(`${PROJECT_KEY}-backup`, kept);
+  } catch {
+    // Storage can be blocked; the page starts with nothing drawn.
   }
   useStore.setState({ engine, topics: {}, openFiles, exportScene, openFolder });
   sync(engine);
@@ -79,6 +111,7 @@ export function sync(engine: Engine) {
     seen.set(topic, revision);
     const text = engine.snapshot(topic);
     (changed ??= {})[topic] = JSON.parse(text);
+    if (topic === "draw" || topic === "measure") keepProject(engine);
     if (topic === "settings") {
       try {
         window.localStorage.setItem(SETTINGS_KEY, text);

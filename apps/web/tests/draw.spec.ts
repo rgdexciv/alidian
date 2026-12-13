@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { lasHills } from "./files";
 import { ready, stats, topic } from "./helpers";
 
@@ -18,8 +19,8 @@ interface Drawn {
 }
 
 /** The hills seen from straight above: a square of points in the middle of the view. */
-async function hillsFromAbove(page: Page) {
-  await ready(page);
+async function hillsFromAbove(page: Page, keepStorage = false) {
+  await ready(page, keepStorage);
   await run(page, "view.motion", { on: false });
   await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(120_000) });
   await expect
@@ -126,5 +127,48 @@ test("the height along a selected line is a chart that reads out on hover and by
   const last = drawn.objects[0].points[2][2];
   await expect(plot.getByTestId("plot-reading")).toContainText(last.toFixed(2));
   await page.getByTestId("draw-panel").screenshot({ path: test.info().outputPath("draw-panel.png") });
+  expect(errors).toEqual([]);
+});
+
+test("drawn lines come back after a reload, export as GeoJSON, and a saved project opens again", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  let { cx, cy } = await hillsFromAbove(page);
+  await page.keyboard.press("l");
+  await page.mouse.click(cx - 120, cy);
+  await page.mouse.click(cx + 120, cy + 40);
+  await page.keyboard.press("Enter");
+  const drawn = (await topic<Drawn>(page, "draw")).objects[0];
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("datum-project") ?? "")).toContain(drawn.id);
+
+  // The page keeps drawings, not clouds: the cloud is opened again.
+  ({ cx, cy } = await hillsFromAbove(page, true));
+  const back = await topic<Drawn>(page, "draw");
+  expect(back.objects.map((o) => o.id)).toEqual([drawn.id]);
+  expect(back.objects[0].points).toEqual(drawn.points);
+  expect(back.steps).toEqual([]);
+
+  await page.getByTestId("tab-files").click();
+  const files = page.getByTestId("files-panel");
+  let download = page.waitForEvent("download");
+  await files.getByRole("button", { name: "Save as GeoJSON" }).click();
+  const geojson = await download;
+  expect(geojson.suggestedFilename()).toBe("datum-drawing.geojson");
+  const geo = JSON.parse(await readFile((await geojson.path())!, "utf8"));
+  expect(geo.type).toBe("FeatureCollection");
+  expect(geo.features[0].geometry.type).toBe("LineString");
+  expect(geo.features[0].properties.name).toBe("Line 1");
+  expect(geo.features[0].geometry.coordinates[1][0]).toBeCloseTo(drawn.points[1][0], 3);
+
+  download = page.waitForEvent("download");
+  await files.getByRole("button", { name: "Save project" }).click();
+  const project = await download;
+  expect(project.suggestedFilename()).toBe("datum-project.datum");
+  await run(page, "draw.select", { id: drawn.id });
+  await run(page, "draw.delete");
+  expect((await topic<Drawn>(page, "draw")).objects).toHaveLength(0);
+  await page.getByTestId("project-input").setInputFiles({ name: "datum-project.datum", mimeType: "application/json", buffer: await readFile((await project.path())!) });
+  await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.map((o) => o.id)).toEqual([drawn.id]);
+  expect((await topic<Drawn>(page, "draw")).steps.map((s) => s.name)).toEqual(["Delete", "Open project"]);
   expect(errors).toEqual([]);
 });

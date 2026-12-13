@@ -110,6 +110,10 @@ pub struct Drawing {
     pub(crate) grab: Option<Grab>,
     /// When and where the last click with a drawing tool was, for double clicks.
     last_click: Option<(f64, f32, f32)>,
+    /// Fields of an opened project this version does not know, written back on saving.
+    pub(crate) extra: serde_json::Map<String, Value>,
+    /// The names of the steps an opened project was made with.
+    pub(crate) earlier: Vec<String>,
 }
 
 impl Default for Drawing {
@@ -127,6 +131,8 @@ impl Default for Drawing {
             offset: 1.0,
             grab: None,
             last_click: None,
+            extra: serde_json::Map::new(),
+            earlier: Vec::new(),
         }
     }
 }
@@ -190,7 +196,7 @@ impl Session {
     }
 
     /// Milliseconds since the session began, for the history.
-    fn now(&self) -> u64 {
+    pub(crate) fn now(&self) -> u64 {
         self.clock_ms.max(0.0) as u64
     }
 

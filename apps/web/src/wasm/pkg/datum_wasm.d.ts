@@ -29,6 +29,14 @@ export class Engine {
      */
     static dock_side(x: number, y: number, w: number, h: number, tabbable: boolean): string;
     /**
+     * Every drawn object as an ASCII DXF.
+     */
+    drawing_dxf(): string;
+    /**
+     * Every drawn object as GeoJSON, in the cloud's own coordinates.
+     */
+    drawing_geojson(): string;
+    /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
     frame(time_ms: number): void;
@@ -97,6 +105,19 @@ export class Engine {
      * `button` and `buttons` are the browser's own numbers.
      */
     pointer(kind: number, x: number, y: number, button: number, buttons: number, mods: number): void;
+    /**
+     * Everything drawn and measured, as the text of a `.datum` project file.
+     */
+    project_json(): string;
+    /**
+     * Open a project the person chose, as one step Undo can take back. A
+     * refusal is said on the status line; false then.
+     */
+    project_open(text: string): boolean;
+    /**
+     * Restore the project kept in this browser, with an empty history.
+     */
+    project_restore(text: string): boolean;
     /**
      * Whether a recording is open; when it closes, its reader can go.
      */
@@ -267,6 +288,8 @@ export interface InitOutput {
     readonly engine_context_lost: (a: number) => void;
     readonly engine_context_restored: (a: number) => [number, number];
     readonly engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly engine_drawing_dxf: (a: number) => [number, number];
+    readonly engine_drawing_geojson: (a: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
     readonly engine_frame_failed: (a: number, b: number) => void;
     readonly engine_frame_ready: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -288,6 +311,9 @@ export interface InitOutput {
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_node_wanted: (a: number) => [number, number];
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly engine_project_json: (a: number) => [number, number];
+    readonly engine_project_open: (a: number, b: number, c: number) => number;
+    readonly engine_project_restore: (a: number, b: number, c: number) => number;
     readonly engine_recording_active: (a: number) => number;
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;

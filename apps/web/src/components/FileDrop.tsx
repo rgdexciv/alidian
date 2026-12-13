@@ -3,11 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore, useTopic } from "@/engine/store";
 
-const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc";
+const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc,.datum";
 
 /** Open the file picker. The one hidden input lives in `FileDrop`. */
 export function chooseFiles() {
   document.querySelector<HTMLInputElement>('[data-testid="file-input"]')?.click();
+}
+
+/** Open the file picker for a saved project (.datum). */
+export function chooseProject() {
+  document.querySelector<HTMLInputElement>('[data-testid="project-input"]')?.click();
 }
 
 /** Open the folder picker, for recordings (KITTI, nuScenes). */
@@ -98,6 +103,22 @@ export function FileDrop() {
         data-testid="file-input"
         onChange={(e) => {
           if (e.target.files?.length) latest.current([...e.target.files]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        type="file"
+        accept=".datum"
+        className="hidden"
+        data-testid="project-input"
+        onChange={(e) => {
+          // Whatever its name, a file chosen here is opened as a project.
+          for (const file of e.target.files ?? []) {
+            file.text().then(
+              (text) => useStore.getState().engine?.project_open(text),
+              () => useStore.getState().engine?.say(`${file.name} could not be read.`),
+            );
+          }
           e.target.value = "";
         }}
       />

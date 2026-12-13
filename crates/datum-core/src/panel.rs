@@ -393,6 +393,19 @@ impl Session {
             out.push(text(if on > 0 { "Only what the clips that are on show is written." } else { "Every point is written, not just those on screen." }, "dim"));
             out.push(action("Export points", "export", json!({ "scene": scene, "name": name, "format": self.export_format }), true));
         }
+        let drawn = self.drawing.objects.is_empty();
+        out.push(group(
+            "Drawing",
+            vec![
+                unless(action("Save as GeoJSON", "save-geojson", Value::Null, false), drawn),
+                unless(action("Save as DXF", "save-dxf", Value::Null, false), drawn),
+                action("Save project", "save-project", Value::Null, false),
+                action("Open project", "open-project", Value::Null, false),
+            ],
+        ));
+        if !drawn {
+            out.push(text("Drawn objects keep the cloud's own coordinates. The project is also kept in this browser as you work.", "dim"));
+        }
         out
     }
 

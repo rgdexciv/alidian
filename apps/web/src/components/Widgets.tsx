@@ -2,7 +2,7 @@
 
 import { save } from "@/engine/bridge";
 import { run, useStore, useTopic } from "@/engine/store";
-import { chooseFiles, chooseFolder } from "./FileDrop";
+import { chooseFiles, chooseFolder, chooseProject } from "./FileDrop";
 import { Plot, type PlotWidget } from "./Plot";
 
 /** A command with its arguments; `arg` names where a widget's own value goes. */
@@ -102,6 +102,10 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "clear-cache" && engine) engine.say(await clearKept());
   else if (what === "export" && args) exportScene(Number(args.scene), String(args.name), String(args.format));
   else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "datum-measurements.csv");
+  else if (what === "save-geojson" && engine) save(new Blob([engine.drawing_geojson()], { type: "application/geo+json" }), "datum-drawing.geojson");
+  else if (what === "save-dxf" && engine) save(new Blob([engine.drawing_dxf()], { type: "application/dxf" }), "datum-drawing.dxf");
+  else if (what === "save-project" && engine) save(new Blob([engine.project_json()], { type: "application/json" }), "datum-project.datum");
+  else if (what === "open-project") chooseProject();
   else if (what === "picture" || what === "picture2") {
     const url = picture(what === "picture2" ? 2 : 1);
     if (url) save(await (await fetch(url)).blob(), what === "picture2" ? "datum-view-2x.png" : "datum-view.png");
