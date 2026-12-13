@@ -329,3 +329,7 @@ pub mod paint;
 pub use paint::GroundMode;
 
 mod photo;
+
+mod tracking;
+
+pub use tracking::Follow;

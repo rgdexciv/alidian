@@ -31,11 +31,13 @@ pub struct Labels {
     pub photo_camera: usize,
     /// A place in the cloud marked in the photos and the view.
     pub marked: Option<glam::DVec3>,
+    /// A follow under way.
+    pub follow: Option<super::Follow>,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None }
     }
 }
 

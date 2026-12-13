@@ -137,6 +137,7 @@ impl Session {
             self.clock_ms += f64::from(dt_ms);
         }
         self.frames_advance(dt_ms);
+        self.follow_step();
         let Some(glide) = self.glide.as_mut() else {
             return;
         };

@@ -230,10 +230,11 @@ impl Session {
 
     /// Whether an object shows now: one that belongs to a frame shows on that frame only.
     pub(crate) fn shown(&self, o: &Object) -> bool {
-        match (o.frame, &self.recording) {
+        let on_frame = match (o.frame, &self.recording) {
             (Some(frame), Some(rec)) => rec.current == frame,
             _ => true,
-        }
+        };
+        on_frame && self.track_shows(o)
     }
 
     /// Pick a drawing tool up, or put it down. Picking one up puts any
@@ -394,7 +395,7 @@ impl Session {
         let mut found: Option<(f32, Snap)> = None;
         if set.snap && set.vertex {
             for o in &objects {
-                for (i, c) in corners(&o.shape).into_iter().enumerate() {
+                for (i, c) in corners(&self.shape_now(o)).into_iter().enumerate() {
                     if skip.iter().any(|(id, k)| *id == o.id && *k == i) {
                         continue;
                     }
@@ -407,7 +408,7 @@ impl Session {
         let moving = |o: &Object| skip.iter().any(|(id, _)| *id == o.id);
         if found.is_none() && set.snap && set.midpoint {
             for o in objects.iter().filter(|o| !moving(o)) {
-                for (a, b) in sides(&o.shape) {
+                for (a, b) in sides(&self.shape_now(o)) {
                     if let Some(d) = near((a + b) / 2.0) {
                         offer(d, Snap { point: (a + b) / 2.0, kind: SnapKind::Midpoint }, &mut found);
                     }
@@ -417,7 +418,7 @@ impl Session {
         if found.is_none() && set.snap && set.edge {
             let at = DVec2::new(f64::from(x), f64::from(y));
             for o in objects.iter().filter(|o| !moving(o)) {
-                for (a, b) in sides(&o.shape) {
+                for (a, b) in sides(&self.shape_now(o)) {
                     let (Some(sa), Some(sb)) = (self.screen(view, a), self.screen(view, b)) else {
                         continue;
                     };
@@ -585,6 +586,13 @@ impl Session {
     pub(crate) fn finish_draw(&mut self) -> Result<(), String> {
         let kind = self.drawing.tool.ok_or("No drawing tool is in hand.")?;
         let shape = tools::finish(kind, &self.drawing.draft, self.drawing.settings.curve_tolerance, &|fp: &[DVec3; 4]| self.height_span(fp))?;
+        self.add_drawn(kind, shape)
+    }
+
+    /// A shape made with a tool becomes an object: named after its label or
+    /// the tool, labelled with the label picked, followed through frames when
+    /// a box is drawn where frames have positions, as one step.
+    pub(crate) fn add_drawn(&mut self, kind: ToolKind, shape: Shape) -> Result<(), String> {
         // Named after its label, or the tool: "Car 3" follows the highest car number in use.
         let class = self.picked_for(kind).cloned();
         let title = class.as_ref().map_or_else(|| kind.title().to_string(), |c| c.name.clone());
@@ -596,6 +604,7 @@ impl Session {
             object.label = Some(c.id.clone());
             crate::annotate::fill_defaults(&mut object.attrs, &c.attrs);
         }
+        self.start_track(&mut object);
         let step = match kind {
             ToolKind::Polygon => "Draw polygon",
             ToolKind::Cuboid => "Draw box",
@@ -700,7 +709,7 @@ impl Session {
         let at = DVec2::new(f64::from(x), f64::from(y));
         let mut best: Option<(f64, ObjectId)> = None;
         for o in self.drawing.objects.iter().filter(|o| self.shown(o)) {
-            for (a, b) in sides(&o.shape) {
+            for (a, b) in sides(&self.shape_now(o)) {
                 let (Some(sa), Some(sb)) = (self.screen(view, a), self.screen(view, b)) else {
                     continue;
                 };
@@ -1190,9 +1199,10 @@ impl Session {
     fn update_box(&mut self, args: &Value) -> Result<(), String> {
         let id = ObjectId(args.get("id").and_then(Value::as_str).ok_or("This needs the \"id\" of a box.")?.to_string());
         let o = self.drawing.objects.get(&id).cloned().ok_or("There is no such object.")?;
-        let Shape::Cuboid { mut center, mut size, mut yaw } = o.shape else {
+        let Shape::Cuboid { mut center, mut size, mut yaw } = *self.shape_now(&o) else {
             return Err("Only a box has a length, width, height and heading.".into());
         };
+        let before = (center, size, yaw);
         let get = |name: &str| args.get(name).and_then(Value::as_f64).filter(|v| v.is_finite());
         for (k, name) in ["size_x", "size_y", "size_z"].iter().enumerate() {
             if let Some(v) = get(name) {
@@ -1215,6 +1225,20 @@ impl Session {
             }
         }
         let at = self.now();
+        if let (Some(mut track), Some(frame)) = (o.track.clone(), self.recording.as_ref().map(|r| r.current)) {
+            // Sizes are the object's own, on every key; a place or heading is this frame's key.
+            for key in track.keys.values_mut() {
+                key.size = size;
+            }
+            let moved = (center, yaw) != (before.0, before.2);
+            if moved || track.keys.contains_key(&frame) {
+                track.keys.insert(frame, crate::annotate::track::BoxPose { center, size, yaw });
+            }
+            let step = if moved { "Key frame" } else { "Change box" };
+            let d = &mut self.drawing;
+            d.history.apply(&mut d.objects, step, at, vec![(id, Some(Object { track: Some(track), ..o }))]);
+            return Ok(());
+        }
         let d = &mut self.drawing;
         d.history.apply(&mut d.objects, "Change box", at, vec![(id, Some(Object { shape: Shape::Cuboid { center, size, yaw }, ..o }))]);
         Ok(())
@@ -1380,14 +1404,15 @@ impl Session {
                     }
                 }
             }
-            for (a, b) in sides(&o.shape) {
+            let now = self.shape_now(o);
+            for (a, b) in sides(&now) {
                 if dashes {
                     dashed(&mut pen, &port.camera, port.rect[3], self.local(a), self.local(b), colour);
                 } else {
                     pen.segment(self.local(a), self.local(b), colour);
                 }
             }
-            if let Shape::Cuboid { center, size, yaw } = o.shape {
+            if let Shape::Cuboid { center, size, yaw } = *now {
                 // A tick from the middle to the front shows the heading.
                 let c = DVec3::from(center);
                 let ahead = DVec3::new(yaw.cos(), yaw.sin(), 0.0) * (size[0] / 2.0);
@@ -1481,6 +1506,7 @@ impl Session {
                     "frame_attrs": o.frame_attrs,
                     "links": o.links,
                     "track": o.track,
+                    "now": *self.shape_now(o),
                     "points": o.shape.points(),
                     "shape": o.shape,
                 })

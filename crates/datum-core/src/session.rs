@@ -309,6 +309,12 @@ impl Session {
         self.scenes.get(id as usize)?.as_ref()
     }
 
+    /// Whether a scene has its parts here and none on the way (an empty
+    /// scene counts as settled).
+    pub(crate) fn scene_settled(&self, id: u32) -> bool {
+        self.scenes.get(id as usize).and_then(Option::as_ref).is_some_and(|s| s.tree.nodes.is_empty() || (!s.loaded.is_empty() && s.pending.is_empty()))
+    }
+
     pub fn scenes(&self) -> impl Iterator<Item = (u32, &Scene)> {
         self.scenes.iter().enumerate().filter_map(|(id, s)| Some((id as u32, s.as_ref()?)))
     }

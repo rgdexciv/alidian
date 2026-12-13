@@ -523,6 +523,21 @@ impl Session {
         } else {
             out.push(text("These frames have no positions, so they are shown one at a time.", "dim"));
         }
+        // The key frames of the selected box, when it is followed through frames.
+        let mut chosen = self.drawing.objects.iter().filter(|o| self.drawing.selected.contains(&o.id));
+        if let (Some(o), None) = (chosen.next(), chosen.next()) {
+            if let Some(track) = &o.track {
+                let mut items: Vec<Widget> = track.keys.keys().take(200).map(|f| Widget::Button { label: format!("Frame {}", f + 1), title: format!("Go to frame {}", f + 1), pressed: Some(*f == rec.current), disabled: false, primary: false, run: run("frame.goto", json!({ "frame": f + 1 })) }).collect();
+                let here = track.keys.contains_key(&rec.current);
+                items.push(button("Key here", "Make this frame a key frame, the box where it is now", run("track.key", Value::Null)));
+                items.push(unless(button("Delete this key", "Take this key frame away", run("track.key_delete", Value::Null)), !here || track.keys.len() < 2));
+                items.push(button("Follow", "Follow the box through the next ten frames, keeping it on its points", run("track.follow", json!({ "frames": 10 }))));
+                out.push(group(format!("Key frames of {}", o.name), items));
+            }
+        }
+        if self.following() {
+            out.push(button("Stop following", "Stop following and keep the key frames so far", run("track.stop", Value::Null)));
+        }
         out.push(group("Recording", vec![action("Choose another folder", "folder", Value::Null, false), button("Close", "Close the recording", run("frame.close", Value::Null))]));
         out
     }

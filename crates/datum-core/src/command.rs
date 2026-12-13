@@ -143,6 +143,10 @@ static COMMANDS: &[Spec] = &[
     spec("validation.setting", "Change a validation threshold", "Labels", &[], false),
     spec("validation.go", "Go to a finding", "Labels", &[], false),
     spec("photo.camera", "Show another camera's photos", "Labels", &[], false),
+    spec("track.key", "Make this frame a key frame of the selected box", "Tracks", &[], true),
+    spec("track.key_delete", "Take this key frame away", "Tracks", &["Shift+Delete"], true),
+    spec("track.follow", "Follow the selected box through the next frames", "Tracks", &["T"], true),
+    spec("track.stop", "Stop following", "Tracks", &[], true),
     spec("photo.click", "Find a place in the photo in the cloud", "Labels", &[], false),
     spec("photo.unmark", "Take the mark away", "Labels", &[], true),
     spec("layout.show_photo", "Show the Photo panel", "Layout", &[], true),
@@ -536,7 +540,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.label_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },
