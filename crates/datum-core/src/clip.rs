@@ -245,7 +245,13 @@ impl Session {
 
     /// True when some clip has to be applied as points are handed to the GPU.
     pub fn needs_cpu_clip(&self) -> bool {
-        !for_cpu(&self.clips).is_empty()
+        self.hide_noise || !for_cpu(&self.clips).is_empty()
+    }
+
+    /// Whether a point goes to the GPU: it passes the clips the GPU does not
+    /// do, and is not noise while noise is hidden.
+    pub fn cpu_point_shows(&self, world: [f64; 3], class: u8) -> bool {
+        !(self.hide_noise && matches!(class, 7 | 18)) && self.cpu_clip_shows(world)
     }
 
     /// Whether a world position passes the clips the GPU does not do.
@@ -427,7 +433,7 @@ impl Session {
                 item
             })
             .collect();
-        json!({ "items": items, "on_gpu": { "boxes": GPU_BOXES, "slabs": GPU_SLABS, "heights": 1 } })
+        json!({ "items": items, "on_gpu": { "boxes": GPU_BOXES, "slabs": GPU_SLABS, "heights": 1 }, "hide_noise": self.hide_noise })
     }
 
     /// The outlines of the clips, for one view, relative to its eye.

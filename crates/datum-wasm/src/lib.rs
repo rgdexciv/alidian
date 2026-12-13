@@ -276,7 +276,8 @@ impl Engine {
         if self.session.needs_cpu_clip() {
             // Leave out the points that outlines and other CPU-side clips hide.
             if let Some(origin) = self.session.scene(datum_core::session::split_key(key).0).map(|s| s.tree.origin) {
-                let keep: Vec<bool> = pos.iter().map(|p| self.session.cpu_clip_shows([0, 1, 2].map(|k| origin[k] + f64::from(p[k])))).collect();
+                let class = &node.points.class;
+                let keep: Vec<bool> = pos.iter().enumerate().map(|(i, p)| self.session.cpu_point_shows([0, 1, 2].map(|k| origin[k] + f64::from(p[k])), class.get(i).copied().unwrap_or(0))).collect();
                 let mut at = 0;
                 pos.retain(|_| {
                     at += 1;

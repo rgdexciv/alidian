@@ -67,6 +67,25 @@ impl datum_core::analysis::Cloud for StoreCloud<'_> {
         self.tree.total
     }
 
+    fn each_in(&self, lo: [f64; 3], hi: [f64; 3], each: &mut dyn FnMut(&datum_core::analysis::Chunk) -> bool) {
+        for (node, part) in self.tree.nodes.iter().enumerate() {
+            if part.count == 0 || !datum_core::analysis::part_meets(self.tree.origin, part, lo, hi) {
+                continue;
+            }
+            let Ok(points) = self.store.get(&node_key(node as u32)).map_err(|e| e.to_string()).and_then(|b| scene::decode_node(&b).map_err(|e| e.to_string())) else {
+                continue;
+            };
+            if !each(&datum_core::analysis::chunk_of(self.tree.origin, node as u32, &points)) {
+                return;
+            }
+        }
+    }
+
+    fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+        let t = self.tree;
+        (t.total > 0).then(|| ([0, 1, 2].map(|k| t.origin[k] + f64::from(t.min[k])), [0, 1, 2].map(|k| t.origin[k] + f64::from(t.max[k]))))
+    }
+
     fn each(&self, each: &mut dyn FnMut(&datum_core::analysis::Chunk) -> bool) {
         for node in 0..self.tree.nodes.len() as u32 {
             let Ok(points) = self.store.get(&node_key(node)).map_err(|e| e.to_string()).and_then(|b| scene::decode_node(&b).map_err(|e| e.to_string())) else {
@@ -238,7 +257,7 @@ impl Importer {
                 Outcome { message: format!("Put back {} points.", before.len()), classes: before, ..Outcome::default() }
             }
             _ => match &self.index {
-                Index::Memory(built) => analysis::run(&job, &MemoryCloud { origin: built.tree.origin, chunks: &built.chunks }, &mut progress),
+                Index::Memory(built) => analysis::run(&job, &MemoryCloud::new(&built.tree, &built.chunks), &mut progress),
                 Index::Large { store, tree, .. } => analysis::run(&job, &StoreCloud { store, tree }, &mut progress),
                 Index::Nothing => Err("No file is open.".into()),
             }
@@ -253,6 +272,9 @@ impl Importer {
             outcome.updated = before.len() as u64;
             outcome.changed = changed;
             outcome.classes_added = true;
+            if matches!(self.index, Index::Large { .. }) {
+                outcome.message.push_str(" On a cloud this large the new classes last while it stays open: export it as LAS to keep them.");
+            }
             if !undoing {
                 self.next_undo = self.next_undo.wrapping_add(1);
                 self.undo.push((self.next_undo, before));

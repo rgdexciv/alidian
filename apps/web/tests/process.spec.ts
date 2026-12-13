@@ -19,3 +19,18 @@ test("an analysis runs in the cloud's worker and comes back as a result", async 
   expect((await topic<Analysis>(page, "analysis")).running).toHaveLength(0);
   expect(errors).toEqual([]);
 });
+
+test("denoising runs in the worker and noise can be hidden", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await hillsFromAbove(page);
+  await run(page, "analysis.run", { job: { kind: "denoise" } });
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(1);
+  const result = (await topic<Analysis>(page, "analysis")).results[0];
+  expect(result.failed).toBe(false);
+  expect(result.message).toMatch(/noise/);
+  await run(page, "view.hide_noise", { on: true });
+  expect((await topic<{ hide_noise: boolean }>(page, "clip")).hide_noise).toBe(true);
+  await run(page, "view.hide_noise", { on: false });
+  expect(errors).toEqual([]);
+});

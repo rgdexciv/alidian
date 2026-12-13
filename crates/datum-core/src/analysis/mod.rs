@@ -10,6 +10,7 @@ pub use grid::{Grid, GridStats};
 pub use near::Near;
 
 use crate::cloud::Points;
+use crate::octree::Octree;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -33,12 +34,48 @@ pub trait Cloud {
     fn count(&self) -> u64;
     /// Hand each chunk to `each`; stops early when it returns false.
     fn each(&self, each: &mut dyn FnMut(&Chunk) -> bool);
+    /// Hand over the chunks that may hold points within the box `lo`..`hi`
+    /// (more may come: the caller keeps to the box).
+    fn each_in(&self, _lo: [f64; 3], _hi: [f64; 3], each: &mut dyn FnMut(&Chunk) -> bool) {
+        self.each(each);
+    }
+    /// The cloud's box in world coordinates; `None` when it has no points.
+    fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        self.each(&mut |c| {
+            for w in &c.world {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(w[k]);
+                    hi[k] = hi[k].max(w[k]);
+                }
+            }
+            true
+        });
+        (lo[0] <= hi[0]).then_some((lo, hi))
+    }
 }
 
-/// A cloud held in memory as its index's chunks.
+/// A cloud held in memory as its index's chunks, with its tree when known
+/// (so a region is read part by part, not whole).
 pub struct MemoryCloud<'a> {
     pub origin: [f64; 3],
     pub chunks: &'a [Points],
+    pub tree: Option<&'a Octree>,
+}
+
+impl<'a> MemoryCloud<'a> {
+    pub fn new(tree: &'a Octree, chunks: &'a [Points]) -> MemoryCloud<'a> {
+        MemoryCloud { origin: tree.origin, chunks, tree: Some(tree) }
+    }
+}
+
+/// Whether a part's cube (relative to `origin`) meets a box in world coordinates.
+pub fn part_meets(origin: [f64; 3], node: &crate::octree::Node, lo: [f64; 3], hi: [f64; 3]) -> bool {
+    (0..3).all(|k| {
+        let a = origin[k] + f64::from(node.min[k]);
+        let b = a + f64::from(node.size);
+        a <= hi[k] && b >= lo[k]
+    })
 }
 
 /// A chunk of points made from a stored part.
@@ -62,6 +99,35 @@ impl Cloud for MemoryCloud<'_> {
         for (node, points) in self.chunks.iter().enumerate() {
             if !each(&chunk_of(self.origin, node as u32, points)) {
                 return;
+            }
+        }
+    }
+
+    fn each_in(&self, lo: [f64; 3], hi: [f64; 3], each: &mut dyn FnMut(&Chunk) -> bool) {
+        for (node, points) in self.chunks.iter().enumerate() {
+            let meets = self.tree.and_then(|t| t.nodes.get(node)).is_none_or(|n| part_meets(self.origin, n, lo, hi));
+            if meets && !points.pos.is_empty() && !each(&chunk_of(self.origin, node as u32, points)) {
+                return;
+            }
+        }
+    }
+
+    fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+        match self.tree {
+            Some(t) if t.total > 0 => Some(([0, 1, 2].map(|k| t.origin[k] + f64::from(t.min[k])), [0, 1, 2].map(|k| t.origin[k] + f64::from(t.max[k])))),
+            Some(_) => None,
+            None => {
+                let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+                self.each(&mut |c| {
+                    for w in &c.world {
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(w[k]);
+                            hi[k] = hi[k].max(w[k]);
+                        }
+                    }
+                    true
+                });
+                (lo[0] <= hi[0]).then_some((lo, hi))
             }
         }
     }

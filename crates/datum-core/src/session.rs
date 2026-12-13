@@ -110,6 +110,8 @@ pub struct Session {
     pub(crate) next_measure: u64,
     pub(crate) units: Units,
     pub(crate) clips: Vec<Clip>,
+    /// Points classed as noise (7, 18) are not drawn.
+    pub(crate) hide_noise: bool,
     pub(crate) next_clip: u64,
     /// Where the panels sit, and layouts saved by name.
     pub(crate) dock: Dock,
@@ -214,6 +216,7 @@ impl Session {
             next_measure: 0,
             units: defaults.units,
             clips: Vec::new(),
+            hide_noise: false,
             next_clip: 0,
             dock: Dock::default(),
             docks: std::collections::BTreeMap::new(),

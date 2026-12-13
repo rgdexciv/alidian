@@ -20,7 +20,7 @@ fn site() -> Built {
 #[test]
 fn a_summary_counts_points_by_class() {
     let built = site();
-    let cloud = MemoryCloud { origin: built.tree.origin, chunks: &built.chunks };
+    let cloud = MemoryCloud::new(&built.tree, &built.chunks);
     let outcome = run(&Job::Summary, &cloud, &mut |_| {}).unwrap();
     let table = &outcome.tables[0];
     assert_eq!(table.columns, ["Class", "Points", "Share"]);

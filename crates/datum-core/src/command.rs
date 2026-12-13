@@ -173,6 +173,7 @@ static COMMANDS: &[Spec] = &[
     spec("layout.show_review", "Show the Review panel", "Layout", &[], true),
     spec("layout.show_metrics", "Show the Metrics panel", "Layout", &[], true),
     spec("analysis.run", "Run an analysis over a whole cloud", "Survey", &[], false),
+    spec("view.hide_noise", "Hide or show points classed as noise", "View", &[], true),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),
     spec("review.reopen", "Open an issue again", "Work", &[], false),
@@ -335,6 +336,11 @@ impl Session {
             "view.motion" => {
                 self.motion = args.get("on").and_then(Value::as_bool).unwrap_or(!self.motion);
                 self.touch("view");
+            }
+            "view.hide_noise" => {
+                self.hide_noise = args.get("on").and_then(Value::as_bool).unwrap_or(!self.hide_noise);
+                // The points go to the GPU again, through the filter or not.
+                self.touch("clip");
             }
             "nav.orbit" => self.steer(Style::Orbit),
             "nav.fly" => self.steer(Style::Fly),

@@ -58,7 +58,7 @@ fn near_matches_brute_force() {
 fn a_memory_cloud_gives_every_point_in_world_coordinates() {
     let points: Vec<[f64; 3]> = (0..5000).map(|i| [512_000.0 + f64::from(i % 70), 4_649_000.0 + f64::from(i / 70), 100.0 + f64::from(i % 7) * 0.1]).collect();
     let built = octree::build(&mut MemSource::new(points.clone()), &BuildOpts::default(), &mut |_| {}).unwrap();
-    let cloud = MemoryCloud { origin: built.tree.origin, chunks: &built.chunks };
+    let cloud = MemoryCloud::new(&built.tree, &built.chunks);
     assert_eq!(cloud.count(), 5000);
     let mut seen = vec![false; 5000];
     cloud.each(&mut |c| {
