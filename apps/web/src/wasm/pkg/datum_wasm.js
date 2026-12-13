@@ -339,6 +339,14 @@ export class Engine {
         wasm.engine_pointer(this.__wbg_ptr, kind, x, y, button, buttons, mods);
     }
     /**
+     * Whether a recording is open; when it closes, its reader can go.
+     * @returns {boolean}
+     */
+    recording_active() {
+        const ret = wasm.engine_recording_active(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * A recording folder has been read (JSON from `Sequencer.info`): show its
      * frames as they arrive.
      * @param {number} job
@@ -409,6 +417,15 @@ export class Engine {
         }
     }
     /**
+     * Put a message on the status line, for what only the page did.
+     * @param {string} text
+     */
+    say(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_say(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * @param {number} id
      */
     scene_close(id) {
@@ -440,12 +457,18 @@ export class Engine {
     }
     /**
      * Take up settings saved on an earlier visit.
+     * Take up saved settings. Returns the names of any that could not be
+     * read and were set back; the page keeps the old text when there are.
      * @param {string} json
+     * @returns {string[]}
      */
     settings_load(json) {
         const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        wasm.engine_settings_load(this.__wbg_ptr, ptr0, len0);
+        const ret = wasm.engine_settings_load(this.__wbg_ptr, ptr0, len0);
+        var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
     }
     /**
      * The content of a panel topic as JSON.
@@ -482,6 +505,16 @@ export class Engine {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * Scenes closed since the last call; the page lets their readers go.
+     * @returns {Uint32Array}
+     */
+    take_closed() {
+        const ret = wasm.engine_take_closed(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * The names of every panel topic.
@@ -577,6 +610,25 @@ export class Importer {
             throw takeFromExternrefTable0(ret[1]);
         }
         return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * What is said beside a finished export of the given kind.
+     * @param {string} format
+     * @returns {string}
+     */
+    export_note(format) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.importer_export_note(this.__wbg_ptr, ptr0, len0);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
     }
     /**
      * @returns {string}

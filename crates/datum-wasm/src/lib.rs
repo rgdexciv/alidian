@@ -473,6 +473,21 @@ impl Engine {
         self.session.frame_failed(index as usize);
     }
 
+    /// Put a message on the status line, for what only the page did.
+    pub fn say(&mut self, text: &str) {
+        self.session.say(text);
+    }
+
+    /// Scenes closed since the last call; the page lets their readers go.
+    pub fn take_closed(&mut self) -> Vec<u32> {
+        self.session.take_closed()
+    }
+
+    /// Whether a recording is open; when it closes, its reader can go.
+    pub fn recording_active(&self) -> bool {
+        self.session.recording_active()
+    }
+
     /// Say something about a finished file beside it, such as how it was indexed.
     pub fn job_note(&mut self, job: u32, note: &str) {
         self.session.job_note(job, note);

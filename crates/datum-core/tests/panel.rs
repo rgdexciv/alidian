@@ -330,3 +330,30 @@ fn a_note_on_a_finished_file_shows_with_it() {
     let jobs: Value = serde_json::from_str(&s.snapshot("jobs")).unwrap();
     assert_eq!(jobs[0]["note"], "opened at once: indexed on an earlier visit", "the note travels with the job");
 }
+
+#[test]
+fn closing_a_file_closes_its_scene_and_lets_its_reader_go() {
+    let mut s = Session::new();
+    let points = (0..500).map(|i| [f64::from(i % 25), f64::from(i / 25), 0.0]).collect();
+    let tree = octree::build(&mut MemSource::new(points), &BuildOpts::default(), &mut |_| {}).unwrap().tree;
+    let job = s.job_begin("yard.las");
+    let scene = s.scene_open("yard.las", tree);
+    s.job_ready(job, scene, 500, "LAS", Vec::new());
+    let all = panels(&s);
+    let close = find(&all, "files", "Close yard.las");
+    s.run(close["run"]["id"].as_str().unwrap(), &close["run"]["args"]).unwrap();
+    assert_eq!(s.scenes().count(), 0, "the points are gone from the view");
+    let jobs: Value = serde_json::from_str(&s.snapshot("jobs")).unwrap();
+    assert_eq!(jobs, json!([]), "and its card with them");
+    assert_eq!(s.take_closed(), [scene], "the page is told to let the file's reader go");
+    assert!(s.take_closed().is_empty(), "once");
+}
+
+#[test]
+fn kept_indexes_can_be_cleared_from_settings() {
+    let s = Session::new();
+    let all = panels(&s);
+    let clear = find(&all, "settings", "Clear kept indexes");
+    assert_eq!(clear["w"], "action");
+    assert_eq!(clear["what"], "clear-cache");
+}

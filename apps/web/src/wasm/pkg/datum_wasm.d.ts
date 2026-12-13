@@ -94,6 +94,10 @@ export class Engine {
      */
     pointer(kind: number, x: number, y: number, button: number, buttons: number, mods: number): void;
     /**
+     * Whether a recording is open; when it closes, its reader can go.
+     */
+    recording_active(): boolean;
+    /**
      * A recording folder has been read (JSON from `Sequencer.info`): show its
      * frames as they arrive.
      */
@@ -110,6 +114,10 @@ export class Engine {
      * Run a command by name with JSON arguments. Returns its result as JSON.
      */
     run(id: string, args: string): string;
+    /**
+     * Put a message on the status line, for what only the page did.
+     */
+    say(text: string): void;
     scene_close(id: number): void;
     /**
      * Add a scene from the tree bytes an `Importer` produced. Returns its id.
@@ -117,8 +125,10 @@ export class Engine {
     scene_open(name: string, tree: Uint8Array | number[]): number;
     /**
      * Take up settings saved on an earlier visit.
+     * Take up saved settings. Returns the names of any that could not be
+     * read and were set back; the page keeps the old text when there are.
      */
-    settings_load(json: string): void;
+    settings_load(json: string): string[];
     /**
      * The content of a panel topic as JSON.
      */
@@ -128,6 +138,10 @@ export class Engine {
      * and what is held.
      */
     stats(): string;
+    /**
+     * Scenes closed since the last call; the page lets their readers go.
+     */
+    take_closed(): Uint32Array;
     /**
      * The names of every panel topic.
      */
@@ -154,6 +168,10 @@ export class Importer {
      * `Engine.clips_json`.
      */
     export(format: string, clips: string, on_progress: Function): Uint8Array;
+    /**
+     * What is said beside a finished export of the given kind.
+     */
+    export_note(format: string): string;
     format(): string;
     constructor(file: File);
     /**
@@ -252,20 +270,24 @@ export interface InitOutput {
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_node_wanted: (a: number) => [number, number];
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly engine_recording_active: (a: number) => number;
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
     readonly engine_revision: (a: number, b: number, c: number) => number;
     readonly engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly engine_say: (a: number, b: number, c: number) => void;
     readonly engine_scene_close: (a: number, b: number) => void;
     readonly engine_scene_open: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly engine_settings_load: (a: number, b: number, c: number) => void;
+    readonly engine_settings_load: (a: number, b: number, c: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
+    readonly engine_take_closed: (a: number) => [number, number];
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly importer_cache_name: (a: number) => [number, number];
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
     readonly importer_format: (a: number) => [number, number];
     readonly importer_new: (a: any) => number;
     readonly importer_node: (a: number, b: number) => [number, number, number];

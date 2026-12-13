@@ -31,9 +31,35 @@ test("a file over the size limit is indexed in parts, keeps every point, and ope
   const las = readFileSync((await download.path())!);
   expect(Number(las.readBigUInt64LE(247))).toBe(60_000);
 
+  // Closing the file takes its points away and lets its reader go.
+  await job.getByRole("button", { name: "Close site.las", exact: true }).click();
+  await expect.poll(async () => (await stats(page)).total).toBe(0);
+  await expect(job).toHaveCount(0);
+
   // The same file again: its index is kept, so nothing is sorted twice.
-  await job.getByRole("button", { name: "Dismiss site.las", exact: true }).click();
   await page.getByTestId("file-input").setInputFiles(path);
   await expect(job).toContainText("opened at once", { timeout: 30_000 });
-  await expect.poll(async () => (await stats(page)).total).toBe(120_000);
+  await expect.poll(async () => (await stats(page)).total).toBe(60_000);
+
+  // Kept indexes can be cleared from Settings once no open file uses them.
+  await job.getByRole("button", { name: "Close site.las", exact: true }).click();
+  await expect.poll(async () => (await stats(page)).total).toBe(0);
+  await page.getByTestId("tab-settings").click();
+  await page.getByTestId("settings-panel").getByRole("button", { name: "Clear kept indexes" }).click();
+  await expect(page.getByTestId("message")).toContainText("Cleared 1 kept files.");
+  const left = await page.evaluate(async () => {
+    const names: string[] = [];
+    const root = await navigator.storage.getDirectory();
+    for await (const [name] of (root as unknown as { entries(): AsyncIterable<[string, unknown]> }).entries()) names.push(name);
+    return names;
+  });
+  expect(left).toEqual([]);
+});
+
+test("several files dropped at once are read a few at a time and all arrive", async ({ page }) => {
+  await ready(page);
+  await run(page, "view.motion", { on: false });
+  const files = [1, 2, 3, 4].map((k) => ({ name: `part${k}.las`, mimeType: "application/octet-stream", buffer: lasHills(10_000, [k * 200, 0, 0]) }));
+  await page.getByTestId("file-input").setInputFiles(files);
+  await expect.poll(async () => (await stats(page)).total, { timeout: 90_000 }).toBe(40_000);
 });

@@ -10,12 +10,28 @@ export class Bridge {
   private reading = new Set<Worker>();
   /** The worker reading a recording folder, and which frame each of its scenes shows. */
   private recording: Worker | null = null;
+  private recordingShown = false;
   private frames = new Map<number, number>();
+  /** Files waiting their turn: a few are read at a time, so memory is not all taken at once. */
+  private queue: File[] = [];
   private disposed = false;
 
   constructor(private engine: Engine) {}
 
   open(file: File) {
+    if (this.reading.size >= 2) {
+      this.queue.push(file);
+      return;
+    }
+    this.read(file);
+  }
+
+  /** Start the next file waiting, if there is room. */
+  private next() {
+    while (this.reading.size < 2 && this.queue.length > 0) this.read(this.queue.shift()!);
+  }
+
+  private read(file: File) {
     const engine = this.engine;
     const job = engine.job_begin(file.name);
     const worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
@@ -25,6 +41,7 @@ export class Bridge {
       this.reading.delete(worker);
       worker.terminate();
       engine.job_fail(job, message);
+      this.next();
     };
 
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
@@ -42,11 +59,13 @@ export class Bridge {
             // The engine recorded why on the job.
             this.reading.delete(worker);
             worker.terminate();
+            this.next();
             return;
           }
           this.reading.delete(worker);
           this.workers.set(scene, worker);
           this.frames.delete(scene);
+          this.next();
           break;
         case "node":
           try {
@@ -92,6 +111,7 @@ export class Bridge {
     const engine = this.engine;
     const job = engine.job_begin(paths.find(Boolean)?.split("/")[0] || "folder");
     this.recording?.terminate();
+    this.recordingShown = false;
     this.frames.clear();
     const worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
     this.recording = worker;
@@ -108,6 +128,7 @@ export class Bridge {
         case "sequence":
           try {
             engine.recording_open(job, message.info);
+            this.recordingShown = true;
           } catch (reason) {
             stop(reason instanceof Error ? reason.message : String(reason));
           }
@@ -164,6 +185,17 @@ export class Bridge {
 
   /** Ask the workers for the nodes the engine wants. Call once per frame. */
   pump() {
+    // Files that were closed let their readers go, and with them their memory.
+    for (const scene of this.engine.take_closed()) {
+      this.workers.get(scene)?.terminate();
+      this.workers.delete(scene);
+      this.frames.delete(scene);
+    }
+    if (this.recording && this.recordingShown && !this.engine.recording_active()) {
+      this.recording.terminate();
+      this.recording = null;
+      this.recordingShown = false;
+    }
     for (const index of this.engine.frames_wanted()) {
       if (this.recording) this.recording.postMessage({ type: "frame", index } satisfies ToWorker);
       else this.engine.frame_failed(index);
@@ -186,6 +218,7 @@ export class Bridge {
     this.recording = null;
     this.workers.clear();
     this.reading.clear();
+    this.queue = [];
   }
 }
 

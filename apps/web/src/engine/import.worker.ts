@@ -41,6 +41,7 @@ type SyncOpen = { createSyncAccessHandle(options: { mode: string }): Promise<Fil
  */
 async function indexLarge(importer: Importer, progress: (value: number) => void): Promise<Uint8Array> {
   const root = await navigator.storage.getDirectory();
+  await sweep(root);
   const name = importer.cache_name();
   // Several workers may read one kept index; only the one that builds it writes.
   const open = async (file: string) => (await root.getFileHandle(file, { create: true }) as unknown as SyncOpen).createSyncAccessHandle({ mode: "readwrite-unsafe" });
@@ -48,9 +49,32 @@ async function indexLarge(importer: Importer, progress: (value: number) => void)
   if (kept) return kept;
   try {
     return importer.run_large(await open(`${name}.tmp`), progress);
+  } catch (reason) {
+    // A build that did not finish leaves nothing behind to be counted as kept.
+    await root.removeEntry(`${name}.datum`).catch(() => {});
+    throw reason;
   } finally {
     await root.removeEntry(`${name}.tmp`).catch(() => {});
     await keepNewest(root, 3);
+  }
+}
+
+/** Bytes a finished index ends with (crates/datum-core/src/octree/store.rs). */
+const SEALED = "DATUMLOG";
+
+/**
+ * Scratch files and unfinished indexes left by a tab that closed mid-build
+ * give their room back. Anything changed in the last five minutes may still
+ * be in use, and is left alone.
+ */
+async function sweep(root: FileSystemDirectoryHandle) {
+  const stale = Date.now() - 5 * 60_000;
+  for await (const [name, handle] of (root as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
+    if (handle.kind !== "file" || !name.startsWith("scene-")) continue;
+    const file = await (handle as FileSystemFileHandle).getFile().catch(() => null);
+    if (!file || file.lastModified > stale) continue;
+    const tail = file.size >= 24 ? new TextDecoder().decode(await file.slice(file.size - 24, file.size - 16).arrayBuffer()) : "";
+    if (name.endsWith(".tmp") || (name.endsWith(".datum") && tail !== SEALED)) await root.removeEntry(name).catch(() => {});
   }
 }
 

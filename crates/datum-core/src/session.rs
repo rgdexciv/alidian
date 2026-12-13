@@ -159,6 +159,8 @@ pub struct Session {
     failed: HashMap<u32, (u32, f64)>,
     /// Scenes a failed part has been reported for.
     failed_said: HashSet<u32>,
+    /// Scenes closed since the page last asked, so it can let their readers go.
+    closed: Vec<u32>,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -234,6 +236,7 @@ impl Session {
             clock_ms: 0.0,
             failed: HashMap::new(),
             failed_said: HashSet::new(),
+            closed: Vec::new(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }
@@ -274,11 +277,23 @@ impl Session {
         self.uploads.retain(|&key| split_key(key).0 != id);
         self.failed.retain(|&key, _| split_key(key).0 != id);
         self.failed_said.remove(&id);
+        self.closed.push(id);
+        // A file's card goes with its scene.
+        let before = self.jobs.len();
+        self.jobs.retain(|job| job.scene != Some(id));
+        if self.jobs.len() != before {
+            self.touch("jobs");
+        }
         if self.scenes.iter().all(Option::is_none) {
             self.origin = None;
         }
         self.pick_mode();
         self.touch_all(&["scene", "look"]);
+    }
+
+    /// Scenes closed since the last call: their readers can be let go.
+    pub fn take_closed(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.closed)
     }
 
     pub fn scene(&self, id: u32) -> Option<&Scene> {

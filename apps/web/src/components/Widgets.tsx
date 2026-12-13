@@ -78,11 +78,26 @@ function picture(scale: number): string | null {
   return url;
 }
 
+/** Remove every index kept in this site's storage; ones a file in view still uses stay. */
+async function clearKept(): Promise<string> {
+  const root = await navigator.storage.getDirectory();
+  let removed = 0;
+  let kept = 0;
+  const names: string[] = [];
+  for await (const [name] of (root as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (name.startsWith("scene-")) names.push(name);
+  for (const name of names) {
+    if (await root.removeEntry(name).then(() => true, () => false)) removed += 1;
+    else kept += 1;
+  }
+  return kept > 0 ? `Cleared ${removed} kept files; ${kept} in use by open files stay.` : `Cleared ${removed} kept files.`;
+}
+
 /** The few things only the page can do. */
 async function act(what: string | undefined, args: Record<string, unknown> | null) {
   const { engine, exportScene } = useStore.getState();
   if (what === "open") chooseFiles();
   else if (what === "folder") chooseFolder();
+  else if (what === "clear-cache" && engine) engine.say(await clearKept());
   else if (what === "export" && args) exportScene(Number(args.scene), String(args.name), String(args.format));
   else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "datum-measurements.csv");
   else if (what === "picture" || what === "picture2") {

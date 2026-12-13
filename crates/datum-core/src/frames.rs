@@ -91,6 +91,10 @@ impl Session {
         self.touch_all(&["frames", "layout"]);
     }
 
+    pub fn recording_active(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Stop showing the recording and close its frames.
     pub fn recording_close(&mut self) {
         if let Some(rec) = self.recording.take() {

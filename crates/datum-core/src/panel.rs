@@ -349,7 +349,12 @@ impl Session {
                 items.push(Widget::Text { text: warning.clone(), tone: "warn", testid: "warning" });
             }
             if job.state != JobState::Reading {
-                items.push(button("Dismiss", &format!("Dismiss {}", job.name), run("job.dismiss", json!({ "id": job.id }))));
+                let mut actions = Vec::new();
+                if let Some(scene) = job.scene.filter(|s| self.scene(*s).is_some()) {
+                    actions.push(button("Close", &format!("Close {}", job.name), run("scene.close", json!({ "id": scene }))));
+                }
+                actions.push(button("Dismiss", &format!("Dismiss {}", job.name), run("job.dismiss", json!({ "id": job.id }))));
+                items.push(group(format!("Actions for {}", job.name), actions));
             }
             out.push(Widget::Card { title: job.name.clone(), testid: "job", state: state.to_string(), items });
         }
@@ -434,6 +439,7 @@ impl Session {
                 }],
             ),
             text("Larger files are sorted in parts kept in this browser's storage, and open at once the next time.", "dim"),
+            action("Clear kept indexes", "clear-cache", Value::Null, false),
             heading("Layouts"),
         ];
         for name in self.docks.keys() {
