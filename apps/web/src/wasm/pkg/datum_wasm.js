@@ -142,6 +142,27 @@ export class Engine {
         return ret !== 0;
     }
     /**
+     * Where each label sits this frame: x, y in canvas pixels and 1 or 0 for
+     * shown or hidden, three numbers per label, in the order of `label_texts`.
+     * @returns {Float32Array}
+     */
+    label_places() {
+        const ret = wasm.engine_label_places(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * The text of each label.
+     * @returns {string[]}
+     */
+    label_texts() {
+        const ret = wasm.engine_label_texts(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @param {HTMLCanvasElement} canvas
      */
     constructor(canvas) {

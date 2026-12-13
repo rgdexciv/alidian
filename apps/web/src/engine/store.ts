@@ -70,6 +70,16 @@ export interface Topics {
     adaptive: boolean;
     theme: "dark" | "light";
   };
+  measure: {
+    /** "select", or "measure." and a kind. */
+    tool: string;
+    /** What the tool in hand wants next. */
+    hint: string | null;
+    draft: { kind: string; points: number } | null;
+    items: Array<{ id: number; kind: string; name: string; values: Array<{ label: string; text: string }>; points: Array<[number, number, number]> }>;
+    kinds: Array<{ id: string; title: string }>;
+    units: { feet: boolean; decimals: number };
+  };
 }
 
 interface Store {

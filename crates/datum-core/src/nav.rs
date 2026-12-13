@@ -4,8 +4,10 @@
 use crate::camera::{Camera, Preset};
 use crate::gizmo;
 use crate::keymap::SHIFT;
+use crate::pick;
 use crate::session::Session;
 use crate::views;
+use glam::Vec3;
 use std::f32::consts::PI;
 
 /// How the pointer steers the main view.
@@ -71,6 +73,9 @@ pub(crate) struct Drag {
     /// The pointer has travelled far enough that this is not a click.
     moved: bool,
     on_cube: bool,
+    button: Button,
+    /// The cloud point that was under the pointer when turning began.
+    pivot: Option<Vec3>,
 }
 
 /// A camera move in progress.
@@ -219,11 +224,15 @@ impl Session {
                     return;
                 };
                 let on_cube = view == 0 && self.cube_rect().is_some_and(|r| inside(r, ev.x, ev.y));
-                self.drag = Some(Drag { view, mode, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube });
+                // Turning pivots on whatever part of the cloud was grabbed.
+                let pivot = if mode == Mode::Orbit && !on_cube { pick::pick(self, view, ev.x, ev.y, pick::RADIUS_PX).map(|hit| hit.local) } else { None };
+                self.drag = Some(Drag { view, mode, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube, button: ev.button, pivot });
             }
             PointerKind::Move => {
                 let Some(mut drag) = self.drag.take() else {
                     self.cube_hover = self.cube_face_at(ev.x, ev.y);
+                    let view = views::hit(&self.rects(), ev.x, ev.y);
+                    self.tool_hover(view, ev.x, ev.y);
                     return;
                 };
                 let (dx, dy) = (ev.x - drag.last.0, ev.y - drag.last.1);
@@ -234,7 +243,10 @@ impl Session {
                     let mut camera = self.layout.camera(&self.camera, drag.view);
                     match drag.mode {
                         // A drag across the height of the view is half a turn.
-                        Mode::Orbit => camera.orbit(-dx / h * PI, dy / h * PI),
+                        Mode::Orbit => match drag.pivot {
+                            Some(pivot) => camera.orbit_about(pivot, -dx / h * PI, dy / h * PI),
+                            None => camera.orbit(-dx / h * PI, dy / h * PI),
+                        },
                         Mode::Turn => camera.orbit(-dx / h * PI, 0.0),
                         Mode::Pan => camera.pan(dx, -dy, h),
                         Mode::Look => camera.look_around(dx / h * camera.fov_y, dy / h * camera.fov_y),
@@ -247,12 +259,18 @@ impl Session {
                 let Some(drag) = self.drag.take() else {
                     return;
                 };
-                if drag.on_cube && !drag.moved {
+                if drag.moved {
+                    return;
+                }
+                // A press and release in one place is a click.
+                if drag.on_cube {
                     if let Some(preset) = self.cube_face_at(ev.x, ev.y) {
                         let mut to = self.camera.clone();
                         to.set_preset(preset);
                         self.go(to);
                     }
+                } else if drag.button == Button::Left {
+                    self.click(drag.view, ev.x, ev.y);
                 }
             }
         }
@@ -276,7 +294,9 @@ impl Session {
             camera.dolly(-delta * 0.002 * camera.dist);
         } else {
             let (u, v) = ((x - rect[0]) / rect[2], (y - rect[1]) / rect[3]);
-            let anchor = camera.focus_point(u, v, rect[2] / rect[3]);
+            // Zoom on the cloud under the pointer; over empty space, on the
+            // plane the camera is looking at.
+            let anchor = pick::pick(self, view, x, y, pick::RADIUS_PX).map_or_else(|| camera.focus_point(u, v, rect[2] / rect[3]), |hit| hit.local);
             camera.zoom_toward((delta * 0.0015).exp(), anchor);
         }
         self.store_camera(view, camera);

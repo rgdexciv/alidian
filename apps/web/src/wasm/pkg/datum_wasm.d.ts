@@ -35,6 +35,15 @@ export class Engine {
      * says a text field has the focus. True when the key was used.
      */
     key(key: string, code: string, mods: number, typing: boolean): boolean;
+    /**
+     * Where each label sits this frame: x, y in canvas pixels and 1 or 0 for
+     * shown or hidden, three numbers per label, in the order of `label_texts`.
+     */
+    label_places(): Float32Array;
+    /**
+     * The text of each label.
+     */
+    label_texts(): string[];
     constructor(canvas: HTMLCanvasElement);
     node_failed(scene: number, node: number): void;
     node_load(scene: number, node: number, bytes: Uint8Array | number[]): void;
@@ -131,6 +140,8 @@ export interface InitOutput {
     readonly engine_job_progress: (a: number, b: number, c: number) => void;
     readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly engine_label_places: (a: number) => [number, number];
+    readonly engine_label_texts: (a: number) => [number, number];
     readonly engine_new: (a: any) => [number, number, number];
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];

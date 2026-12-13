@@ -5,7 +5,9 @@ import { Engine } from "@/engine/load";
 import { useStore, useTopic } from "@/engine/store";
 import { CommandList } from "./CommandList";
 import { DropZone } from "./DropZone";
+import { Labels } from "./Labels";
 import { LookPanel } from "./LookPanel";
+import { MeasurePanel } from "./MeasurePanel";
 import { Stage } from "./Stage";
 import { ViewBar } from "./ViewBar";
 
@@ -43,9 +45,11 @@ export function Shell() {
   return (
     <main className="fixed inset-0">
       <Stage />
+      <Labels />
       <DropZone />
       <ViewBar />
       <LookPanel />
+      <MeasurePanel />
       <StatusLine />
       <CommandList />
     </main>

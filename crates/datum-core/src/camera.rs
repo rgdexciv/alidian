@@ -211,6 +211,18 @@ impl Camera {
         }
     }
 
+    /// Turn around `pivot` instead of the target: the pivot keeps its place
+    /// on screen, which is what grabbing a point and turning should feel like.
+    pub fn orbit_about(&mut self, pivot: Vec3, dx: f32, dy: f32) {
+        if !pivot.is_finite() {
+            return self.orbit(dx, dy);
+        }
+        let offset = self.target - pivot;
+        let (across, upward, ahead) = (offset.dot(self.right()), offset.dot(self.up()), offset.dot(self.forward()));
+        self.orbit(dx, dy);
+        self.target = pivot + self.right() * across + self.up() * upward + self.forward() * ahead;
+    }
+
     /// Turn the view about the eye, which stays where it is.
     pub fn look_around(&mut self, dx: f32, dy: f32) {
         let eye = self.eye();

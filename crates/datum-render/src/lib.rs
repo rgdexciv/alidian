@@ -64,6 +64,8 @@ pub struct ViewDraw<'a> {
     /// Drawn after the points, see-through, and hidden where points are
     /// nearer: the ground grid.
     pub under: Option<&'a Overlay>,
+    /// Drawn last and never hidden by the cloud: measurements and drawings.
+    pub over: Option<&'a Overlay>,
     pub inset: Option<Inset<'a>>,
 }
 
@@ -225,6 +227,21 @@ impl Renderer {
                 }
                 gl.enable(glow::DEPTH_TEST);
             }
+
+            // Things that must stay visible go on top of the finished picture.
+            gl.disable(glow::DEPTH_TEST);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            for (view, rect) in views.iter().zip(&rects) {
+                let (x, y, w, h) = inner(rect);
+                if let (Some(over), true) = (view.over, w > 0 && h > 0) {
+                    gl.scissor(x, y, w, h);
+                    gl.viewport(rect[0], rect[1], rect[2], rect[3]);
+                    passes.overlay.draw(gl, &(view.frame.proj * view.frame.view_rot), over);
+                }
+            }
+            gl.disable(glow::BLEND);
+            gl.enable(glow::DEPTH_TEST);
 
             for (view, inset_rect) in views.iter().zip(&insets) {
                 if let (Some(inset), Some(r)) = (&view.inset, inset_rect) {

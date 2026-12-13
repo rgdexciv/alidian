@@ -164,6 +164,7 @@ impl Engine {
         // Build what goes over the points first, so the views can borrow it.
         let grids: Vec<Option<Overlay>> = session.viewports().iter().map(|port| (has_cloud && session.grid_on()).then(|| gizmo::grid(&port.camera, ground))).collect();
         // Nothing to find one's way around until a cloud is open.
+        let overs: Vec<Overlay> = (0..session.viewports().len()).map(|index| session.measure_overlay(index)).collect();
         let cube = session.cube_rect().filter(|_| has_cloud).map(|rect| (rect, gizmo::cube_camera(&session.camera), gizmo::view_cube(&session.camera, session.cube_hover())));
 
         let views: Vec<ViewDraw<'_>> = session
@@ -195,6 +196,7 @@ impl Engine {
                     keys: if bench { &self.bench_keys } else { &port.draw },
                     sizes: if bench { &[] } else { &port.sizes },
                     under: grids[index].as_ref(),
+                    over: overs.get(index).filter(|o| !o.tris.is_empty() || !o.lines.is_empty()),
                     inset: cube.as_ref().filter(|_| index == 0).map(|(rect, camera, overlay)| Inset { rect: *rect, view_rot: camera.view_rot(), proj: camera.proj(1.0), overlay }),
                 }
             })
@@ -307,6 +309,17 @@ impl Engine {
     /// Changes whenever the topic's snapshot would.
     pub fn revision(&self, topic: &str) -> u32 {
         self.session.revision(topic)
+    }
+
+    /// Where each label sits this frame: x, y in canvas pixels and 1 or 0 for
+    /// shown or hidden, three numbers per label, in the order of `label_texts`.
+    pub fn label_places(&self) -> Vec<f32> {
+        self.session.labels().iter().flat_map(|label| [label.x, label.y, if label.visible { 1.0 } else { 0.0 }]).collect()
+    }
+
+    /// The text of each label.
+    pub fn label_texts(&self) -> Vec<String> {
+        self.session.labels().into_iter().map(|label| label.text).collect()
     }
 
     /// The names of every panel topic.

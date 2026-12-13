@@ -6,12 +6,13 @@ use crate::cloud::Attrs;
 use crate::color::Mode;
 use crate::command;
 use crate::keymap;
+use crate::measure::Kind;
 use crate::ramp;
 use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 8] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look"];
+pub const TOPICS: [&str; 9] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure"];
 
 /// The command list overlay.
 #[derive(Default)]
@@ -154,6 +155,10 @@ impl Session {
         if typing && mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 {
             return false;
         }
+        // A tool in hand takes Escape, Enter and Backspace first.
+        if mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 && self.tool_key(&chord) {
+            return true;
+        }
         let Some(command) = self.keymap.resolve(&chord) else {
             return false;
         };
@@ -267,6 +272,28 @@ impl Session {
                 "round_points": self.round_points,
             }),
             "settings" => serde_json::to_value(self.settings()).unwrap_or(Value::Null),
+            "measure" => {
+                let items: Vec<Value> = self
+                    .measures
+                    .iter()
+                    .map(|m| {
+                        let values: Vec<Value> = self.units.describe(m).into_iter().map(|(label, text)| json!({ "label": label, "text": text })).collect();
+                        json!({ "id": m.id, "kind": m.kind.id(), "name": m.name, "values": values, "points": m.points })
+                    })
+                    .collect();
+                let draft = match self.tool {
+                    Some(kind) if !self.draft.is_empty() => json!({ "kind": kind.id(), "points": self.draft.len() }),
+                    _ => Value::Null,
+                };
+                json!({
+                    "tool": self.tool.map_or("select".to_string(), |kind| format!("measure.{}", kind.id())),
+                    "hint": self.tool.map(|kind| kind.hint(self.draft.len())),
+                    "draft": draft,
+                    "items": items,
+                    "kinds": Kind::ALL.map(|kind| json!({ "id": kind.id(), "title": kind.title() })),
+                    "units": { "feet": self.units.feet, "decimals": self.units.decimals },
+                })
+            }
             "look" => {
                 let (range, auto) = self.color_range();
                 let modes: Vec<Value> = Mode::ALL.into_iter().map(|m| json!({ "id": m.id(), "title": m.title(), "available": self.mode_available(m) })).collect();

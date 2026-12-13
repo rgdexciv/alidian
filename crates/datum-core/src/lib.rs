@@ -8,13 +8,16 @@ pub mod gizmo;
 pub mod io;
 pub mod keymap;
 pub mod math;
+pub mod measure;
 pub mod nav;
 pub mod octree;
+pub mod pick;
 pub mod ramp;
 pub mod scene;
 pub mod session;
 pub mod settings;
 pub mod synth;
+pub mod tool;
 pub mod ui;
 pub mod views;
 

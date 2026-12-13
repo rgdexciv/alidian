@@ -4,6 +4,7 @@
 
 use crate::camera::Preset;
 use crate::color::Mode;
+use crate::measure::{Kind, MAX_DECIMALS};
 use crate::ramp::{self, Ramp, Stop};
 use crate::nav::Style;
 use crate::session::Session;
@@ -69,6 +70,20 @@ static COMMANDS: &[Spec] = &[
     spec("look.adaptive", "Fill the gaps between points or not", "Look", &[], true),
     spec("look.theme", "Choose light or dark", "App", &[], false),
     spec("look.theme_toggle", "Light or dark", "App", &[], true),
+    spec("tool.select", "Put the tool down", "Measure", &[], true),
+    spec("measure.distance", "Measure a distance", "Measure", &["D"], true),
+    spec("measure.path", "Measure along a path", "Measure", &["P"], true),
+    spec("measure.area", "Measure an area", "Measure", &["A"], true),
+    spec("measure.height", "Measure a height", "Measure", &["H"], true),
+    spec("measure.angle", "Measure an angle", "Measure", &[], true),
+    spec("measure.slope", "Measure a slope", "Measure", &[], true),
+    spec("measure.point", "Read the coordinates of a point", "Measure", &[], true),
+    spec("measure.finish", "Finish the measurement", "Measure", &[], false),
+    spec("measure.undo_point", "Take back the last point", "Measure", &[], false),
+    spec("measure.delete", "Delete a measurement", "Measure", &[], false),
+    spec("measure.rename", "Rename a measurement", "Measure", &[], false),
+    spec("measure.clear", "Delete every measurement", "Measure", &[], false),
+    spec("units.set", "Choose units and decimals", "App", &[], false),
     spec("scene.close", "Close a scene", "Scene", &[], false),
     spec("palette.open", "Open the command list", "App", &["Ctrl+K"], true),
     spec("palette.close", "Close the command list", "App", &[], false),
@@ -290,6 +305,44 @@ impl Session {
             "look.theme_toggle" => {
                 self.theme = if self.theme == THEMES[0] { THEMES[1] } else { THEMES[0] }.to_string();
                 self.touch_all(&["look", "settings"]);
+            }
+            "tool.select" => self.take_tool(None),
+            "measure.point" | "measure.distance" | "measure.path" | "measure.area" | "measure.height" | "measure.angle" | "measure.slope" => {
+                self.take_tool(id.strip_prefix("measure.").and_then(Kind::parse));
+            }
+            "measure.finish" => self.finish_measure()?,
+            "measure.undo_point" => {
+                self.draft.pop();
+                self.touch("measure");
+            }
+            "measure.delete" => {
+                let which = whole(args, "id")?;
+                self.measures.retain(|m| m.id != which);
+                self.touch("measure");
+            }
+            "measure.rename" => {
+                let which = whole(args, "id")?;
+                let name = text(args, "name")?.trim().to_string();
+                if name.is_empty() {
+                    return Err("A measurement needs a name.".into());
+                }
+                let found = self.measures.iter_mut().find(|m| m.id == which).ok_or_else(|| format!("There is no measurement {which}."))?;
+                found.name = name;
+                self.touch("measure");
+            }
+            "measure.clear" => {
+                self.measures.clear();
+                self.draft.clear();
+                self.touch("measure");
+            }
+            "units.set" => {
+                if let Some(feet) = args.get("feet").and_then(Value::as_bool) {
+                    self.units.feet = feet;
+                }
+                if let Some(decimals) = args.get("decimals").and_then(Value::as_u64) {
+                    self.units.decimals = decimals.min(u64::from(MAX_DECIMALS)) as u8;
+                }
+                self.touch_all(&["measure", "settings"]);
             }
             "scene.close" => {
                 let scene = whole(args, "id")?;

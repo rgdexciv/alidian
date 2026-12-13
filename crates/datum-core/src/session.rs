@@ -7,6 +7,7 @@ use crate::camera::{Camera, Preset};
 use crate::cloud::{Attrs, Points};
 use crate::color::{self, Mode, Paint};
 use crate::keymap::Keymap;
+use crate::measure::{Kind, Measure, Units};
 use crate::nav::{Drag, Glide, Style};
 use crate::octree::{self, LodView, Octree, NONE};
 use crate::ramp::{self, Ramp};
@@ -97,6 +98,15 @@ pub struct Session {
     pub(crate) edl_last: f32,
     pub(crate) adaptive: bool,
     pub(crate) theme: String,
+    /// The measuring tool in hand, if any.
+    pub(crate) tool: Option<Kind>,
+    /// The points placed so far for the measurement being made, in world coordinates.
+    pub(crate) draft: Vec<[f64; 3]>,
+    /// The cloud point under the pointer while a tool is in hand.
+    pub(crate) hover: Option<[f64; 3]>,
+    pub(crate) measures: Vec<Measure>,
+    pub(crate) next_measure: u64,
+    pub(crate) units: Units,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -158,6 +168,12 @@ impl Session {
             edl_last: defaults.edl,
             adaptive: defaults.adaptive,
             theme: defaults.theme.clone(),
+            tool: None,
+            draft: Vec::new(),
+            hover: None,
+            measures: Vec::new(),
+            next_measure: 0,
+            units: defaults.units,
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),
@@ -351,6 +367,7 @@ impl Session {
             ramp: self.ramp.clone(),
             ramps: self.ramps.clone(),
             single: self.single,
+            units: self.units,
             keymap: self.keymap.clone(),
         }
     }
@@ -371,7 +388,8 @@ impl Session {
         self.ramp = settings.ramp;
         self.ramps = settings.ramps;
         self.single = settings.single;
-        self.touch_all(&["commands", "view", "settings", "look"]);
+        self.units = settings.units;
+        self.touch_all(&["commands", "view", "settings", "look", "measure"]);
         if self.palette.open {
             self.touch("palette");
         }

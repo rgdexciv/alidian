@@ -1,6 +1,7 @@
 //! What the user has set and wants kept between visits.
 
 use crate::keymap::Keymap;
+use crate::measure::Units;
 use crate::ramp::{self, Ramp};
 use crate::session::DEFAULT_BUDGET;
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,8 @@ pub struct Settings {
     pub ramps: Vec<Ramp>,
     /// The colour of the one-colour mode.
     pub single: [u8; 3],
+    /// How lengths are written.
+    pub units: Units,
     pub keymap: Keymap,
 }
 
@@ -51,6 +54,7 @@ impl Default for Settings {
             ramp: ramp::DEFAULT.to_string(),
             ramps: Vec::new(),
             single: [222, 226, 232],
+            units: Units::default(),
             keymap: Keymap::default(),
         }
     }
@@ -97,6 +101,7 @@ impl Settings {
             ramp,
             ramps,
             single: self.single,
+            units: self.units.sanitized(),
             keymap: self.keymap.sanitized(),
         }
     }
