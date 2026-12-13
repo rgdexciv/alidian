@@ -1,0 +1,105 @@
+//! Every change to the drawing as a named step that can be undone and done
+//! again, without limit. A step remembers each object it touched as it was
+//! before and after, so undoing never needs to know what the step did.
+
+use super::{Object, ObjectId, Objects};
+
+/// A step as the History panel shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepInfo {
+    pub name: String,
+    /// When it was made, in milliseconds from the start of the session.
+    pub at: u64,
+    pub undone: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Change {
+    id: ObjectId,
+    before: Option<Object>,
+    after: Option<Object>,
+}
+
+#[derive(Clone, Debug)]
+struct Step {
+    name: String,
+    at: u64,
+    changes: Vec<Change>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    steps: Vec<Step>,
+    /// Steps before this one are done; the rest were undone.
+    done: usize,
+}
+
+impl History {
+    /// Change the objects as one named step: each id is set to the object
+    /// given, or taken out. A step that changes nothing is not recorded, and
+    /// `false` says so. Steps that were undone can no longer be done again.
+    pub fn apply(&mut self, objects: &mut Objects, name: &str, at: u64, changes: Vec<(ObjectId, Option<Object>)>) -> bool {
+        let mut recorded = Vec::new();
+        for (id, after) in changes {
+            let before = objects.get(&id).cloned();
+            if before == after {
+                continue;
+            }
+            objects.set(&id, after.clone());
+            recorded.push(Change { id, before, after });
+        }
+        if recorded.is_empty() {
+            return false;
+        }
+        self.steps.truncate(self.done);
+        self.steps.push(Step { name: name.to_string(), at, changes: recorded });
+        self.done = self.steps.len();
+        true
+    }
+
+    /// Undo the last step done; its name, or `None` when there is none.
+    pub fn undo(&mut self, objects: &mut Objects) -> Option<String> {
+        let step = self.steps.get(self.done.checked_sub(1)?)?;
+        for change in step.changes.iter().rev() {
+            objects.set(&change.id, change.before.clone());
+        }
+        self.done -= 1;
+        Some(step.name.clone())
+    }
+
+    /// Do the last undone step again; its name, or `None` when there is none.
+    pub fn redo(&mut self, objects: &mut Objects) -> Option<String> {
+        let step = self.steps.get(self.done)?;
+        for change in &step.changes {
+            objects.set(&change.id, change.after.clone());
+        }
+        self.done += 1;
+        Some(step.name.clone())
+    }
+
+    /// Undo steps until only those before `step` are done. Returns how many
+    /// were undone.
+    pub fn undo_to(&mut self, objects: &mut Objects, step: usize) -> usize {
+        let mut undone = 0;
+        while self.done > step {
+            if self.undo(objects).is_none() {
+                break;
+            }
+            undone += 1;
+        }
+        undone
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.done > 0
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.done < self.steps.len()
+    }
+
+    /// Every step, oldest first.
+    pub fn steps(&self) -> Vec<StepInfo> {
+        self.steps.iter().enumerate().map(|(i, s)| StepInfo { name: s.name.clone(), at: s.at, undone: i >= self.done }).collect()
+    }
+}

@@ -5,6 +5,7 @@ pub mod clip;
 pub mod cloud;
 pub mod color;
 pub mod command;
+pub mod draw;
 pub mod export;
 pub mod frames;
 pub mod gizmo;
