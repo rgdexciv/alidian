@@ -10,6 +10,26 @@ export function chooseFiles() {
   document.querySelector<HTMLInputElement>('[data-testid="file-input"]')?.click();
 }
 
+/** Open the folder picker, for recordings (KITTI, nuScenes). */
+export function chooseFolder() {
+  document.querySelector<HTMLInputElement>('[data-testid="folder-input"]')?.click();
+}
+
+/** Every file under a dropped folder, with its place in it. */
+async function walk(entry: FileSystemEntry, files: File[], paths: string[]) {
+  if (entry.isFile) {
+    files.push(await new Promise<File>((done, failed) => (entry as FileSystemFileEntry).file(done, failed)));
+    paths.push(entry.fullPath.replace(/^\//, ""));
+    return;
+  }
+  const reader = (entry as FileSystemDirectoryEntry).createReader();
+  for (;;) {
+    const batch = await new Promise<FileSystemEntry[]>((done, failed) => reader.readEntries(done, failed));
+    if (batch.length === 0) break;
+    for (const child of batch) await walk(child, files, paths);
+  }
+}
+
 /**
  * Lets files in: dropped anywhere on the window, or picked. While nothing is
  * open it also shows where to start.
@@ -17,6 +37,7 @@ export function chooseFiles() {
 export function FileDrop() {
   const ready = useStore((state) => state.engine !== null);
   const openFiles = useStore((state) => state.openFiles);
+  const openFolder = useStore((state) => state.openFolder);
   // Both are read on every render: a hook must never sit behind a condition.
   const jobs = useTopic("jobs")?.length ?? 0;
   const scenes = useTopic("scene")?.scenes.length ?? 0;
@@ -24,6 +45,8 @@ export function FileDrop() {
   const [over, setOver] = useState(false);
   const latest = useRef(openFiles);
   latest.current = openFiles;
+  const latestFolder = useRef(openFolder);
+  latestFolder.current = openFolder;
 
   useEffect(() => {
     let depth = 0;
@@ -47,6 +70,14 @@ export function FileDrop() {
       e.preventDefault();
       depth = 0;
       setOver(false);
+      // Folders must be taken from the drop now; reading them can wait.
+      const entries = [...(e.dataTransfer?.items ?? [])].map((item) => item.webkitGetAsEntry?.() ?? null).filter((entry): entry is FileSystemEntry => entry !== null);
+      if (entries.some((entry) => entry.isDirectory)) {
+        const files: File[] = [];
+        const paths: string[] = [];
+        void Promise.all(entries.map((entry) => walk(entry, files, paths))).then(() => files.length && latestFolder.current(files, paths));
+        return;
+      }
       const files = [...(e.dataTransfer?.files ?? [])];
       if (files.length) latest.current(files);
     };
@@ -67,6 +98,17 @@ export function FileDrop() {
         data-testid="file-input"
         onChange={(e) => {
           if (e.target.files?.length) latest.current([...e.target.files]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        type="file"
+        className="hidden"
+        data-testid="folder-input"
+        {...{ webkitdirectory: "" }}
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          if (files.length) latestFolder.current(files, files.map((file) => file.webkitRelativePath || file.name));
           e.target.value = "";
         }}
       />

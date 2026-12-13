@@ -4,6 +4,7 @@
 mod importer;
 mod jsfile;
 mod opfs;
+mod sequencer;
 
 use datum_core::gizmo::{self, Overlay};
 use datum_core::nav::{Button, PointerEvent, PointerKind};
@@ -428,6 +429,41 @@ impl Engine {
     /// Every measurement as a comma-separated table.
     pub fn measures_csv(&self) -> String {
         self.session.measures_csv()
+    }
+
+    /// A recording folder has been read (JSON from `Sequencer.info`): show its
+    /// frames as they arrive.
+    pub fn recording_open(&mut self, job: u32, info: &str) -> Result<(), JsValue> {
+        let v: serde_json::Value = serde_json::from_str(info).map_err(fail)?;
+        let times: Vec<f64> = serde_json::from_value(v["times"].clone()).unwrap_or_default();
+        let positions: Vec<[f64; 3]> = serde_json::from_value(v["positions"].clone()).unwrap_or_default();
+        let has_poses = v["has_poses"].as_bool().unwrap_or(false);
+        let (name, kind) = (v["name"].as_str().unwrap_or("Recording"), v["kind"].as_str().unwrap_or("Recording"));
+        let count = times.len();
+        self.session.recording_open(name, kind, times, positions, has_poses);
+        self.session.job_ready(job, u32::MAX, 0, kind, Vec::new());
+        self.session.job_note(job, &format!("{count} frames{}", if has_poses { ", positions known" } else { "" }));
+        Ok(())
+    }
+
+    /// Frames to read now, by index. Each must be answered with
+    /// `frame_ready` or `frame_failed`.
+    pub fn frames_wanted(&mut self) -> Vec<u32> {
+        self.session.frames_wanted()
+    }
+
+    /// The tree of a frame, from `Sequencer.frame`. Returns its scene.
+    pub fn frame_ready(&mut self, index: u32, tree: &[u8]) -> Result<u32, JsValue> {
+        let tree = scene::tree_from_bytes(tree).map_err(fail)?;
+        self.clear_bench();
+        match self.session.frame_ready(index as usize, tree) {
+            u32::MAX => Err(fail("That frame is not wanted any more.")),
+            scene => Ok(scene),
+        }
+    }
+
+    pub fn frame_failed(&mut self, index: u32) {
+        self.session.frame_failed(index as usize);
     }
 
     /// Say something about a finished file beside it, such as how it was indexed.

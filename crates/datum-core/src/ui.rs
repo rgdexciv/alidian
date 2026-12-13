@@ -12,11 +12,11 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 13] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar"];
+pub const TOPICS: [&str; 14] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames"];
 
 /// The topics the panels are drawn from: when any of these changes, so do
 /// the panels.
-const PANEL_SOURCES: [&str; 7] = ["scene", "view", "jobs", "look", "measure", "clip", "settings"];
+const PANEL_SOURCES: [&str; 8] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames"];
 
 /// The topics the toolbar is drawn from.
 const TOOLBAR_SOURCES: [&str; 4] = ["view", "measure", "commands", "palette"];
@@ -334,6 +334,7 @@ impl Session {
             "layout" => self.layout_snapshot(),
             "panels" => self.panels_snapshot(),
             "toolbar" => self.toolbar_snapshot(),
+            "frames" => self.frames_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures
@@ -394,7 +395,7 @@ impl Session {
                             JobState::Ready => "ready",
                             JobState::Failed => "failed",
                         };
-                        json!({ "id": job.id, "name": job.name, "state": state, "progress": job.progress, "points": job.points, "format": job.format, "warnings": job.warnings, "message": job.message })
+                        json!({ "id": job.id, "name": job.name, "state": state, "progress": job.progress, "points": job.points, "format": job.format, "warnings": job.warnings, "message": job.message, "note": job.note })
                     })
                     .collect(),
             ),

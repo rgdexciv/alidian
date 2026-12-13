@@ -8,6 +8,9 @@ import type { FromWorker, ToWorker } from "./import.worker";
 export class Bridge {
   private workers = new Map<number, Worker>();
   private reading = new Set<Worker>();
+  /** The worker reading a recording folder, and which frame each of its scenes shows. */
+  private recording: Worker | null = null;
+  private frames = new Map<number, number>();
   private disposed = false;
 
   constructor(private engine: Engine) {}
@@ -43,6 +46,7 @@ export class Bridge {
           }
           this.reading.delete(worker);
           this.workers.set(scene, worker);
+          this.frames.delete(scene);
           break;
         case "node":
           try {
@@ -83,6 +87,70 @@ export class Bridge {
     worker.postMessage({ type: "open", file, largeAbove: engine.large_above() } satisfies ToWorker);
   }
 
+  /** Open a recording folder (KITTI, nuScenes): `paths` are the files' places in it. */
+  openFolder(files: File[], paths: string[]) {
+    const engine = this.engine;
+    const job = engine.job_begin(paths.find(Boolean)?.split("/")[0] || "folder");
+    this.recording?.terminate();
+    this.frames.clear();
+    const worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
+    this.recording = worker;
+    const sceneOf = (index: number) => [...this.frames].find(([, frame]) => frame === index)?.[0];
+    const stop = (message: string) => {
+      if (this.recording === worker) this.recording = null;
+      worker.terminate();
+      engine.job_fail(job, message);
+    };
+    worker.onmessage = (event: MessageEvent<FromWorker>) => {
+      if (this.disposed || this.recording !== worker) return;
+      const message = event.data;
+      switch (message.type) {
+        case "sequence":
+          try {
+            engine.recording_open(job, message.info);
+          } catch (reason) {
+            stop(reason instanceof Error ? reason.message : String(reason));
+          }
+          break;
+        case "frame":
+          try {
+            const scene = engine.frame_ready(message.index, message.tree);
+            this.workers.delete(scene);
+            this.frames.set(scene, message.index);
+          } catch {
+            // Not wanted any more: the view moved on while it was read.
+          }
+          break;
+        case "frame-error":
+          engine.frame_failed(message.index);
+          console.warn(`Datum: frame ${message.index + 1} could not be read: ${message.message}`);
+          break;
+        case "frame-node": {
+          const scene = sceneOf(message.index);
+          if (scene === undefined) break;
+          try {
+            engine.node_load(scene, message.id, message.bytes);
+          } catch {
+            // The frame was closed meanwhile.
+          }
+          break;
+        }
+        case "frame-node-error": {
+          const scene = sceneOf(message.index);
+          if (scene !== undefined) engine.node_failed(scene, message.id);
+          break;
+        }
+        case "error":
+          stop(message.message);
+          break;
+      }
+    };
+    worker.onerror = () => {
+      if (!this.disposed) stop("Reading the folder stopped unexpectedly.");
+    };
+    worker.postMessage({ type: "folder", files, paths } satisfies ToWorker);
+  }
+
   /** Write a scene's points, with the clips that are on, as a file of the given kind. */
   export(scene: number, name: string, format: string) {
     const worker = this.workers.get(scene);
@@ -96,17 +164,26 @@ export class Bridge {
 
   /** Ask the workers for the nodes the engine wants. Call once per frame. */
   pump() {
+    for (const index of this.engine.frames_wanted()) {
+      if (this.recording) this.recording.postMessage({ type: "frame", index } satisfies ToWorker);
+      else this.engine.frame_failed(index);
+    }
     const wanted = this.engine.node_wanted();
     for (let i = 0; i + 1 < wanted.length; i += 2) {
-      const worker = this.workers.get(wanted[i]);
-      if (worker) worker.postMessage({ type: "node", id: wanted[i + 1] } satisfies ToWorker);
-      else this.engine.node_failed(wanted[i], wanted[i + 1]);
+      const [scene, id] = [wanted[i], wanted[i + 1]];
+      const frame = this.frames.get(scene);
+      const worker = this.workers.get(scene);
+      if (frame !== undefined && this.recording) this.recording.postMessage({ type: "frame-node", index: frame, id } satisfies ToWorker);
+      else if (worker) worker.postMessage({ type: "node", id } satisfies ToWorker);
+      else this.engine.node_failed(scene, id);
     }
   }
 
   dispose() {
     this.disposed = true;
     for (const worker of [...this.workers.values(), ...this.reading]) worker.terminate();
+    this.recording?.terminate();
+    this.recording = null;
     this.workers.clear();
     this.reading.clear();
   }

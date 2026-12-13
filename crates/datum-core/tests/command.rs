@@ -48,6 +48,8 @@ fn default_keys_do_not_collide_and_are_written_the_standard_way() {
 fn every_listed_command_runs_without_arguments() {
     let mut session = Session::new();
     session.scene_open("a", tree(500));
+    // Frame commands act on a recording.
+    session.recording_open("drive", "KITTI drive", vec![0.0, 0.1, 0.2], vec![[0.0; 3]; 3], true);
     for spec in command::all().iter().filter(|s| s.listed) {
         assert!(session.run(spec.id, &Value::Null).is_ok(), "{} should run with no arguments", spec.id);
     }

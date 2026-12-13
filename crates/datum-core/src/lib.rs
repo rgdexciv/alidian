@@ -6,6 +6,7 @@ pub mod cloud;
 pub mod color;
 pub mod command;
 pub mod export;
+pub mod frames;
 pub mod gizmo;
 pub mod glyph;
 pub mod io;

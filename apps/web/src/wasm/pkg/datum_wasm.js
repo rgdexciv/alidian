@@ -91,6 +91,39 @@ export class Engine {
         wasm.engine_frame(this.__wbg_ptr, time_ms);
     }
     /**
+     * @param {number} index
+     */
+    frame_failed(index) {
+        wasm.engine_frame_failed(this.__wbg_ptr, index);
+    }
+    /**
+     * The tree of a frame, from `Sequencer.frame`. Returns its scene.
+     * @param {number} index
+     * @param {Uint8Array | number[]} tree
+     * @returns {number}
+     */
+    frame_ready(index, tree) {
+        const val2 = +index;
+        const ptr0 = passArray8ToWasm0(tree, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_frame_ready(this.__wbg_ptr, val2, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * Frames to read now, by index. Each must be answered with
+     * `frame_ready` or `frame_failed`.
+     * @returns {Uint32Array}
+     */
+    frames_wanted() {
+        const ret = wasm.engine_frames_wanted(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @param {string} name
      * @returns {number}
      */
@@ -304,6 +337,21 @@ export class Engine {
      */
     pointer(kind, x, y, button, buttons, mods) {
         wasm.engine_pointer(this.__wbg_ptr, kind, x, y, button, buttons, mods);
+    }
+    /**
+     * A recording folder has been read (JSON from `Sequencer.info`): show its
+     * frames as they arrive.
+     * @param {number} job
+     * @param {string} info
+     */
+    recording_open(job, info) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(info, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_recording_open(this.__wbg_ptr, val2, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
     }
     /**
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
@@ -658,6 +706,78 @@ export class Importer {
 }
 if (Symbol.dispose) Importer.prototype[Symbol.dispose] = Importer.prototype.free;
 
+export class Sequencer {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        SequencerFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_sequencer_free(ptr, 0);
+    }
+    /**
+     * Read and index frame `index`; its tree as bytes for `Engine.frame_ready`.
+     * @param {number} index
+     * @returns {Uint8Array}
+     */
+    frame(index) {
+        const ret = wasm.sequencer_frame(this.__wbg_ptr, index);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * What the recording holds, as JSON for `Engine.recording_open`.
+     * @returns {string}
+     */
+    info() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.sequencer_info(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Open the recording made of `files`, each at the matching place in
+     * `paths` within the folder.
+     * @param {Array<any>} files
+     * @param {string[]} paths
+     */
+    constructor(files, paths) {
+        const ptr0 = passArrayJsValueToWasm0(paths, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.sequencer_new(files, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        SequencerFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * The points of one node of a frame, as bytes for `Engine.node_load`.
+     * @param {number} index
+     * @param {number} id
+     * @returns {Uint8Array}
+     */
+    node(index, id) {
+        const ret = wasm.sequencer_node(this.__wbg_ptr, index, id);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) Sequencer.prototype[Symbol.dispose] = Sequencer.prototype.free;
+
 export function start() {
     wasm.start();
 }
@@ -994,6 +1114,16 @@ function __wbg_get_imports() {
             const ret = arg0.height;
             return ret;
         },
+        __wbg_instanceof_File_8b277b2875442560: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof File;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
         __wbg_instanceof_WebGl2RenderingContext_de6feb460369d6c6: function(arg0) {
             let result;
             try {
@@ -1287,6 +1417,9 @@ const EngineFinalization = (typeof FinalizationRegistry === 'undefined')
 const ImporterFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_importer_free(ptr, 1));
+const SequencerFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_sequencer_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

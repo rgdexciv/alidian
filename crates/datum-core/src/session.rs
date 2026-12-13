@@ -126,6 +126,8 @@ pub struct Session {
     pub(crate) capturing: Option<&'static str>,
     /// Files with more points than this are indexed in parts.
     pub(crate) large_above: u64,
+    /// A recording shown frame by frame.
+    pub(crate) recording: Option<crate::frames::Recording>,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -204,6 +206,7 @@ impl Session {
             keys_filter: String::new(),
             capturing: None,
             large_above: crate::octree::OUT_OF_CORE_ABOVE,
+            recording: None,
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),

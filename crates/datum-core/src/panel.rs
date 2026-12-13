@@ -4,6 +4,7 @@
 
 use crate::clip::{Keep, Shape};
 use crate::color::Mode;
+use crate::frames::MAX_LAYERS;
 use crate::command;
 use crate::measure::{Kind, MAX_DECIMALS};
 use crate::ramp::{self, Ramp, Stop, MAX_STOPS};
@@ -446,6 +447,41 @@ impl Session {
         out
     }
 
+    fn frames_panel(&self) -> Vec<Widget> {
+        let Some(rec) = &self.recording else {
+            return vec![
+                text("No recording is open. Drop a folder holding a KITTI drive, tracking or object set, or a nuScenes scene, or choose one.", "dim"),
+                action("Choose a folder", "folder", Value::Null, true),
+            ];
+        };
+        let n = rec.len();
+        let last = rec.current + 1 >= n;
+        let mut out = vec![
+            Widget::Text { text: rec.name.clone(), tone: "plain", testid: "recording" },
+            text(format!("{}, {n} frames", rec.kind), "dim"),
+            row("Frame", vec![Widget::Slider { label: "Frame".into(), value: (rec.current + 1) as f64, min: 1.0, max: n.max(1) as f64, step: 1.0, shown: format!("{} of {n}", rec.current + 1), run: with("frame.goto", json!({}), "frame") }]),
+            group(
+                "Step through the frames",
+                vec![
+                    unless(button("Back", "Previous frame", run("frame.prev", Value::Null)), rec.current == 0),
+                    Widget::Button { label: if rec.playing { "Pause" } else { "Play" }.into(), title: "Play or pause the frames".into(), pressed: Some(rec.playing), disabled: n < 2, primary: false, run: run("frame.play", Value::Null) },
+                    unless(button("Next", "Next frame", run("frame.next", Value::Null)), last),
+                ],
+            ),
+            text(format!("{:.2} s from the start", rec.times.get(rec.current).copied().unwrap_or(0.0)), "dim"),
+            row("Speed", vec![Widget::Slider { label: "Frames a second".into(), value: f64::from(rec.fps), min: 1.0, max: 20.0, step: 1.0, shown: format!("{}/s", rec.fps), run: with("frame.fps", json!({}), "fps") }]),
+        ];
+        if rec.has_poses() {
+            let most = MAX_LAYERS.min(n).max(1);
+            out.push(row("Lay over", vec![Widget::Slider { label: "Frames laid over one another".into(), value: rec.layers as f64, min: 1.0, max: most as f64, step: 1.0, shown: rec.layers.to_string(), run: with("frame.accumulate", json!({}), "count") }]));
+            out.push(row("Follow the sensor", vec![toggle("Follow the sensor", rec.follow, run("frame.follow", Value::Null))]));
+        } else {
+            out.push(text("These frames have no positions, so they are shown one at a time.", "dim"));
+        }
+        out.push(group("Recording", vec![action("Choose another folder", "folder", Value::Null, false), button("Close", "Close the recording", run("frame.close", Value::Null))]));
+        out
+    }
+
     /// Every panel, whether it is open or not, in the order of
     /// `layout::PANELS`.
     pub fn panels(&self) -> Vec<Panel> {
@@ -457,6 +493,7 @@ impl Session {
             Panel { id: "files", title: "Files", widgets: self.files_panel() },
             Panel { id: "keys", title: "Keys", widgets: self.keys_panel() },
             Panel { id: "settings", title: "Settings", widgets: self.settings_panel() },
+            Panel { id: "frames", title: "Frames", widgets: self.frames_panel() },
         ]
     }
 

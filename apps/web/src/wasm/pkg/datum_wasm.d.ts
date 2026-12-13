@@ -32,6 +32,16 @@ export class Engine {
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
     frame(time_ms: number): void;
+    frame_failed(index: number): void;
+    /**
+     * The tree of a frame, from `Sequencer.frame`. Returns its scene.
+     */
+    frame_ready(index: number, tree: Uint8Array | number[]): number;
+    /**
+     * Frames to read now, by index. Each must be answered with
+     * `frame_ready` or `frame_failed`.
+     */
+    frames_wanted(): Uint32Array;
     job_begin(name: string): number;
     /**
      * A job that made no scene, such as an export, finished.
@@ -83,6 +93,11 @@ export class Engine {
      * `button` and `buttons` are the browser's own numbers.
      */
     pointer(kind: number, x: number, y: number, button: number, buttons: number, mods: number): void;
+    /**
+     * A recording folder has been read (JSON from `Sequencer.info`): show its
+     * frames as they arrive.
+     */
+    recording_open(job: number, info: string): void;
     /**
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
      */
@@ -179,6 +194,28 @@ export class Importer {
     warnings(): string[];
 }
 
+export class Sequencer {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Read and index frame `index`; its tree as bytes for `Engine.frame_ready`.
+     */
+    frame(index: number): Uint8Array;
+    /**
+     * What the recording holds, as JSON for `Engine.recording_open`.
+     */
+    info(): string;
+    /**
+     * Open the recording made of `files`, each at the matching place in
+     * `paths` within the folder.
+     */
+    constructor(files: Array<any>, paths: string[]);
+    /**
+     * The points of one node of a frame, as bytes for `Engine.node_load`.
+     */
+    node(index: number, id: number): Uint8Array;
+}
+
 export function start(): void;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -187,6 +224,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_importer_free: (a: number, b: number) => void;
+    readonly __wbg_sequencer_free: (a: number, b: number) => void;
     readonly engine_bench_draw: (a: number, b: number) => void;
     readonly engine_bench_fill: (a: number, b: number) => [number, number];
     readonly engine_bench_spin: (a: number, b: number) => void;
@@ -195,6 +233,9 @@ export interface InitOutput {
     readonly engine_context_restored: (a: number) => [number, number];
     readonly engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
+    readonly engine_frame_failed: (a: number, b: number) => void;
+    readonly engine_frame_ready: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly engine_frames_wanted: (a: number) => [number, number];
     readonly engine_job_begin: (a: number, b: number, c: number) => number;
     readonly engine_job_done: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_fail: (a: number, b: number, c: number, d: number) => void;
@@ -211,6 +252,7 @@ export interface InitOutput {
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_node_wanted: (a: number) => [number, number];
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
     readonly engine_revision: (a: number, b: number, c: number) => number;
     readonly engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
@@ -234,6 +276,10 @@ export interface InitOutput {
     readonly importer_run: (a: number, b: any) => [number, number, number];
     readonly importer_run_large: (a: number, b: any, c: any) => [number, number, number];
     readonly importer_warnings: (a: number) => [number, number];
+    readonly sequencer_frame: (a: number, b: number) => [number, number, number];
+    readonly sequencer_info: (a: number) => [number, number];
+    readonly sequencer_new: (a: any, b: number, c: number) => [number, number, number];
+    readonly sequencer_node: (a: number, b: number, c: number) => [number, number, number];
     readonly start: () => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

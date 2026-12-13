@@ -110,6 +110,7 @@ static COMMANDS: &[Spec] = &[
     spec("layout.show_clip", "Show the Clip panel", "Layout", &[], true),
     spec("layout.show_keys", "Show the Keys panel", "Layout", &[], true),
     spec("layout.show_settings", "Show the Settings panel", "Layout", &[], true),
+    spec("layout.show_frames", "Show the Frames panel", "Layout", &[], true),
     spec("layout.move", "Move a panel", "Layout", &[], false),
     spec("layout.resize", "Resize a panel", "Layout", &[], false),
     spec("layout.close", "Close a panel", "Layout", &[], false),
@@ -120,6 +121,14 @@ static COMMANDS: &[Spec] = &[
     spec("layout.delete", "Delete a saved layout", "Layout", &[], false),
     spec("export.format", "Choose the export format", "Export", &[], false),
     spec("export.scene", "Choose the scene to export", "Export", &[], false),
+    spec("frame.next", "Next frame", "Frames", &["."], true),
+    spec("frame.prev", "Previous frame", "Frames", &[","], true),
+    spec("frame.play", "Play or pause the frames", "Frames", &["Space"], true),
+    spec("frame.follow", "Follow the sensor or stay put", "Frames", &[], true),
+    spec("frame.close", "Close the recording", "Frames", &[], true),
+    spec("frame.goto", "Go to a frame", "Frames", &[], false),
+    spec("frame.accumulate", "Lay frames over one another", "Frames", &[], false),
+    spec("frame.fps", "Set the playing speed", "Frames", &[], false),
     spec("scene.close", "Close a scene", "Scene", &[], false),
     spec("palette.open", "Open the command list", "App", &["Ctrl+K"], true),
     spec("palette.close", "Close the command list", "App", &[], false),
@@ -442,7 +451,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

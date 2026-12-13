@@ -327,4 +327,6 @@ fn a_note_on_a_finished_file_shows_with_it() {
     let all = panels(&s);
     let card = widgets(panel(&all, "files")).into_iter().find(|w| w["testid"] == "job").unwrap().clone();
     assert!(widgets(&card).iter().any(|w| w["text"] == "60,000 points, LAZ, opened at once: indexed on an earlier visit"), "{card}");
+    let jobs: Value = serde_json::from_str(&s.snapshot("jobs")).unwrap();
+    assert_eq!(jobs[0]["note"], "opened at once: indexed on an earlier visit", "the note travels with the job");
 }

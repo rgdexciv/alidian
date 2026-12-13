@@ -2,9 +2,14 @@
 // Reads and indexes one file, away from the view's thread. All the work is in
 // Rust; this file only carries messages.
 
-import init, { Importer } from "@/wasm/pkg/datum_wasm.js";
+import init, { Importer, Sequencer } from "@/wasm/pkg/datum_wasm.js";
 
-export type ToWorker = { type: "open"; file: File; largeAbove: number } | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string };
+export type ToWorker =
+  | { type: "open"; file: File; largeAbove: number }
+  | { type: "folder"; files: File[]; paths: string[] }
+  | { type: "frame"; index: number }
+  | { type: "frame-node"; index: number; id: number }
+  | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string };
 export type FromWorker =
   | { type: "progress"; value: number }
   | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string }
@@ -13,11 +18,17 @@ export type FromWorker =
   | { type: "export-progress"; job: number; value: number }
   | { type: "exported"; job: number; format: string; bytes: Uint8Array }
   | { type: "export-error"; job: number; message: string }
+  | { type: "sequence"; info: string }
+  | { type: "frame"; index: number; tree: Uint8Array }
+  | { type: "frame-node"; index: number; id: number; bytes: Uint8Array }
+  | { type: "frame-error"; index: number; message: string }
+  | { type: "frame-node-error"; index: number; id: number; message: string }
   | { type: "error"; message: string };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const ready = init({ module_or_path: "/wasm/datum_wasm_bg.wasm" });
 let importer: Importer | null = null;
+let sequencer: Sequencer | null = null;
 
 const send = (message: FromWorker, transfer: Transferable[] = []) => scope.postMessage(message, transfer);
 
@@ -64,6 +75,17 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
       const progress = (value: number) => send({ type: "progress", value });
       const tree = importer.prepare(message.largeAbove) ? await indexLarge(importer, progress) : importer.run(progress);
       send({ type: "ready", tree, points: importer.points(), warnings: importer.warnings(), format: importer.format(), note: importer.note() }, [tree.buffer]);
+    } else if (message.type === "folder") {
+      sequencer = new Sequencer(message.files, message.paths);
+      send({ type: "sequence", info: sequencer.info() });
+    } else if (message.type === "frame") {
+      if (!sequencer) throw new Error("No folder is open.");
+      const tree = sequencer.frame(message.index);
+      send({ type: "frame", index: message.index, tree }, [tree.buffer]);
+    } else if (message.type === "frame-node") {
+      if (!sequencer) throw new Error("No folder is open.");
+      const bytes = sequencer.node(message.index, message.id);
+      send({ type: "frame-node", index: message.index, id: message.id, bytes }, [bytes.buffer]);
     } else if (message.type === "export") {
       if (!importer) throw new Error("No file is open.");
       const job = message.job;
@@ -77,6 +99,8 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
   } catch (reason) {
     const text = reason instanceof Error ? reason.message : String(reason);
     if (message.type === "node") send({ type: "node-error", id: message.id, message: text });
+    else if (message.type === "frame") send({ type: "frame-error", index: message.index, message: text });
+    else if (message.type === "frame-node") send({ type: "frame-node-error", index: message.index, id: message.id, message: text });
     else if (message.type === "export") send({ type: "export-error", job: message.job, message: text });
     else send({ type: "error", message: text });
   }

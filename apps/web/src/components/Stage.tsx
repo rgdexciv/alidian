@@ -34,6 +34,11 @@ function isTyping(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
+/** Space and Enter on a focused button press the button; they are not commands then. */
+function pressesControl(e: KeyboardEvent): boolean {
+  return (e.key === " " || e.key === "Enter") && e.target instanceof HTMLElement && e.target.closest("button, [role=button], [role=tab], [role=switch], [role=radio], [role=menuitem], a[href]") !== null;
+}
+
 /**
  * The 3D view: owns the engine's lifetime and reports input to it. It decides
  * nothing; what a key or a drag means is up to the engine.
@@ -69,6 +74,7 @@ export function Stage() {
           made,
           (files) => files.forEach((file) => bridge.open(file)),
           (scene, name, format) => bridge.export(scene, name, format),
+          (files, paths) => bridge.openFolder(files, paths),
         );
         // People who ask their system for less motion get jumps, not glides.
         if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) made.run("view.motion", JSON.stringify({ on: false }));
@@ -125,7 +131,7 @@ export function Stage() {
         const onKey = (e: KeyboardEvent) => {
           // Keys pressed while composing text (Japanese input, for one) are
           // part of the text, not commands.
-          if (e.isComposing || e.keyCode === 229) return;
+          if (e.isComposing || e.keyCode === 229 || pressesControl(e)) return;
           if (!made.key(e.key, e.code, modifiers(e), isTyping(e.target))) return;
           e.preventDefault();
           // Show what the key did before the next key arrives: a panel the

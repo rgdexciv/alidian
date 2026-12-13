@@ -2,7 +2,7 @@
 
 import { save } from "@/engine/bridge";
 import { run, useStore, useTopic } from "@/engine/store";
-import { chooseFiles } from "./FileDrop";
+import { chooseFiles, chooseFolder } from "./FileDrop";
 
 /** A command with its arguments; `arg` names where a widget's own value goes. */
 interface Run {
@@ -82,6 +82,7 @@ function picture(scale: number): string | null {
 async function act(what: string | undefined, args: Record<string, unknown> | null) {
   const { engine, exportScene } = useStore.getState();
   if (what === "open") chooseFiles();
+  else if (what === "folder") chooseFolder();
   else if (what === "export" && args) exportScene(Number(args.scene), String(args.name), String(args.format));
   else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "datum-measurements.csv");
   else if (what === "picture" || what === "picture2") {
