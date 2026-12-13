@@ -118,3 +118,17 @@ fn snapping_can_be_turned_off_and_its_reach_changed() {
     assert_ne!(snap_at(&s, at(10.0, 2.0, 0.0), 4.0, None).unwrap().kind, SnapKind::Vertex);
     assert_eq!(s.settings().draw.tolerance_px, 3.0);
 }
+
+#[test]
+fn an_edge_snap_lands_under_the_pointer_in_perspective() {
+    let mut s = open();
+    draw_line(&mut s, &[at(8.0, 16.0, 0.0), at(18.0, 16.0, 0.0)]);
+    // A slanting view: the line's far end looks shorter than its near end.
+    s.camera.pitch = 0.45;
+    s.update(W / H, H);
+    for x in [9.5, 11.0, 14.5, 16.5] {
+        let snap = snap_at(&s, at(x, 16.0, 0.0), 0.0, None).unwrap();
+        assert_eq!(snap.kind, SnapKind::Edge);
+        assert!(near(snap.point.to_array(), at(x, 16.0, 0.0), 1e-3), "{x}: {:?}", snap.point - DVec3::from(at(x, 16.0, 0.0)));
+    }
+}

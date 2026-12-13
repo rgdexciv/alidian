@@ -376,7 +376,11 @@ impl Session {
                     let (t, q) = nearest_on_segment(at, DVec2::new(f64::from(sa.0), f64::from(sa.1)), DVec2::new(f64::from(sb.0), f64::from(sb.1)));
                     let d = (q - at).length() as f32;
                     if d <= reach {
-                        offer(d, Snap { point: a + (b - a) * t, kind: SnapKind::Edge }, &mut found);
+                        // The share along the side on screen is not the share in the
+                        // world when the view is in perspective: take the place on
+                        // the side nearest the pointer's ray instead.
+                        let point = self.on_side_under(view, x, y, a, b).unwrap_or(a + (b - a) * t);
+                        offer(d, Snap { point, kind: SnapKind::Edge }, &mut found);
                     }
                 }
             }
@@ -404,6 +408,23 @@ impl Session {
             }
         }
         snap.point.is_finite().then_some(snap)
+    }
+
+    /// The place on the side from `a` to `b` nearest the pointer's ray.
+    fn on_side_under(&self, view: usize, x: f32, y: f32, a: DVec3, b: DVec3) -> Option<DVec3> {
+        let port = self.viewports().get(view)?;
+        let r = port.rect;
+        let (o, d) = port.camera.ray((x - r[0]) / r[2].max(1.0), (y - r[1]) / r[3].max(1.0), r[2] / r[3].max(1.0));
+        let (o, d) = (o.as_dvec3() + DVec3::from(self.origin()), d.as_dvec3());
+        let (u, w) = (b - a, a - o);
+        let (uu, ud, dd, uw, dw) = (u.dot(u), u.dot(d), d.dot(d), u.dot(w), d.dot(w));
+        let den = uu * dd - ud * ud;
+        if !(den.is_finite() && den.abs() > 1e-12) {
+            return None;
+        }
+        let share = ((ud * dw - dd * uw) / den).clamp(0.0, 1.0);
+        let p = a + u * share;
+        p.is_finite().then_some(p)
     }
 
     /// Where the pointer's ray meets the working plane: level with `from`,

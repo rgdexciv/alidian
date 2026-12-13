@@ -55,6 +55,8 @@ pub fn open_points(points: Vec<[f64; 3]>) -> Session {
             s.node_load(scene, node, built.chunks[node as usize].clone());
         }
     }
+    // Drawn in plan, as surveyors draw: from straight above.
+    s.run("view.top", &Value::Null).unwrap();
     s.update(W / H, H);
     s
 }
