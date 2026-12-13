@@ -75,6 +75,11 @@ export class Engine {
      */
     key(key: string, code: string, mods: number, typing: boolean): boolean;
     /**
+     * A label export ("kitti", "kitti_tracking", "nuscenes" or "classes")
+     * as one zip archive; what it holds is said in the status line.
+     */
+    label_files(kind: string): Uint8Array;
+    /**
      * Where each label sits this frame: x, y in canvas pixels and 1 or 0 for
      * shown or hidden, three numbers per label, in the order of `label_texts`.
      */
@@ -107,6 +112,11 @@ export class Engine {
      * Each must be answered with `node_load` or `node_failed`.
      */
     node_wanted(): Uint32Array;
+    /**
+     * The painted classes of a scene's points as a point export in
+     * `format` writes them; empty when nothing is painted there.
+     */
+    painted_codes(scene: number, format: string): Uint8Array;
     /**
      * The pointer did something over the canvas. `kind` is 0 for down, 1 for
      * move, 2 for up; `x`, `y` are canvas pixels from the top left;
@@ -209,7 +219,7 @@ export class Importer {
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
      * `Engine.clips_json`.
      */
-    export(format: string, clips: string, on_progress: Function): Uint8Array;
+    export(format: string, clips: string, painted: Uint8Array | number[], on_progress: Function): Uint8Array;
     /**
      * What is said beside a finished export of the given kind.
      */
@@ -310,6 +320,7 @@ export interface InitOutput {
     readonly engine_job_progress: (a: number, b: number, c: number) => void;
     readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly engine_label_files: (a: number, b: number, c: number) => [number, number, number, number];
     readonly engine_label_places: (a: number) => [number, number];
     readonly engine_label_texts: (a: number) => [number, number];
     readonly engine_labels_json: (a: number) => [number, number];
@@ -320,6 +331,7 @@ export interface InitOutput {
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_node_wanted: (a: number) => [number, number];
+    readonly engine_painted_codes: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_project_json: (a: number) => [number, number];
     readonly engine_project_open: (a: number, b: number, c: number) => number;
@@ -342,7 +354,7 @@ export interface InitOutput {
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly importer_cache_name: (a: number) => [number, number];
-    readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
     readonly importer_format: (a: number) => [number, number];
     readonly importer_layout: (a: number) => [number, number];

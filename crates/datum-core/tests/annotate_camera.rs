@@ -68,7 +68,7 @@ fn a_line_crossing_the_near_plane_is_cut_not_wrapped() {
     // Wholly ahead and closed: one loop back to its start.
     let ahead = clip_to_photo(&cam, DMat4::IDENTITY, &[DVec3::new(9.0, 1.0, 0.0), DVec3::new(9.0, -1.0, 0.0), DVec3::new(12.0, 0.0, 1.0)], true);
     assert_eq!((ahead.len(), ahead[0].len()), (1, 4));
-    assert!(NEAR > 0.0);
+    const { assert!(NEAR > 0.0) };
 }
 
 #[test]

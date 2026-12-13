@@ -45,6 +45,14 @@ pub struct Recording {
     pub poses: Vec<Option<glam::DMat4>>,
     /// Each frame's photos: camera and path in the folder.
     pub images: Vec<Vec<(usize, String)>>,
+    /// nuScenes sample tokens, one a frame, when the source has them.
+    pub tokens: Vec<Option<String>>,
+    /// Where the first frame's sensor was on the source's map, when known.
+    pub global: Option<glam::DMat4>,
+    /// Each frame's name in the folder: its sweep's file name without the extension.
+    pub names: Vec<String>,
+    /// Each camera's photo size in pixels, once one of its photos has been shown.
+    pub image_sizes: Vec<Option<[f64; 2]>>,
 }
 
 impl Recording {
@@ -100,6 +108,10 @@ impl Session {
             cameras: Vec::new(),
             poses: Vec::new(),
             images: Vec::new(),
+            tokens: Vec::new(),
+            global: None,
+            names: Vec::new(),
+            image_sizes: Vec::new(),
         });
         self.dock.show("frames");
         self.touch_all(&["frames", "layout"]);

@@ -86,3 +86,124 @@ fn kitti_tracking_lines_carry_frame_and_track_id() {
     assert_eq!(tokens.len(), 17, "{line}");
     assert_eq!((tokens[0], tokens[1], tokens[2], tokens[3], tokens[4]), ("14", "3", "Pedestrian", "0", "0"));
 }
+
+// --- exports from the session ------------------------------------------------------
+
+use datum_core::export::{self as points_export, Job};
+use datum_core::io::{self, Format, MemSource, OpenOpts};
+use datum_core::octree::{self, BuildOpts};
+use datum_core::session::Session;
+use serde_json::{json, Value};
+
+const W: f32 = 1200.0;
+const H: f32 = 800.0;
+
+fn camera2() -> datum_core::sequence::Camera {
+    kitti::camera("Camera 2", &P2, rows(RECT, [0.0; 3]), rows(VELO_R, VELO_T)).unwrap()
+}
+
+/// A KITTI-like recording of two frames with positions (the sensor still),
+/// ground ahead of it, and camera 2's calibration.
+fn kitti_drive(kind: &str) -> Session {
+    let mut s = Session::new();
+    s.run("view.motion", &json!({ "on": false })).unwrap();
+    s.resize(W, H);
+    s.recording_open("drive", kind, vec![0.0, 0.1], vec![[0.0; 3]; 2], true);
+    s.recording_cameras(vec![camera2()], vec![Some(DMat4::IDENTITY); 2], vec![Vec::new(); 2]);
+    let ground: Vec<[f64; 3]> = (0..40).flat_map(|i| (0..40).map(move |j| [4.0 + f64::from(i) * 0.5, -10.0 + f64::from(j) * 0.5, -1.73])).collect();
+    let built = octree::build(&mut MemSource::new(ground), &BuildOpts::default(), &mut |_| {}).unwrap();
+    for _ in 0..10 {
+        s.update(W / H, H);
+        for i in s.frames_wanted() {
+            s.frame_ready(i as usize, built.tree.clone());
+        }
+        for (scene, node) in s.node_wanted() {
+            s.node_load(scene, node, built.chunks[node as usize].clone());
+        }
+    }
+    s
+}
+
+fn add_car(s: &mut Session, x: f64) {
+    s.run("label.pick", &json!({ "id": "car" })).unwrap();
+    s.run("draw.cuboid", &Value::Null).unwrap();
+    s.place_box([x, 1.5, -0.98], [4.0, 1.8, 1.5], 0.0).unwrap();
+}
+
+#[test]
+fn a_template_renames_and_skips_classes() {
+    let mut s = kitti_drive("KITTI drive");
+    add_car(&mut s, 12.0);
+    let text = s.kitti_labels(false).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(lines[0].starts_with("Car 0.00 0 "), "{text}");
+    // The template renames, then skips.
+    s.run("label.template", &json!({ "class": "car", "name": "Van" })).unwrap();
+    assert!(s.kitti_labels(false).unwrap().starts_with("Van "));
+    s.run("label.template", &json!({ "class": "car", "skip": true })).unwrap();
+    assert_eq!(s.kitti_labels(false).unwrap(), "");
+}
+
+#[test]
+fn kitti_tracking_labels_cover_every_frame_of_a_track() {
+    let mut s = kitti_drive("KITTI drive");
+    add_car(&mut s, 12.0);
+    let id = serde_json::from_str::<Value>(&s.snapshot("draw")).unwrap()["objects"][0]["id"].clone();
+    s.run("frame.goto", &json!({ "frame": 2 })).unwrap();
+    s.run("draw.update", &json!({ "id": id, "cx": 13.0 })).unwrap();
+    let text = s.kitti_labels(true).unwrap();
+    let frames: Vec<&str> = text.lines().map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(frames, ["0", "1"], "{text}");
+    assert!(text.lines().all(|l| l.split(' ').nth(1) == Some("0")), "one track, id 0");
+}
+
+#[test]
+fn nuscenes_export_is_only_for_nuscenes_scenes() {
+    let mut s = kitti_drive("KITTI drive");
+    add_car(&mut s, 12.0);
+    assert!(s.nuscenes_tables().unwrap_err().contains("nuScenes"));
+
+    let mut n = kitti_drive("nuScenes scene");
+    n.recording_source(vec![Some("a1".into()), Some("a2".into())], Some(DMat4::from_translation(DVec3::new(400.0, 1100.0, 0.0))));
+    add_car(&mut n, 12.0);
+    let tables = n.nuscenes_tables().unwrap();
+    let names: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["sample_annotation.json", "instance.json", "category.json", "attribute.json"]);
+    let annotations: Value = serde_json::from_str(&tables[0].1).unwrap();
+    let rows = annotations.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "the box has one key frame: one annotation");
+    assert_eq!(rows[0]["sample_token"], "a1");
+    assert!((rows[0]["translation"][0].as_f64().unwrap() - 412.0).abs() < 1e-9, "in the global frame");
+    assert_eq!(rows[0]["token"].as_str().unwrap().len(), 32);
+    let categories: Value = serde_json::from_str(&tables[2].1).unwrap();
+    assert_eq!(categories[0]["name"], "vehicle.car");
+}
+
+#[test]
+fn las_export_writes_painted_classes() {
+    let pts: Vec<[f64; 3]> = (0..100).map(|i| [f64::from(i % 10), f64::from(i / 10), 0.0]).collect();
+    let built = octree::build(&mut MemSource::new(pts), &BuildOpts::default(), &mut |_| {}).unwrap();
+    let mut painted = vec![0u8; 100];
+    painted[7] = 2;
+    painted[42] = 6;
+    let job = Job { chunks: &built.chunks, origin: built.tree.origin, attrs: built.tree.attrs, clips: &[], crs: &[], painted: Some(&painted) };
+    let bytes = points_export::export(&job, Format::Las, &mut |_| {}).unwrap();
+    let mut src = io::open(Box::new(std::io::Cursor::new(bytes)), Format::Las, &OpenOpts::default()).unwrap();
+    let mut out = datum_core::cloud::Points::default();
+    while src.read([0.0; 3], 1000, &mut out).unwrap() > 0 {}
+    let class_at = |x: f64, y: f64| out.pos.iter().position(|p| (f64::from(p[0]) - x).abs() < 1e-3 && (f64::from(p[1]) - y).abs() < 1e-3).map(|i| out.class[i]);
+    assert_eq!((class_at(7.0, 0.0), class_at(2.0, 4.0), class_at(3.0, 3.0)), (Some(2), Some(6), Some(0)));
+}
+
+#[test]
+fn class_files_have_one_entry_per_point() {
+    let mut s = kitti_drive("KITTI drive");
+    let scene = s.frame_scene(0).unwrap();
+    s.run("label.pick", &json!({ "id": "ground" })).unwrap();
+    s.run("seg.brush", &Value::Null).unwrap();
+    let total = s.scene(scene).unwrap().tree.total as usize;
+    let before = s.class_file().unwrap();
+    assert_eq!(before.len(), total);
+    assert!(before.iter().all(|c| *c == 0));
+}

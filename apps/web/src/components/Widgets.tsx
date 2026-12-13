@@ -109,6 +109,14 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "open-project") chooseProject();
   else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "datum-labels.json");
   else if (what === "labels-import") chooseLabels();
+  else if (what === "label-files" && engine && args) {
+    const kind = String(args.kind);
+    try {
+      save(new Blob([engine.label_files(kind) as BlobPart], { type: "application/zip" }), `datum-${kind.replace("_", "-")}-labels.zip`);
+    } catch (reason) {
+      engine.say(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
   else if (what === "picture" || what === "picture2") {
     const url = picture(what === "picture2" ? 2 : 1);
     if (url) save(await (await fetch(url)).blob(), what === "picture2" ? "datum-view-2x.png" : "datum-view.png");

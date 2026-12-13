@@ -59,7 +59,7 @@ impl Session {
         let painted = self.drawing.objects.painted();
         let scans: serde_json::Map<String, Value> = painted.scans.iter().filter(|(_, v)| v.iter().any(|c| *c != 0)).map(|(k, v)| (k.clone(), json!({ "total": v.len(), "runs": crate::annotate::classes::encode(v) }))).collect();
         out.insert("painted".into(), json!({ "codes": painted.codes, "scans": scans }));
-        out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked, "rules": self.labels.rules }));
+        out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked, "rules": self.labels.rules, "template": self.labels.template }));
         Value::Object(out).to_string()
     }
 
@@ -110,7 +110,8 @@ impl Session {
                     .map(|m| m.iter().filter_map(|(g, id)| Some((serde_json::from_value::<Geometry>(json!(g)).ok()?, id.as_str()?.to_string()))).filter(|(g, id)| taxonomy.find(id).is_some_and(|c| c.geometry == *g)).collect())
                     .unwrap_or_default();
                 let rules = v.get("rules").cloned().and_then(|r| serde_json::from_value::<crate::annotate::validate::RuleSettings>(r).ok()).unwrap_or_default().sanitized();
-                Some((taxonomy, picked, rules))
+                let template = v.get("template").cloned().and_then(|t| serde_json::from_value::<crate::annotate::ExportTemplate>(t).ok()).unwrap_or_default();
+                Some((taxonomy, picked, rules, template))
             }
         };
         let painted = match file.remove("painted") {
@@ -168,10 +169,11 @@ impl Session {
             m.name = if name.is_empty() { format!("{} {}", kind.title(), self.measures.len() + 1) } else { name };
             self.measures.push(m);
         }
-        if let Some((taxonomy, picked, rules)) = labels {
+        if let Some((taxonomy, picked, rules, template)) = labels {
             self.labels.taxonomy = taxonomy;
             self.labels.picked = picked;
             self.labels.rules = rules;
+            self.labels.template = template;
             self.labels.editing = None;
         }
         self.touch_all(&["draw", "measure", "labels"]);

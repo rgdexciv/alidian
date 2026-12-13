@@ -410,6 +410,7 @@ impl Session {
         if !drawn {
             out.push(text("Drawn objects keep the cloud's own coordinates. The project is also kept in this browser as you work.", "dim"));
         }
+        out.extend(self.label_files_panel());
         out
     }
 

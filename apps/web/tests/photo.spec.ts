@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -85,5 +85,59 @@ test("the photo follows the frame and shows the boxes", async ({ page }) => {
   // The next frame brings its own photo.
   await run(page, "frame.next");
   await expect.poll(async () => image.getAttribute("src")).not.toBe(first);
+  expect(errors).toEqual([]);
+});
+
+/** The files of a zip archive whose entries are stored, not compressed. */
+function unzip(zip: Buffer): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  const end = zip.length - 22;
+  let at = zip.readUInt32LE(end + 16);
+  for (let i = 0; i < zip.readUInt16LE(end + 10); i++) {
+    const size = zip.readUInt32LE(at + 24);
+    const nameLength = zip.readUInt16LE(at + 28);
+    const local = zip.readUInt32LE(at + 42);
+    const data = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    out.set(zip.subarray(at + 46, at + 46 + nameLength).toString("utf8"), zip.subarray(data, data + size));
+    at += 46 + nameLength;
+  }
+  return out;
+}
+
+test("a labelled scene exports KITTI labels", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await ready(page);
+  await run(page, "view.motion", { on: false });
+  await page.getByTestId("folder-input").setInputFiles(drive());
+  await expect.poll(async () => (await topic<{ count: number }>(page, "frames")).count, { timeout: 60_000 }).toBe(FRAMES);
+  // Once a photo has been shown, KITTI files use its true size.
+  await page.getByTestId("tab-photo").click();
+  await expect(page.getByTestId("photo-panel").getByTestId("photo").locator("img")).toBeVisible({ timeout: 30_000 });
+
+  // A car drawn on the ground ahead of the first frame.
+  await run(page, "label.pick", { id: "car" });
+  await run(page, "view.top");
+  await page.waitForTimeout(500);
+  const stage = (await page.getByTestId("stage").boundingBox())!;
+  const [cx, cy] = [stage.x + stage.width / 2, stage.y + stage.height / 2];
+  await page.keyboard.press("b");
+  await page.mouse.click(cx - 40, cy - 15);
+  await page.mouse.click(cx + 40, cy - 15);
+  await page.mouse.click(cx + 40, cy + 15);
+
+  await page.getByTestId("tab-files").click();
+  const files = page.getByTestId("files-panel");
+  const [download] = await Promise.all([page.waitForEvent("download"), files.getByRole("button", { name: "KITTI labels", exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe("datum-kitti-labels.zip");
+  const entries = unzip(readFileSync((await download.path())!));
+  expect([...entries.keys()]).toEqual(["label_2/0000000000.txt", "label_2/0000000001.txt", "label_2/0000000002.txt"]);
+  const line = entries.get("label_2/0000000000.txt")!.toString("utf8").trim().split(" ");
+  expect(line[0]).toBe("Car");
+  expect(line).toHaveLength(15);
+  expect(entries.get("label_2/0000000001.txt")!.length).toBe(0);
+  const said = (await topic<{ message: string }>(page, "status")).message;
+  expect(said).toContain("1 box on 1 of 3 frames");
+  expect(said).not.toContain("calibration");
   expect(errors).toEqual([]);
 });

@@ -36,7 +36,7 @@ fn attrs(full: bool) -> Attrs {
 }
 
 fn run(format: Format, chunks: &[Points], full: bool, clips: &[Clip]) -> Vec<u8> {
-    let job = Job { chunks, origin: ORIGIN, attrs: attrs(full), clips, crs: &[] };
+    let job = Job { chunks, origin: ORIGIN, attrs: attrs(full), clips, crs: &[], painted: None };
     export::export(&job, format, &mut |_| {}).expect("the export writes")
 }
 
@@ -137,7 +137,7 @@ fn export_of_zero_points_writes_a_valid_empty_file() {
 
 #[test]
 fn formats_that_cannot_be_written_say_what_to_use_instead() {
-    let job = Job { chunks: &[], origin: ORIGIN, attrs: Attrs::default(), clips: &[], crs: &[] };
+    let job = Job { chunks: &[], origin: ORIGIN, attrs: Attrs::default(), clips: &[], crs: &[], painted: None };
     for format in [Format::Laz, Format::E57] {
         let err = export::export(&job, format, &mut |_| {}).unwrap_err();
         assert!(matches!(&err, IoError::Unsupported(m) if m.contains("LAS")), "{err:?}");
@@ -147,7 +147,7 @@ fn formats_that_cannot_be_written_say_what_to_use_instead() {
 #[test]
 fn progress_rises_to_one() {
     let src = chunks(2000, true);
-    let job = Job { chunks: &src, origin: ORIGIN, attrs: attrs(true), clips: &[], crs: &[] };
+    let job = Job { chunks: &src, origin: ORIGIN, attrs: attrs(true), clips: &[], crs: &[], painted: None };
     let mut seen = Vec::new();
     export::export(&job, Format::Ply, &mut |p| seen.push(p)).unwrap();
     assert!(seen.windows(2).all(|w| w[1] >= w[0]));
@@ -185,7 +185,7 @@ fn las_export_keeps_the_coordinate_system_reserves_its_size_and_reads_back() {
     let wkt = b"PROJCS[\"WGS 84 / UTM zone 51N\"]".to_vec();
     let crs = vec![Vlr { user: "LASF_Projection".into(), record: 2112, description: "WKT".into(), data: wkt.clone() }];
     let parts = chunks(100, true);
-    let job = Job { chunks: &parts, origin: ORIGIN, attrs: attrs(true), clips: &[], crs: &crs };
+    let job = Job { chunks: &parts, origin: ORIGIN, attrs: attrs(true), clips: &[], crs: &crs, painted: None };
     let bytes = export::export(&job, Format::Las, &mut |_| {}).unwrap();
     assert!(bytes.capacity() - bytes.len() < 64, "the file's size was known before writing it");
     assert_eq!(bytes[6] & 0x10, 0x10, "the WKT bit is set");

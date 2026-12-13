@@ -335,3 +335,6 @@ mod tracking;
 pub use tracking::Follow;
 
 mod proposals;
+mod label_files;
+
+pub use label_files::{kitti_default, nuscenes_category, ExportTemplate};

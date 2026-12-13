@@ -114,7 +114,7 @@ const H: f32 = 800.0;
 /// Frame `f`'s points in the world: flat ground, and a car of points
 /// driving 1 m a frame along x from x = 4, for frames before `gone`.
 fn world(f: usize, gone: usize) -> Octree {
-    let car = (f < gone).then(|| [4.0 + f as f64, 0.0]);
+    let car = (f < gone).then_some([4.0 + f as f64, 0.0]);
     let pts: Vec<[f64; 3]> = frame(car).iter().map(|p| [p.x, p.y, p.z]).collect();
     octree::build(&mut MemSource::new(pts), &BuildOpts::default(), &mut |_| {}).unwrap().tree
 }
@@ -143,7 +143,7 @@ fn serve(s: &mut Session, gone: usize) {
         let nodes = s.node_wanted();
         for &(scene, node) in &nodes {
             let f = (0..64).find(|f| s.frame_scene(*f) == Some(scene)).unwrap_or(0);
-            let car = (f < gone).then(|| [4.0 + f as f64, 0.0]);
+            let car = (f < gone).then_some([4.0 + f as f64, 0.0]);
             let pts: Vec<[f64; 3]> = frame(car).iter().map(|p| [p.x, p.y, p.z]).collect();
             let built = octree::build(&mut MemSource::new(pts), &BuildOpts::default(), &mut |_| {}).unwrap();
             s.node_load(scene, node, built.chunks[node as usize].clone());

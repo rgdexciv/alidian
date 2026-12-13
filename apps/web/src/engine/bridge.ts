@@ -215,7 +215,9 @@ export class Bridge {
       this.engine.job_fail(job, "That scene is no longer open.");
       return;
     }
-    worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json() } satisfies ToWorker);
+    // Painted classes go with the points, by each point's place in its file.
+    const painted = this.engine.painted_codes(scene, format);
+    worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json(), painted } satisfies ToWorker, [painted.buffer]);
   }
 
   /** Ask the workers for the nodes the engine wants. Call once per frame. */

@@ -26,7 +26,12 @@ export function PhotoView({ w }: { w: PhotoWidget }) {
       <div className="relative overflow-hidden rounded border border-[var(--line)] bg-[var(--stage)]">
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element -- a local file from the opened folder, not a page asset
-          <img src={url} alt={`${w.camera}'s photo of this frame`} className="block h-auto w-full cursor-crosshair" onLoad={(e) => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} onClick={click} />
+          <img src={url} alt={`${w.camera}'s photo of this frame`} className="block h-auto w-full cursor-crosshair" onLoad={(e) => {
+              const [w, h] = [e.currentTarget.naturalWidth, e.currentTarget.naturalHeight];
+              setSize([w, h]);
+              // KITTI label files need the photo's true size.
+              run("photo.size", { w, h });
+            }} onClick={click} />
         ) : (
           <p className="m-0 px-2 py-6 text-center text-[11px] text-[var(--ink-dim)]">No photo for this frame</p>
         )}

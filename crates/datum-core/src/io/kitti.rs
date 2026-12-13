@@ -222,8 +222,8 @@ fn assemble(kind: Kind, name: String, folder: &dyn Folder, sweeps: &str, names: 
         .map(|(i, n)| {
             let file = format!("{}.{picture}", stem(n));
             let images = cameras.iter().zip(&pictures).enumerate().filter(|(_, (_, have))| have.contains(&file)).map(|(k, ((_, dir), _))| ImageRef { camera: k, path: join(dir, &file) }).collect();
-            Frame { time: times.get(i).map_or(i as f64 * 0.1, |t| t - start), pose: if has_poses { poses[i] } else { None }, points: join(sweeps, n), layout: Layout::KittiBin, images }
+            Frame { time: times.get(i).map_or(i as f64 * 0.1, |t| t - start), pose: if has_poses { poses[i] } else { None }, points: join(sweeps, n), layout: Layout::KittiBin, images, token: None }
         })
         .collect();
-    Sequence { kind, name, frames, cameras: cameras.into_iter().map(|(c, _)| c).collect(), has_poses }
+    Sequence { kind, name, frames, cameras: cameras.into_iter().map(|(c, _)| c).collect(), has_poses, global: None }
 }

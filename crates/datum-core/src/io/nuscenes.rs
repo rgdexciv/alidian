@@ -137,7 +137,7 @@ pub fn open(folder: &dyn Folder) -> Result<Option<Sequence>, IoError> {
             images.push(ImageRef { camera: k, path: join(&root, &row.filename) });
         }
         let (base, start) = *first.get_or_insert((pose.unwrap_or(DMat4::IDENTITY), sample.timestamp));
-        frames.push(Frame { time: (sample.timestamp - start) as f64 / 1e6, pose: pose.map(|p| base.inverse() * p), points: join(&root, &lidar.filename), layout: Layout::NuScenesBin, images });
+        frames.push(Frame { time: (sample.timestamp - start) as f64 / 1e6, pose: pose.map(|p| base.inverse() * p), points: join(&root, &lidar.filename), layout: Layout::NuScenesBin, images, token: Some(sample.token.clone()) });
     }
     if frames.is_empty() {
         return Err(IoError::Format(format!("The nuScenes scene {} has no lidar sweeps.", scene.name)));
@@ -149,5 +149,6 @@ pub fn open(folder: &dyn Folder) -> Result<Option<Sequence>, IoError> {
         }
     }
     let name = if count > 1 { format!("{} (1 of {count} scenes)", scene.name) } else { scene.name };
-    Ok(Some(Sequence { kind: Kind::NuScenes, name, frames, cameras, has_poses }))
+    let global = first.map(|(base, _)| base).filter(|_| has_poses);
+    Ok(Some(Sequence { kind: Kind::NuScenes, name, frames, cameras, has_poses, global }))
 }

@@ -75,6 +75,13 @@ impl Sequencer {
             "camera_data": self.seq.cameras.iter().map(|c| json!({ "name": c.name, "intrinsic": c.intrinsic, "from_lidar": c.from_lidar.to_cols_array(), "to_reference": c.to_reference.to_cols_array() })).collect::<Vec<_>>(),
             "poses": self.seq.frames.iter().map(|f| f.pose.map(|p| p.to_cols_array().to_vec())).collect::<Vec<_>>(),
             "images": self.seq.frames.iter().map(|f| f.images.iter().map(|i| json!({ "camera": i.camera, "path": i.path })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            "tokens": self.seq.frames.iter().map(|f| f.token.clone()).collect::<Vec<_>>(),
+            "global": self.seq.global.map(|m| m.to_cols_array().to_vec()),
+            // Each sweep's file name without folder or extension, for label files named like the frames.
+            "names": self.seq.frames.iter().map(|f| {
+                let file = f.points.rsplit(['/', '\\']).next().unwrap_or("");
+                file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_string()
+            }).collect::<Vec<_>>(),
         })
         .to_string()
     }

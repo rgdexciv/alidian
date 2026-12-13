@@ -195,7 +195,7 @@ impl Importer {
     /// Write every point that passes the clips as a file of the given kind
     /// ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
     /// `Engine.clips_json`.
-    pub fn export(&self, format: &str, clips: &str, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+    pub fn export(&self, format: &str, clips: &str, painted: &[u8], on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
         let format = export::format_named(format).ok_or_else(|| fail(format!("There is no export format \"{format}\".")))?;
         let clips = export::clips_from_json(clips);
         let gathered: Vec<Points>;
@@ -210,7 +210,7 @@ impl Importer {
             }
             Index::Nothing => return Err(fail("No file is open.")),
         };
-        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips, crs: &self.crs };
+        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips, crs: &self.crs, painted: (!painted.is_empty()).then_some(painted) };
         let mut last = -1.0_f32;
         let mut report = |value: f32| {
             if value - last >= 0.01 || value >= 1.0 {

@@ -10,6 +10,9 @@ use crate::session::{split_key, Session};
 use glam::DVec3;
 use serde_json::{json, Value};
 
+/// A proposal's edges and the colour they are drawn in.
+type Outline = (Vec<(DVec3, DVec3)>, [u8; 4]);
+
 /// At most this many points are handed to the proposer.
 pub const MOST_POINTS: usize = 2_000_000;
 
@@ -176,7 +179,7 @@ impl Session {
     }
 
     /// The proposals drawn dashed, in their label's colour.
-    pub(crate) fn proposal_paths(&self) -> Vec<(Vec<(DVec3, DVec3)>, [u8; 4])> {
+    pub(crate) fn proposal_paths(&self) -> Vec<Outline> {
         self.labels
             .proposals
             .iter()

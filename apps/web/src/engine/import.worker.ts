@@ -9,7 +9,7 @@ export type ToWorker =
   | { type: "folder"; files: File[]; paths: string[] }
   | { type: "frame"; index: number }
   | { type: "frame-node"; index: number; id: number }
-  | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string };
+  | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string; painted: Uint8Array };
 export type FromWorker =
   | { type: "progress"; value: number }
   | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string; layout: string }
@@ -113,7 +113,7 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
     } else if (message.type === "export") {
       if (!importer) throw new Error("No file is open.");
       const job = message.job;
-      const bytes = importer.export(message.format, message.clips, (value: number) => send({ type: "export-progress", job, value }));
+      const bytes = importer.export(message.format, message.clips, message.painted, (value: number) => send({ type: "export-progress", job, value }));
       send({ type: "exported", job, format: message.format, bytes, note: importer.export_note(message.format) }, [bytes.buffer]);
     } else {
       if (!importer) throw new Error("No file is open.");

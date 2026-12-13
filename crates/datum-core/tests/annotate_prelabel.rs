@@ -38,7 +38,10 @@ fn block(center: [f64; 2], size: [f64; 3], yaw: f64, step: f64) -> Vec<DVec3> {
     out
 }
 
-fn boxes(points: &[DVec3]) -> Vec<(Option<String>, [f64; 3], [f64; 3], f64)> {
+/// A proposal as its label, middle, size and heading.
+type Found = (Option<String>, [f64; 3], [f64; 3], f64);
+
+fn boxes(points: &[DVec3]) -> Vec<Found> {
     let t = Taxonomy::driving();
     let mut out: Vec<_> = GeometricProposer::default()
         .propose(points, &t)

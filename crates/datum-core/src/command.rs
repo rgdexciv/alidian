@@ -145,6 +145,8 @@ static COMMANDS: &[Spec] = &[
     spec("photo.camera", "Show another camera's photos", "Labels", &[], false),
     spec("track.key", "Make this frame a key frame of the selected box", "Tracks", &[], true),
     spec("prelabel.run", "Propose labels from the points in view", "Labels", &["Shift+P"], true),
+    spec("label.template", "Set what label files write for a label", "Labels", &[], false),
+    spec("photo.size", "Give the size of a camera's photos", "Labels", &[], false),
     spec("prelabel.accept", "Accept a proposal", "Labels", &[], false),
     spec("prelabel.accept_all", "Accept every proposal", "Labels", &[], true),
     spec("prelabel.reject", "Reject a proposal", "Labels", &[], false),
@@ -545,7 +547,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

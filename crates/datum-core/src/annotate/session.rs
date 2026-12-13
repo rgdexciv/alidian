@@ -35,11 +35,13 @@ pub struct Labels {
     pub follow: Option<super::Follow>,
     /// What the proposer suggested, waiting to be accepted or rejected.
     pub proposals: Vec<super::prelabel::Proposal>,
+    /// What label exports write for each label.
+    pub template: super::ExportTemplate,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None, proposals: Vec::new() }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None, proposals: Vec::new(), template: super::ExportTemplate::default() }
     }
 }
 

@@ -124,6 +124,8 @@ pub struct Frame {
     pub points: String,
     pub layout: Layout,
     pub images: Vec<ImageRef>,
+    /// The source's own name for the moment (nuScenes' sample token), when it has one.
+    pub token: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +156,9 @@ pub struct Sequence {
     /// Whether every frame knows where it was, so frames can be laid over
     /// one another.
     pub has_poses: bool,
+    /// Where the first frame's sensor was on the source's map (nuScenes'
+    /// global frame), when known.
+    pub global: Option<DMat4>,
 }
 
 impl Sequence {

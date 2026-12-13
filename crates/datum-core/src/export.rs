@@ -19,6 +19,10 @@ pub struct Job<'a> {
     pub clips: &'a [Clip],
     /// The source's coordinate-system records, written into LAS output.
     pub crs: &'a [Vlr],
+    /// Painted classes by each point's place in the source (0 where none):
+    /// LAS output writes them as the classification, the others as a
+    /// `label` field beside the cloud's own class.
+    pub painted: Option<&'a [u8]>,
 }
 
 /// What is said beside a finished export: LAS output cannot carry
@@ -61,6 +65,7 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
     let world = |p: &[f32; 3]| [0, 1, 2].map(|k| job.origin[k] + f64::from(p[k]));
     let has = |attr: Attrs| job.attrs.contains(attr);
     let (rgb, intensity, class) = (has(Attrs::RGB), has(Attrs::INTENSITY), has(Attrs::CLASS));
+    let labelled = job.painted.is_some();
 
     // Headers want the number of points and their bounds up front.
     let mut count = 0u64;
@@ -85,7 +90,7 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
     let n = count as usize;
     let size = match format {
         Format::Las => LAS_HEADER + short_bytes + n * if rgb { 36 } else { 30 } + long_bytes,
-        Format::Ply | Format::Pcd => 512 + n * (24 + if rgb { 4 } else { 0 } + if intensity { 2 } else { 0 } + usize::from(class)),
+        Format::Ply | Format::Pcd => 512 + n * (24 + if rgb { 4 } else { 0 } + if intensity { 2 } else { 0 } + usize::from(class) + usize::from(labelled)),
         _ => 64 + n * 48,
     };
     let mut out: Vec<u8> = Vec::new();
@@ -131,6 +136,9 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
             if class {
                 header += "property uchar classification\n";
             }
+            if labelled {
+                header += "property uchar label\n";
+            }
             header += "end_header\n";
             out.extend_from_slice(header.as_bytes());
         }
@@ -143,7 +151,11 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
             if intensity {
                 fields.push(["intensity", "2", "U"]);
             }
+            // The cloud's own class is the label field, unless painted classes take that name.
             if class {
+                fields.push([if labelled { "class" } else { "label" }, "1", "U"]);
+            }
+            if labelled {
                 fields.push(["label", "1", "U"]);
             }
             let column = |k: usize| fields.iter().map(|f| f[k]).collect::<Vec<_>>().join(" ");
@@ -167,6 +179,9 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
             if class {
                 header += " class";
             }
+            if labelled {
+                header += " label";
+            }
             header += "\n";
             out.extend_from_slice(header.as_bytes());
         }
@@ -183,6 +198,7 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
             let colour = chunk.rgb.get(i).copied().unwrap_or([255; 3]);
             let strength = chunk.intensity.get(i).copied().unwrap_or(0);
             let label = chunk.class.get(i).copied().unwrap_or(0);
+            let painted = job.painted.and_then(|p| p.get(*chunk.index.get(i)? as usize)).copied().unwrap_or(0);
             match format {
                 Format::Las => {
                     for k in 0..3 {
@@ -192,7 +208,7 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
                     // First of one return when the cloud does not say.
                     out.push(chunk.ret.get(i).copied().unwrap_or(0x11));
                     out.push(0);
-                    out.push(label);
+                    out.push(if painted > 0 { painted } else { label });
                     out.extend_from_slice(&[0u8; 5]); // user data, scan angle, point source
                     out.extend_from_slice(&0f64.to_le_bytes()); // GPS time
                     if rgb {
@@ -217,6 +233,9 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
                     if class {
                         out.push(label);
                     }
+                    if labelled {
+                        out.push(painted);
+                    }
                 }
                 _ => {
                     let mut row = format!("{:.3} {:.3} {:.3}", w[0], w[1], w[2]);
@@ -228,6 +247,9 @@ pub fn export(job: &Job<'_>, format: Format, progress: &mut dyn FnMut(f32)) -> R
                     }
                     if class {
                         row += &format!(" {label}");
+                    }
+                    if labelled {
+                        row += &format!(" {painted}");
                     }
                     row.push('\n');
                     out.extend_from_slice(row.as_bytes());

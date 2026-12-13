@@ -482,6 +482,9 @@ impl Engine {
         if !cameras.is_empty() {
             self.session.recording_cameras(cameras, poses, images);
         }
+        let tokens: Vec<Option<String>> = v["tokens"].as_array().into_iter().flatten().map(|t| t.as_str().map(str::to_string)).collect();
+        self.session.recording_source(tokens, matrix(&v["global"]));
+        self.session.recording_names(v["names"].as_array().into_iter().flatten().map(|n| n.as_str().unwrap_or("").to_string()).collect());
         self.session.job_ready(job, u32::MAX, 0, kind, Vec::new());
         self.session.job_note(job, &format!("{count} frames{}", if has_poses { ", positions known" } else { "" }));
         Ok(())
@@ -572,6 +575,23 @@ impl Engine {
                 false
             }
         }
+    }
+
+    /// A label export ("kitti", "kitti_tracking", "nuscenes" or "classes")
+    /// as one zip archive; what it holds is said in the status line.
+    pub fn label_files(&mut self, kind: &str) -> Result<Vec<u8>, JsValue> {
+        let (files, message) = self.session.label_files(kind).map_err(fail)?;
+        let now = js_sys::Date::new_0();
+        let when = datum_core::zip::dos_time(now.get_full_year(), now.get_month() + 1, now.get_date(), now.get_hours(), now.get_minutes(), now.get_seconds());
+        let zip = datum_core::zip::store(&files, when).map_err(fail)?;
+        self.session.say(&message);
+        Ok(zip)
+    }
+
+    /// The painted classes of a scene's points as a point export in
+    /// `format` writes them; empty when nothing is painted there.
+    pub fn painted_codes(&self, scene: u32, format: &str) -> Vec<u8> {
+        self.session.painted_codes(scene, format == "las").unwrap_or_default()
     }
 
     /// Every drawn object as GeoJSON, in the cloud's own coordinates.

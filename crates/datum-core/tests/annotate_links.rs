@@ -72,7 +72,7 @@ fn deleting_an_object_removes_links_to_it_and_undo_brings_both_back() {
     s.run("draw.select", &json!({ "id": line })).unwrap();
     key(&mut s, "Delete");
     assert_eq!(objects(&s).len(), 2);
-    assert!(objects(&s).iter().all(|o| o["links"].as_array().map_or(true, |l| l.is_empty())));
+    assert!(objects(&s).iter().all(|o| o["links"].as_array().is_none_or(|l| l.is_empty())));
     ctrl(&mut s, "z");
     let back = objects(&s);
     assert_eq!(back.len(), 3);
