@@ -158,6 +158,17 @@ static COMMANDS: &[Spec] = &[
     spec("photo.unmark", "Take the mark away", "Labels", &[], true),
     spec("layout.show_photo", "Show the Photo panel", "Layout", &[], true),
     spec("layout.show_validation", "Show the Validation panel", "Layout", &[], true),
+    spec("layout.show_tasks", "Show the Tasks panel", "Layout", &[], true),
+    spec("who.set", "Say who you are: your name and your hat", "Work", &[], false),
+    spec("task.split_frames", "Split the recording into tasks of frames", "Work", &[], true),
+    spec("task.split_area", "Split the ground into tasks of areas", "Work", &[], true),
+    spec("task.from_polygon", "Make a task of the selected polygon's area", "Work", &[], true),
+    spec("task.open", "Open a task to work in it", "Work", &[], false),
+    spec("task.close", "Close the task", "Work", &[], true),
+    spec("task.act", "Move the open task on: start, submit, review, accept, reject, reopen", "Work", &[], false),
+    spec("task.assign", "Give a task to someone", "Work", &[], false),
+    spec("task.rename", "Rename a task", "Work", &[], false),
+    spec("task.delete", "Delete a task nobody has worked in", "Work", &[], false),
     spec("link.stop", "Stop linking", "Labels", &[], true),
     spec("link.add", "Link the selection to an object", "Labels", &[], false),
     spec("link.remove", "Remove a link", "Labels", &[], false),
@@ -547,7 +558,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

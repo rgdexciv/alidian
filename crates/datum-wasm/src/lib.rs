@@ -516,6 +516,12 @@ impl Engine {
         self.session.seed(hi, lo);
     }
 
+    /// The wall-clock time now, in milliseconds since 1970, so the log can
+    /// say when each change was made.
+    pub fn set_epoch(&mut self, ms: f64) {
+        self.session.set_epoch(ms);
+    }
+
     /// How a text file's columns were read (JSON from `Importer.layout`).
     pub fn job_layout(&mut self, job: u32, layout: &str) {
         if let Ok(layout) = serde_json::from_str(layout) {

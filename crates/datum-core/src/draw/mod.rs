@@ -71,6 +71,9 @@ pub struct Object {
     /// Where the box is frame by frame, for a box followed through a recording.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<crate::annotate::track::Track>,
+    /// The task the object was made in, when the scene is split into tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<crate::workflow::TaskId>,
 }
 
 /// A link of some kind from one object to another.
@@ -83,7 +86,7 @@ pub struct Link {
 impl Object {
     /// A new object with no label, form, links or track.
     pub fn new(id: ObjectId, name: String, shape: Shape, frame: Option<usize>) -> Object {
-        Object { id, name, shape, frame, label: None, attrs: BTreeMap::new(), frame_attrs: BTreeMap::new(), links: Vec::new(), track: None }
+        Object { id, name, shape, frame, label: None, attrs: BTreeMap::new(), frame_attrs: BTreeMap::new(), links: Vec::new(), track: None, task: None }
     }
 }
 
@@ -97,6 +100,11 @@ pub struct Ids {
 impl Ids {
     pub fn new(prefix: u64) -> Ids {
         Ids { prefix, next: 1 }
+    }
+
+    /// The random part every id made here starts with.
+    pub fn prefix(&self) -> u64 {
+        self.prefix
     }
 
     pub fn next(&mut self) -> ObjectId {

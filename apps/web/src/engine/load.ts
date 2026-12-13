@@ -13,6 +13,7 @@ export async function loadEngine(canvas: HTMLCanvasElement): Promise<Engine> {
   const seed = new Uint32Array(2);
   crypto.getRandomValues(seed);
   engine.seed(seed[0], seed[1]);
+  engine.set_epoch(Date.now());
   return engine;
 }
 

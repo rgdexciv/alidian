@@ -205,9 +205,14 @@ impl Session {
             },
             None => 0,
         };
-        let at = self.now();
-        let d = &mut self.drawing;
-        let changed = d.history.apply_points(&mut d.objects, &name, at, code, parts);
+        let changed = match self.step_points(&name, code, parts) {
+            Ok(n) => n,
+            Err(why) => {
+                self.say(&why);
+                self.touch_all(&["draw", "labels"]);
+                return;
+            }
+        };
         let class = label.as_deref().and_then(|id| self.labels.taxonomy.find(id)).map(|c| c.name.clone());
         let points = |n: usize| if n == 1 { "1 point".to_string() } else { format!("{n} points") };
         let left = match left {
@@ -308,7 +313,7 @@ impl Session {
                     continue;
                 };
                 let at = DVec2::new(f64::from(r[0] + u * r[2]), f64::from(r[1] + v * r[3]));
-                if takes(at) && self.clip_shows(w) {
+                if takes(at) && self.clip_shows(w) && self.place_in_scope(w) {
                     if let Some(&index) = held.points.index.get(i) {
                         out.push((scene_id, index, DVec3::from(w)));
                     }

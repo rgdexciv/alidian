@@ -63,6 +63,8 @@ impl Session {
         let scans: serde_json::Map<String, Value> = painted.scans.iter().filter(|(_, v)| v.iter().any(|c| *c != 0)).map(|(k, v)| (k.clone(), json!({ "total": v.len(), "runs": crate::annotate::classes::encode(v) }))).collect();
         out.insert("painted".into(), json!({ "codes": painted.codes, "scans": scans }));
         out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked, "rules": self.labels.rules, "template": self.labels.template }));
+        let w = &self.work;
+        out.insert("work".into(), json!({ "project": self.project_id(), "tasks": w.tasks, "comments": w.comments, "log": w.log }));
         Value::Object(out).to_string()
     }
 
@@ -145,6 +147,21 @@ impl Session {
                 Some(crate::annotate::classes::PointClasses { codes, scans, rev: 0 })
             }
         };
+        let work = match file.remove("work") {
+            None => None,
+            Some(v) => {
+                let damaged = |e: serde_json::Error| format!("The project's tasks could not be read: {e}");
+                let tasks: Vec<crate::workflow::WorkTask> = serde_json::from_value(v.get("tasks").cloned().unwrap_or_else(|| json!([]))).map_err(damaged)?;
+                // An area must be one: three or more finite corners.
+                if let Some(t) = tasks.iter().find(|t| matches!(&t.scope, crate::workflow::Scope::Area { ring } if crate::workflow::Scope::area(ring.clone()).is_err())) {
+                    return Err(format!("The project's task {} has an area without three corners.", t.name));
+                }
+                let comments: Vec<crate::workflow::Comment> = serde_json::from_value(v.get("comments").cloned().unwrap_or_else(|| json!([]))).map_err(damaged)?;
+                let log: Vec<crate::workflow::LogEntry> = serde_json::from_value(v.get("log").cloned().unwrap_or_else(|| json!([]))).map_err(damaged)?;
+                let project = v.get("project").and_then(Value::as_str).unwrap_or("").to_string();
+                Some((project, tasks, comments, log))
+            }
+        };
         let earlier: Vec<String> = list(&mut file, "history", "history")?.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         file.remove("datum");
         file.remove("version");
@@ -183,6 +200,12 @@ impl Session {
             m.name = if name.is_empty() { format!("{} {}", kind.title(), self.measures.len() + 1) } else { name };
             self.measures.push(m);
         }
+        let (project, tasks, comments, log) = work.unwrap_or_default();
+        self.work.project = project;
+        self.work.tasks = tasks;
+        self.work.comments = comments;
+        self.work.log = log;
+        self.work.open = None;
         if let Some((taxonomy, picked, rules, template)) = labels {
             self.labels.taxonomy = taxonomy;
             self.labels.picked = picked;
@@ -190,7 +213,10 @@ impl Session {
             self.labels.template = template;
             self.labels.editing = None;
         }
-        self.touch_all(&["draw", "measure", "labels"]);
+        self.touch_all(&["draw", "measure", "labels", "work", "status"]);
+        if step {
+            self.log("Open project", Vec::new());
+        }
         if step {
             let newer = if version > PROJECT_VERSION { " It was saved by a newer Datum; what this one does not know is kept as it was." } else { "" };
             self.say(&format!("Opened the project: {count} drawn objects and {measured} measurements.{newer}"));

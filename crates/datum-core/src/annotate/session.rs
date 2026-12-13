@@ -291,9 +291,7 @@ impl Session {
             })
             .collect();
         let step = class.as_ref().map_or_else(|| "Remove label".to_string(), |c| format!("Label as {}", c.name));
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, &step, at, changes);
+        self.step(&step, changes)?;
         Ok(())
     }
 
@@ -463,9 +461,7 @@ impl Session {
             }
         }
         source.links.push(Link { kind: kind.to_string(), to });
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, &format!("Link {kind}"), at, vec![(source.id.clone(), Some(source))]);
+        self.step(&format!("Link {kind}"), vec![(source.id.clone(), Some(source))])?;
         Ok(())
     }
 
@@ -476,9 +472,7 @@ impl Session {
         if source.links.len() == before {
             return Err("There is no such link.".into());
         }
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Remove link", at, vec![(source.id.clone(), Some(source))]);
+        self.step("Remove link", vec![(source.id.clone(), Some(source))])?;
         Ok(())
     }
 
@@ -569,9 +563,7 @@ impl Session {
             }
             changes.push((o.id.clone(), Some(o)));
         }
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, &format!("Set {field}"), at, changes);
+        self.step(&format!("Set {field}"), changes)?;
         Ok(())
     }
 

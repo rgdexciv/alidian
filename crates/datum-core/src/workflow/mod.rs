@@ -361,3 +361,7 @@ pub fn task_metrics(task: &WorkTask, objects: usize, edits: usize, findings: usi
     let per_hour = if task.active_ms >= 60_000 { objects as f64 / (task.active_ms as f64 / 3_600_000.0) } else { 0.0 };
     TaskMetrics { active_ms: task.active_ms, objects, per_hour, edits, findings, rejects: task.rejects, reworks: task.reworks }
 }
+
+pub mod session;
+
+pub use session::Work;

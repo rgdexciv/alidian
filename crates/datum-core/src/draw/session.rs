@@ -616,9 +616,8 @@ impl Session {
             ToolKind::Spline => "Draw curve",
             _ => "Draw line",
         };
-        let at = self.now();
+        self.step(step, vec![(id.clone(), Some(object))])?;
         let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, step, at, vec![(id.clone(), Some(object))]);
         d.draft.clear();
         d.selected = [id].into();
         d.vertices.clear();
@@ -761,6 +760,10 @@ impl Session {
             let Some(start) = self.drawing.objects.get(&corner.0).and_then(|o| o.shape.points().get(corner.1).copied()) else {
                 return false;
             };
+            if let Some(Err(why)) = self.drawing.objects.get(&corner.0).map(|o| self.editable(o)) {
+                self.say(&why);
+                return true;
+            }
             let fresh = !self.drawing.vertices.contains(&corner);
             if fresh {
                 if !add {
@@ -778,6 +781,10 @@ impl Session {
             let Some(o) = self.drawing.objects.get(&id).cloned() else {
                 return false;
             };
+            if let Err(why) = self.editable(&o) {
+                self.say(&why);
+                return true;
+            }
             let Some(&(a, b)) = sides(&o.shape).get(side) else {
                 return false;
             };
@@ -862,9 +869,10 @@ impl Session {
             }
             let after = cleaned;
             let name = if grab.insert.is_some() { "Insert corner" } else { "Move corners" };
-            let at = self.now();
+            if let Err(why) = self.step(name, after.into_iter().map(|o| (o.id.clone(), Some(o))).collect()) {
+                self.say(&why);
+            }
             let d = &mut self.drawing;
-            d.history.apply(&mut d.objects, name, at, after.into_iter().map(|o| (o.id.clone(), Some(o))).collect());
             if let Some((id, side)) = grab.insert {
                 d.vertices = [(id, side + 1)].into();
             }
@@ -899,9 +907,9 @@ impl Session {
                             (o.id.clone(), Some(Object { shape: with_points(&o.shape, first), ..o.clone() })),
                             (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, second), links: Vec::new(), track: None, ..o.clone() })),
                         ];
-                        let at = self.now();
-                        let d = &mut self.drawing;
-                        d.history.apply(&mut d.objects, "Cut line", at, changes);
+                        if let Err(why) = self.step("Cut line", changes) {
+                            self.say(&why);
+                        }
                     }
                     None => self.say("A line is cut between its ends, not at one."),
                 }
@@ -924,9 +932,9 @@ impl Session {
             if let Cut::Two(a, b) = cut {
                 let other = self.drawing.ids.next();
                 let changes = vec![(o.id.clone(), Some(Object { shape: with_points(&o.shape, a), ..o.clone() })), (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, b), links: Vec::new(), track: None, ..o.clone() }))];
-                let at = self.now();
-                let d = &mut self.drawing;
-                d.history.apply(&mut d.objects, "Cut polygon", at, changes);
+                if let Err(why) = self.step("Cut polygon", changes) {
+                    self.say(&why);
+                }
                 done = true;
                 break;
             }
@@ -977,9 +985,7 @@ impl Session {
             }
             changes.push((o.id.clone(), Some(Object { shape: with_points(&o.shape, points), ..o })));
         }
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, step, at, changes);
+        self.step(step, changes)?;
         Ok(missed)
     }
 
@@ -998,6 +1004,7 @@ impl Session {
         } else {
             match id {
                 "draw.finish" => self.finish_draw(),
+                "edit.undo" | "edit.redo" if self.undo_allowed(id == "edit.redo").is_err() => self.undo_allowed(id == "edit.redo"),
                 "edit.undo" if self.drawing.history.next_undo_is_mark() && self.drawing.before_open.is_some() => self.undo_open(),
                 "edit.undo" => match self.drawing.history.undo(&mut self.drawing.objects) {
                     Some(name) => {
@@ -1015,7 +1022,12 @@ impl Session {
                     }
                     None => Err("There is nothing to do again.".into()),
                 },
-                "edit.undo_to" => number("step").map(|n| self.go_to_step(n.max(0.0) as usize)),
+                "edit.undo_to" => number("step").and_then(|n| {
+                    let n = n.max(0.0) as usize;
+                    self.steps_allowed(n)?;
+                    self.go_to_step(n);
+                    Ok(())
+                }),
                 "draw.delete" => self.delete_selection(),
                 "draw.select" => self.select(args),
                 "draw.select_all" => {
@@ -1028,15 +1040,20 @@ impl Session {
                     if self.drawing.objects.is_empty() {
                         Err("Nothing is drawn yet.".into())
                     } else {
-                        let at = self.now();
+                        // With tasks, only what may be changed here is cleared.
+                        let changes: Vec<(ObjectId, Option<Object>)> = self.drawing.objects.iter().filter(|o| self.editable(o).is_ok()).map(|o| (o.id.clone(), None)).collect();
+                        if changes.is_empty() {
+                            return Some(Err("Nothing drawn here belongs to the open task.".into()));
+                        }
+                        let result = self.step("New drawing", changes).map(|_| ());
                         let d = &mut self.drawing;
-                        let changes = d.objects.iter().map(|o| (o.id.clone(), None)).collect();
-                        d.history.apply(&mut d.objects, "New drawing", at, changes);
                         d.selected.clear();
                         d.vertices.clear();
                         d.draft.clear();
-                        self.say("A new drawing: Undo brings back what was drawn.");
-                        Ok(())
+                        if result.is_ok() {
+                            self.say("A new drawing: Undo brings back what was drawn.");
+                        }
+                        result
                     }
                 }
                 "draw.select_none" => {
@@ -1140,9 +1157,7 @@ impl Session {
             return Err("An object needs a name.".into());
         }
         let o = self.drawing.objects.get(&id).cloned().ok_or("There is no such object.")?;
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Rename", at, vec![(id, Some(Object { name, ..o }))]);
+        self.step("Rename", vec![(id, Some(Object { name, ..o }))])?;
         Ok(())
     }
 
@@ -1208,9 +1223,8 @@ impl Session {
             return Err("Nothing is selected to delete.".into());
         };
         self.mend_links(&mut changes, None);
-        let at = self.now();
+        self.step(name, changes)?;
         let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, name, at, changes);
         d.vertices.clear();
         self.tidy_selection();
         if !gone.is_empty() {
@@ -1247,7 +1261,6 @@ impl Session {
                 center[k] = v;
             }
         }
-        let at = self.now();
         if let (Some(mut track), Some(frame)) = (o.track.clone(), self.recording.as_ref().map(|r| r.current)) {
             // Sizes are the object's own, on every key; a place or heading is this frame's key.
             for key in track.keys.values_mut() {
@@ -1258,12 +1271,10 @@ impl Session {
                 track.keys.insert(frame, crate::annotate::track::BoxPose { center, size, yaw });
             }
             let step = if moved { "Key frame" } else { "Change box" };
-            let d = &mut self.drawing;
-            d.history.apply(&mut d.objects, step, at, vec![(id, Some(Object { track: Some(track), shape: Shape::Cuboid { center, size, yaw }, ..o }))]);
+            self.step(step, vec![(id, Some(Object { track: Some(track), shape: Shape::Cuboid { center, size, yaw }, ..o }))])?;
             return Ok(());
         }
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Change box", at, vec![(id, Some(Object { shape: Shape::Cuboid { center, size, yaw }, ..o }))]);
+        self.step("Change box", vec![(id, Some(Object { shape: Shape::Cuboid { center, size, yaw }, ..o }))])?;
         Ok(())
     }
 
@@ -1292,9 +1303,8 @@ impl Session {
         let keep_id = keep.id.clone();
         // Links to what was joined in now go to what it was joined to.
         self.mend_links(&mut changes, Some(&keep_id));
-        let at = self.now();
+        self.step(step, changes)?;
         let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, step, at, changes);
         d.selected = [keep_id].into();
         d.vertices.clear();
         Ok(())
@@ -1312,9 +1322,8 @@ impl Session {
             made.insert(id.clone());
             changes.push((id.clone(), Some(Object { id, name: format!("{} copy", o.name), ..o })));
         }
-        let at = self.now();
+        self.step("Copy", changes)?;
         let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Copy", at, changes);
         d.selected = made;
         d.vertices.clear();
         Ok(())
@@ -1338,9 +1347,8 @@ impl Session {
             made.insert(id.clone());
             changes.push((id.clone(), Some(Object { id, name: format!("{} offset", o.name), shape: with_points(&o.shape, moved), links: Vec::new(), track: None, ..o })));
         }
-        let at = self.now();
+        self.step("Offset", changes)?;
         let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Offset", at, changes);
         d.selected = made;
         d.vertices.clear();
         Ok(())
@@ -1409,14 +1417,19 @@ impl Session {
         for o in d.objects.iter().filter(|o| self.shown(o)) {
             let picked = d.selected.contains(&o.id);
             let class = self.class_of(o);
-            let colour = match (picked, class, &o.shape) {
+            let mut colour = match (picked, class, &o.shape) {
                 (true, ..) => PICKED,
                 (false, Some(c), _) => [c.color[0], c.color[1], c.color[2], 255],
                 (false, None, Shape::Polyline { .. }) => LINE,
                 (false, None, Shape::Polygon { .. }) => POLY,
                 (false, None, Shape::Cuboid { .. }) => BOX,
             };
-            let fill = class.map_or(POLY_FILL, |c| [c.color[0], c.color[1], c.color[2], POLY_FILL[3]]);
+            let mut fill = class.map_or(POLY_FILL, |c| [c.color[0], c.color[1], c.color[2], POLY_FILL[3]]);
+            // Another task's objects show at half strength: seen, not changed here.
+            if self.editable(o).is_err() {
+                colour[3] /= 2;
+                fill[3] /= 2;
+            }
             let dashes = class.is_some_and(|c| c.style == crate::annotate::LineStyle::Dashed);
             if let Shape::Polygon { points } = &o.shape {
                 let plan: Vec<DVec2> = points.iter().map(|p| DVec2::new(p[0], p[1])).collect();
@@ -1535,6 +1548,7 @@ impl Session {
                     "frame_attrs": o.frame_attrs,
                     "links": o.links,
                     "track": o.track,
+                    "task": o.task,
                     "now": *self.shape_now(o),
                     "points": o.shape.points(),
                     "shape": o.shape,

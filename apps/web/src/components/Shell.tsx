@@ -29,6 +29,7 @@ function StatusLine() {
           {drawn.toLocaleString("en-US")} of {total.toLocaleString("en-US")} points{status?.loading ? ", loading" : ""}
         </span>
       ) : null}
+      {status?.work ? <span data-testid="work">{status.work}</span> : null}
       <span data-testid="version">Datum {Engine.version()}</span>
     </div>
   );

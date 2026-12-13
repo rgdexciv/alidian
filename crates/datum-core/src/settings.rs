@@ -52,6 +52,8 @@ pub struct Settings {
     pub keymap: Keymap,
     /// Snapping and how finely curves are drawn.
     pub draw: crate::draw::DrawSettings,
+    /// Who works here: the hat and the typed name.
+    pub person: crate::workflow::Person,
 }
 
 impl Default for Settings {
@@ -73,6 +75,7 @@ impl Default for Settings {
             docks: std::collections::BTreeMap::new(),
             keymap: Keymap::default(),
             draw: crate::draw::DrawSettings::default(),
+            person: crate::workflow::Person::default(),
         }
     }
 }
@@ -160,6 +163,7 @@ impl Settings {
             docks: self.docks.into_iter().filter(|(name, _)| !name.trim().is_empty()).take(32).map(|(name, dock)| (name.trim().to_string(), dock.sanitized())).collect(),
             keymap: self.keymap.sanitized(),
             draw: self.draw.sanitized(),
+            person: crate::workflow::Person { name: crate::workflow::Person::clean_name(&self.person.name).unwrap_or_default(), role: self.person.role },
         }
     }
 }

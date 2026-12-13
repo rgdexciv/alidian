@@ -12,11 +12,11 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 18] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw", "labels", "validation", "photo"];
+pub const TOPICS: [&str; 19] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw", "labels", "validation", "photo", "work"];
 
 /// The topics the panels are drawn from: when any of these changes, so do
 /// the panels.
-const PANEL_SOURCES: [&str; 10] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels"];
+const PANEL_SOURCES: [&str; 11] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels", "work"];
 
 /// The topics the photo is worked out from.
 const PHOTO_SOURCES: [&str; 3] = ["frames", "draw", "labels"];
@@ -400,6 +400,7 @@ impl Session {
             "labels" => self.labels_snapshot(),
             "validation" => self.validation_snapshot(),
             "photo" => self.photo_snapshot(),
+            "work" => self.work_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures
@@ -444,6 +445,7 @@ impl Session {
                 "loading": self.loading(),
                 "held_mb": (self.cpu_bytes() >> 20),
                 "message": self.message,
+                "work": self.work_status(),
             }),
             "palette" => json!({
                 "open": self.palette.open,

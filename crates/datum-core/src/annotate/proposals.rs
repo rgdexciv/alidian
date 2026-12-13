@@ -140,9 +140,8 @@ impl Session {
             self.labels.proposals.remove(i);
         }
         let step = if changes.len() == 1 { "Accept proposal" } else { "Accept proposals" };
-        let at = self.now();
+        self.step(step, changes)?;
         let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, step, at, changes);
         d.selected = made;
         d.vertices.clear();
         Ok(())

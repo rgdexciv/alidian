@@ -167,6 +167,8 @@ pub struct Session {
     pub(crate) drawing: crate::draw::Drawing,
     /// The label list and the label each kind of drawing gets.
     pub(crate) labels: crate::annotate::Labels,
+    /// The hat, the tasks, review comments and the permanent log.
+    pub(crate) work: crate::workflow::Work,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -246,6 +248,7 @@ impl Session {
             rereads: Vec::new(),
             drawing: crate::draw::Drawing::default(),
             labels: crate::annotate::Labels::default(),
+            work: crate::workflow::Work::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }
@@ -467,6 +470,7 @@ impl Session {
             docks: self.docks.clone(),
             keymap: self.keymap.clone(),
             draw: self.drawing.settings,
+            person: self.work.person.clone(),
         }
     }
 
@@ -491,6 +495,7 @@ impl Session {
         self.dock = settings.dock;
         self.docks = settings.docks;
         self.drawing.settings = settings.draw;
+        self.work.person = settings.person;
         self.touch_all(&["commands", "view", "settings", "look", "measure", "layout", "draw"]);
         if self.palette.open {
             self.touch("palette");

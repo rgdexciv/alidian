@@ -25,6 +25,8 @@ struct Step {
     name: String,
     at: u64,
     changes: Vec<Change>,
+    /// The task the step was made in, when there are tasks.
+    tag: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,6 +41,11 @@ impl History {
     /// given, or taken out. A step that changes nothing is not recorded, and
     /// `false` says so. Steps that were undone can no longer be done again.
     pub fn apply(&mut self, objects: &mut Objects, name: &str, at: u64, changes: Vec<(ObjectId, Option<Object>)>) -> bool {
+        self.apply_tagged(objects, name, at, None, changes)
+    }
+
+    /// As `apply`, the step marked with the task it was made in.
+    pub fn apply_tagged(&mut self, objects: &mut Objects, name: &str, at: u64, tag: Option<String>, changes: Vec<(ObjectId, Option<Object>)>) -> bool {
         let mut recorded = Vec::new();
         for (id, after) in changes {
             let before = objects.get(&id).cloned();
@@ -52,7 +59,7 @@ impl History {
             return false;
         }
         self.steps.truncate(self.done);
-        self.steps.push(Step { name: name.to_string(), at, changes: recorded });
+        self.steps.push(Step { name: name.to_string(), at, changes: recorded, tag });
         self.done = self.steps.len();
         true
     }
@@ -61,6 +68,11 @@ impl History {
     /// scan's key, its point count and the points. A step that changes no
     /// point is not recorded. Returns how many points changed.
     pub fn apply_points(&mut self, objects: &mut Objects, name: &str, at: u64, code: u8, parts: Vec<(String, usize, Vec<u32>)>) -> usize {
+        self.apply_points_tagged(objects, name, at, code, None, parts)
+    }
+
+    /// As `apply_points`, the step marked with the task it was made in.
+    pub fn apply_points_tagged(&mut self, objects: &mut Objects, name: &str, at: u64, code: u8, tag: Option<String>, parts: Vec<(String, usize, Vec<u32>)>) -> usize {
         let mut recorded = Vec::new();
         let mut changed = 0;
         for (scan, total, indices) in parts {
@@ -74,7 +86,7 @@ impl History {
             return 0;
         }
         self.steps.truncate(self.done);
-        self.steps.push(Step { name: name.to_string(), at, changes: recorded });
+        self.steps.push(Step { name: name.to_string(), at, changes: recorded, tag });
         self.done = self.steps.len();
         changed
     }
@@ -83,8 +95,24 @@ impl History {
     /// a project): it changes no object here.
     pub fn mark(&mut self, name: &str, at: u64) {
         self.steps.truncate(self.done);
-        self.steps.push(Step { name: name.to_string(), at, changes: Vec::new() });
+        self.steps.push(Step { name: name.to_string(), at, changes: Vec::new(), tag: None });
         self.done = self.steps.len();
+    }
+
+    /// The task of the next step to undo: `None` when there is none.
+    pub fn next_undo_tag(&self) -> Option<Option<String>> {
+        self.steps.get(self.done.checked_sub(1)?).map(|s| s.tag.clone())
+    }
+
+    /// The task of the next step to do again: `None` when there is none.
+    pub fn next_redo_tag(&self) -> Option<Option<String>> {
+        self.steps.get(self.done).map(|s| s.tag.clone())
+    }
+
+    /// The tasks of the steps from `from` (counted from the first) up to the
+    /// last one done or, past it, the steps that would be done again.
+    pub fn tags_between(&self, from: usize, to: usize) -> Vec<Option<String>> {
+        self.steps.get(from.min(to)..to.max(from).min(self.steps.len())).unwrap_or_default().iter().map(|s| s.tag.clone()).collect()
     }
 
     /// Whether the next step to undo is a mark.

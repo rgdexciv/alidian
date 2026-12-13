@@ -607,6 +607,14 @@ export class Engine {
         wasm.engine_seed(this.__wbg_ptr, hi, lo);
     }
     /**
+     * The wall-clock time now, in milliseconds since 1970, so the log can
+     * say when each change was made.
+     * @param {number} ms
+     */
+    set_epoch(ms) {
+        wasm.engine_set_epoch(this.__wbg_ptr, ms);
+    }
+    /**
      * Take up settings saved on an earlier visit.
      * Take up saved settings. Returns the names of any that could not be
      * read and were set back; the page keeps the old text when there are.

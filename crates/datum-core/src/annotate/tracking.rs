@@ -119,9 +119,7 @@ impl Session {
         let pose = pose.ok_or("That track has no key frames.")?;
         track.keys.insert(frame, pose);
         o.shape = Shape::Cuboid { center: pose.center, size: pose.size, yaw: pose.yaw };
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Key frame", at, vec![(o.id.clone(), Some(o))]);
+        self.step("Key frame", vec![(o.id.clone(), Some(o))])?;
         Ok(())
     }
 
@@ -140,9 +138,7 @@ impl Session {
         if let Some(p) = track.at(frame).or_else(|| track.keys.values().next().copied()) {
             o.shape = Shape::Cuboid { center: p.center, size: p.size, yaw: p.yaw };
         }
-        let at = self.now();
-        let d = &mut self.drawing;
-        d.history.apply(&mut d.objects, "Delete key frame", at, vec![(o.id.clone(), Some(o))]);
+        self.step("Delete key frame", vec![(o.id.clone(), Some(o))])?;
         Ok(())
     }
 
@@ -157,7 +153,10 @@ impl Session {
         let track = o.track.as_ref().ok_or("That box is not followed.")?;
         let pose = track.at(current).ok_or("Go to a frame where the box is, then follow it.")?;
         let velocity = current.checked_sub(1).and_then(|p| track.at(p)).map_or(DVec3::ZERO, |prev| DVec3::from(pose.center) - DVec3::from(prev.center));
-        let until = (current + frames).min(last);
+        let mut until = (current + frames).min(last);
+        if let Some(crate::workflow::Scope::Frames { to, .. }) = self.open_task().map(|t| &t.scope) {
+            until = until.min(*to);
+        }
         if until == current {
             return Err("This is the last frame: there is nothing after it to follow into.".into());
         }
@@ -238,9 +237,9 @@ impl Session {
             if let Some(p) = after.track.as_ref().and_then(|t| t.keys.values().next_back().copied()) {
                 after.shape = Shape::Cuboid { center: p.center, size: p.size, yaw: p.yaw };
             }
-            let at = self.now();
-            let d = &mut self.drawing;
-            d.history.apply(&mut d.objects, "Follow", at, vec![(job.id.clone(), Some(after))]);
+            if let Err(why) = self.step("Follow", vec![(job.id.clone(), Some(after))]) {
+                self.say(&why);
+            }
         }
         if let Some(message) = say {
             self.say(&message);

@@ -172,6 +172,11 @@ export class Engine {
      */
     seed(hi: number, lo: number): void;
     /**
+     * The wall-clock time now, in milliseconds since 1970, so the log can
+     * say when each change was made.
+     */
+    set_epoch(ms: number): void;
+    /**
      * Take up settings saved on an earlier visit.
      * Take up saved settings. Returns the names of any that could not be
      * read and were set back; the page keeps the old text when there are.
@@ -345,6 +350,7 @@ export interface InitOutput {
     readonly engine_scene_close: (a: number, b: number) => void;
     readonly engine_scene_open: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly engine_seed: (a: number, b: number, c: number) => void;
+    readonly engine_set_epoch: (a: number, b: number) => void;
     readonly engine_settings_load: (a: number, b: number, c: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];

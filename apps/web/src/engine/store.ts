@@ -23,7 +23,7 @@ export interface Topics {
   scene: { scenes: Array<{ id: number; name: string }>; total: number };
   view: { split: number };
   settings: unknown;
-  status: { drawn: number; loading: number; message: string };
+  status: { drawn: number; loading: number; message: string; work: string };
   palette: { open: boolean; query: string; selected: number; items: CommandInfo[] };
   jobs: unknown[];
   look: { theme: "dark" | "light" };
