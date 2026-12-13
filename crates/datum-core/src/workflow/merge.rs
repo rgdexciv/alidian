@@ -5,7 +5,7 @@
 //! painted, its record and comments; its log is added. Two different copies
 //! of one task wait for the Lead to pick one.
 
-use super::{runs_indices, TaskId};
+use super::{runs_contains, runs_indices, runs_merge, runs_within, Role, TaskId, TaskState};
 use crate::draw::{Object, ObjectId};
 use crate::session::Session;
 use serde::{Deserialize, Serialize};
@@ -164,26 +164,53 @@ impl Session {
             changes.push((o.id.clone(), Some(o.clone())));
         }
 
-        // Painted points: every point either version of the task painted
-        // takes the package's code, in this file's own numbering.
+        // Painted points: the package's codes go to the points this task
+        // holds here, and to points nobody has painted that no other task
+        // has touched; every other point is left as this file has it. Runs
+        // are joined and cut to the scan by their ends, however long.
         let scans: BTreeSet<&String> = my_task.touched.keys().chain(their_task.touched.keys()).collect();
+        let others: Vec<&super::WorkTask> = self.work.tasks.iter().filter(|t| t.id != *task).collect();
         let mut points: Vec<(String, usize, Vec<(u32, u8)>)> = Vec::new();
+        let mut kept: BTreeMap<String, Vec<[u32; 2]>> = BTreeMap::new();
         for scan in scans {
-            let mut runs = my_task.touched.get(scan).cloned().unwrap_or_default();
-            for r in their_task.touched.get(scan).into_iter().flatten() {
-                super::runs_add(&mut runs, &runs_indices(&[*r]).collect::<Vec<u32>>());
-            }
             let their_list = theirs.drawing.objects.painted().scans.get(scan);
-            let total = their_list.map(Vec::len).or_else(|| self.drawing.objects.painted().scans.get(scan).map(Vec::len)).unwrap_or(0);
-            let mut codes = Vec::new();
-            for index in runs_indices(&runs).take_while(|i| (*i as usize) < total) {
-                let code = their_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0);
-                let label = theirs.drawing.objects.painted().label_of(code).map(str::to_string);
-                let mine = match label {
-                    Some(id) => self.drawing.objects.painted.code_of(&id).ok_or("Only 255 labels can be painted in one project.")?,
-                    None => 0,
+            let my_list = self.drawing.objects.painted().scans.get(scan);
+            let total = my_list.or(their_list).map_or(0, Vec::len);
+            let mine_runs = runs_within(my_task.touched.get(scan).map_or(&[][..], Vec::as_slice), total);
+            let mut runs = mine_runs.clone();
+            runs_merge(&mut runs, &runs_within(their_task.touched.get(scan).map_or(&[][..], Vec::as_slice), total));
+            // The points that may change and the package's code for each,
+            // then those codes in this file's numbering.
+            let mut picked: Vec<(u32, u8)> = Vec::new();
+            for index in runs_indices(&runs) {
+                let ours = runs_contains(&mine_runs, index);
+                let free = my_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0) == 0 && !others.iter().any(|t| t.touched.get(scan).is_some_and(|r| runs_contains(r, index)));
+                if ours || free {
+                    picked.push((index, their_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0)));
+                }
+            }
+            let mut numbering: BTreeMap<u8, u8> = BTreeMap::new();
+            let mut codes = Vec::with_capacity(picked.len());
+            let mut taken = Vec::with_capacity(picked.len());
+            for (index, code) in picked {
+                let mine = match numbering.get(&code) {
+                    Some(m) => *m,
+                    None => {
+                        let m = match theirs.drawing.objects.painted().label_of(code) {
+                            Some(id) => self.drawing.objects.painted.code_of(id).ok_or("Only 255 labels can be painted in one project.")?,
+                            None => 0,
+                        };
+                        numbering.insert(code, m);
+                        m
+                    }
                 };
                 codes.push((index, mine));
+                taken.push(index);
+            }
+            let mut record = mine_runs;
+            super::runs_add(&mut record, &taken);
+            if !record.is_empty() {
+                kept.insert(scan.clone(), record);
             }
             points.push((scan.clone(), total, codes));
         }
@@ -192,17 +219,22 @@ impl Session {
         let d = &mut self.drawing;
         let changed = d.history.apply_mixed(&mut d.objects, &format!("Merge {name}"), at, None, changes, points);
 
-        // The task's record and comments as they came back; its log added.
-        let record_changed = my_task != their_task;
+        // The task's record as it came back, within what a package may
+        // change: its name, area or frames and assignee are the Lead's, and
+        // only the states an annotator reaches come back.
+        let state = if matches!(their_task.state, TaskState::InProgress | TaskState::Submitted) { their_task.state } else { my_task.state };
+        let record = super::WorkTask { state, reworks: my_task.reworks.max(their_task.reworks), active_ms: my_task.active_ms.max(their_task.active_ms), touched: kept, ..my_task.clone() };
+        let record_changed = my_task != record;
         if let Some(slot) = self.work.tasks.iter_mut().find(|t| t.id == *task) {
-            *slot = their_task;
+            *slot = record;
         }
         let their_comments: Vec<_> = theirs.work.comments.iter().filter(|c| c.task == *task).cloned().collect();
         let comments_changed = self.work.comments.iter().filter(|c| c.task == *task).cloned().collect::<Vec<_>>() != their_comments;
         self.work.comments.retain(|c| c.task != *task);
         self.work.comments.extend(their_comments);
         let known: BTreeSet<String> = self.work.log.iter().map(|e| e.id.clone()).collect();
-        let fresh: Vec<_> = theirs.work.log.into_iter().filter(|e| !known.contains(&e.id)).collect();
+        // Lines of this task only, and not the Lead's: the Lead works in the main file.
+        let fresh: Vec<_> = theirs.work.log.into_iter().filter(|e| e.task.as_ref() == Some(task) && e.role != Role::Lead && !known.contains(&e.id)).collect();
         let logged = !fresh.is_empty();
         self.work.log.extend(fresh);
         let any = changed || record_changed || comments_changed || logged;

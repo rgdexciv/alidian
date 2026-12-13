@@ -193,3 +193,42 @@ fn merge_is_one_undoable_step() {
     lead.run("edit.redo", &Value::Null).unwrap();
     assert_eq!(lead.painted_class(0, 3 * 21 + 3).as_deref(), Some("ground"));
 }
+
+#[test]
+fn a_package_cannot_change_other_tasks_or_its_own_bounds() {
+    let (mut lead, tasks) = master();
+    let package = lead.package_json(&tasks[0]).unwrap();
+    // After sending, the Lead paints in the other task.
+    lead.run("task.open", &json!({ "id": tasks[1] })).unwrap();
+    lead.run("label.pick", &json!({ "id": "ground" })).unwrap();
+    key_with(&mut lead, "k", ALT);
+    drag_world(&mut lead, at(12.5, 0.5, 0.0), at(19.5, 8.5, 0.0));
+    lead.run("task.close", &Value::Null).unwrap();
+    let theirs = 2 * 21 + 15;
+    assert_eq!(lead.painted_class(0, theirs).as_deref(), Some("ground"));
+
+    // A copy that claims more than its task: points in the other half, the
+    // whole yard as its area, and a line in the other task's log.
+    let ken = annotator(&package, "Ken");
+    let mut v: Value = serde_json::from_str(&ken.project_json()).unwrap();
+    let scan = "yard|471";
+    let t = v["work"]["tasks"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == tasks[0]).unwrap();
+    // And a run of four billion points, cut to the scan before anything is read.
+    t["touched"] = json!({ scan: [[0, 4_000_000_000u64], [theirs, 1]] });
+    t["scope"] = json!({ "kind": "area", "ring": [[0.0, 0.0], [1e7, 0.0], [1e7, 1e7], [0.0, 1e7]] });
+    t["assignee"] = json!("Ken");
+    v["work"]["log"].as_array_mut().unwrap().push(json!({ "id": "forged-1", "at": 1, "who": "Ken", "role": "lead", "task": tasks[1], "what": "Forged" }));
+    let scope_before = work_scope(&lead, 0);
+    lead.merge_packages(&[v.to_string()]).unwrap();
+    assert_eq!(lead.painted_class(0, theirs).as_deref(), Some("ground"), "the other task's paint stays");
+    assert_eq!(work_scope(&lead, 0), scope_before, "a task's area is the Lead's");
+    assert!(!lead_log(&lead).iter().any(|e| e == "Forged"), "lines of other tasks are not taken");
+}
+
+fn work_scope(s: &Session, task: usize) -> Value {
+    serde_json::from_str::<Value>(&s.snapshot("work")).unwrap()["tasks"][task]["scope"].clone()
+}
+
+fn lead_log(s: &Session) -> Vec<String> {
+    serde_json::from_str::<Value>(&s.snapshot("work")).unwrap()["log"].as_array().unwrap().iter().map(|e| e["what"].as_str().unwrap_or("").to_string()).collect()
+}

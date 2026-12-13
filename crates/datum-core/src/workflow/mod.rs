@@ -268,6 +268,36 @@ pub fn runs_add(runs: &mut Vec<[u32; 2]>, indices: &[u32]) {
     *runs = out;
 }
 
+/// Join more runs into sorted runs by their ends, never point by point, so
+/// a run of any length costs the same.
+pub fn runs_merge(runs: &mut Vec<[u32; 2]>, more: &[[u32; 2]]) {
+    let mut all: Vec<[u32; 2]> = std::mem::take(runs);
+    all.extend(more.iter().copied().filter(|r| r[1] > 0));
+    all.sort_unstable();
+    let end = |r: &[u32; 2]| u64::from(r[0]) + u64::from(r[1]);
+    let mut out: Vec<[u32; 2]> = Vec::with_capacity(all.len());
+    for run in all {
+        match out.last_mut() {
+            Some(last) if end(last) >= u64::from(run[0]) => {
+                let reach = end(last).max(end(&run));
+                last[1] = u32::try_from(reach - u64::from(last[0])).unwrap_or(u32::MAX);
+            }
+            _ => out.push(run),
+        }
+    }
+    *runs = out;
+}
+
+/// Runs cut to a scan of `total` points: what lies past its end is dropped.
+pub fn runs_within(runs: &[[u32; 2]], total: usize) -> Vec<[u32; 2]> {
+    let total = total as u64;
+    runs.iter()
+        .filter(|r| u64::from(r[0]) < total)
+        .map(|r| [r[0], u32::try_from((u64::from(r[0]) + u64::from(r[1])).min(total) - u64::from(r[0])).unwrap_or(0)])
+        .filter(|r| r[1] > 0)
+        .collect()
+}
+
 /// Whether sorted runs hold a point index.
 pub fn runs_contains(runs: &[[u32; 2]], index: u32) -> bool {
     let at = runs.partition_point(|r| r[0] <= index);
