@@ -4,10 +4,12 @@
 //! upload, evict and draw.
 
 use crate::camera::{Camera, Preset};
-use crate::cloud::Points;
+use crate::cloud::{Attrs, Points};
+use crate::color::{self, Mode, Paint};
 use crate::keymap::Keymap;
 use crate::nav::{Drag, Glide, Style};
-use crate::octree::{self, LodView, Octree};
+use crate::octree::{self, LodView, Octree, NONE};
+use crate::ramp::{self, Ramp};
 use crate::settings::Settings;
 use crate::ui::{Job, Palette, TOPICS};
 use crate::views::{self, Layout, ViewKind, Viewport};
@@ -80,6 +82,21 @@ pub struct Session {
     pub(crate) message: String,
     /// What the status topic last showed, to notice when it moves.
     shown: (u64, usize, usize),
+    /// How points are coloured.
+    pub(crate) mode: Mode,
+    /// The mode follows what the open clouds carry until the user picks one.
+    pub(crate) mode_auto: bool,
+    pub(crate) ramp: String,
+    /// Ramps the user made.
+    pub(crate) ramps: Vec<Ramp>,
+    /// A range set by hand for a mode, in the mode's own units.
+    pub(crate) range_manual: Option<(Mode, [f64; 2])>,
+    pub(crate) single: [u8; 3],
+    pub(crate) edl: f32,
+    /// The strength to go back to when depth shading is switched on again.
+    pub(crate) edl_last: f32,
+    pub(crate) adaptive: bool,
+    pub(crate) theme: String,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -131,6 +148,16 @@ impl Session {
             revs: [1; TOPICS.len()],
             message: String::new(),
             shown: (0, 0, 0),
+            mode: Mode::Height,
+            mode_auto: true,
+            ramp: defaults.ramp.clone(),
+            ramps: Vec::new(),
+            range_manual: None,
+            single: defaults.single,
+            edl: defaults.edl,
+            edl_last: defaults.edl,
+            adaptive: defaults.adaptive,
+            theme: defaults.theme.clone(),
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),
@@ -173,7 +200,8 @@ impl Session {
             self.camera.fit(Vec3::from(tree.min) + Vec3::from(shift), Vec3::from(tree.max) + Vec3::from(shift));
         }
         self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new() });
-        self.touch("scene");
+        self.pick_mode();
+        self.touch_all(&["scene", "look"]);
         slot as u32
     }
 
@@ -189,7 +217,8 @@ impl Session {
         if self.scenes.iter().all(Option::is_none) {
             self.origin = None;
         }
-        self.touch("scene");
+        self.pick_mode();
+        self.touch_all(&["scene", "look"]);
     }
 
     pub fn scene(&self, id: u32) -> Option<&Scene> {
@@ -241,7 +270,7 @@ impl Session {
         // Each view gets an equal share of the points.
         let share = self.budget / rects.len().max(1) as u64;
         let mut ports = std::mem::take(&mut self.ports);
-        ports.resize_with(rects.len(), || Viewport { kind: ViewKind::Main, rect: [0.0; 4], camera: Camera::default(), draw: Vec::new() });
+        ports.resize_with(rects.len(), || Viewport { kind: ViewKind::Main, rect: [0.0; 4], camera: Camera::default(), draw: Vec::new(), sizes: Vec::new() });
         let mut asked: HashSet<(u32, u32)> = HashSet::new();
         let mut shown: HashSet<u32> = HashSet::new();
         for (index, (rect, kind)) in rects.iter().zip(kinds).enumerate() {
@@ -250,6 +279,7 @@ impl Session {
             port.kind = *kind;
             port.rect = *rect;
             port.draw.clear();
+            port.sizes.clear();
             let mut left = share;
             for (id, slot) in self.scenes.iter_mut().enumerate() {
                 let Some(scene) = slot else {
@@ -260,6 +290,7 @@ impl Session {
                 local.target -= Vec3::from(scene.shift);
                 let view = LodView::new(&local, rect[2] / rect[3].max(1.0), rect[3]);
                 octree::select(&scene.tree, &view, left, self.min_px, &mut scene.selected);
+                let first = port.draw.len();
                 for &node in &scene.selected {
                     let count = u64::from(scene.tree.nodes[node as usize].count);
                     left = left.saturating_sub(count);
@@ -281,6 +312,16 @@ impl Session {
                         None => {}
                     }
                 }
+                // A node with nothing finer drawn over it is the coarsest the
+                // view has there: its points grow to close the gaps between
+                // them. Points with finer ones on top stay small.
+                let on_screen: HashSet<u32> = port.draw[first..].iter().map(|&key| split_key(key).1).collect();
+                for &key in &port.draw[first..] {
+                    let node = &scene.tree.nodes[split_key(key).1 as usize];
+                    let coarsest = node.children.iter().all(|c| *c == NONE || !on_screen.contains(c));
+                    let size = if self.adaptive && coarsest { scene.tree.spacing / (1u32 << node.level.min(30)) as f32 } else { 0.0 };
+                    port.sizes.push(size);
+                }
             }
             port.camera = camera;
         }
@@ -299,7 +340,19 @@ impl Session {
 
     /// What should be remembered between visits.
     pub fn settings(&self) -> Settings {
-        Settings { point_px: self.point_px, round_points: self.round_points, budget: self.budget, min_px: self.min_px, keymap: self.keymap.clone() }
+        Settings {
+            point_px: self.point_px,
+            round_points: self.round_points,
+            adaptive: self.adaptive,
+            budget: self.budget,
+            min_px: self.min_px,
+            edl: self.edl,
+            theme: self.theme.clone(),
+            ramp: self.ramp.clone(),
+            ramps: self.ramps.clone(),
+            single: self.single,
+            keymap: self.keymap.clone(),
+        }
     }
 
     pub fn apply_settings(&mut self, settings: Settings) {
@@ -309,7 +362,16 @@ impl Session {
         self.budget = settings.budget;
         self.min_px = settings.min_px;
         self.keymap = settings.keymap;
-        self.touch_all(&["commands", "view", "settings"]);
+        self.adaptive = settings.adaptive;
+        self.edl = settings.edl;
+        if settings.edl > 0.0 {
+            self.edl_last = settings.edl;
+        }
+        self.theme = settings.theme;
+        self.ramp = settings.ramp;
+        self.ramps = settings.ramps;
+        self.single = settings.single;
+        self.touch_all(&["commands", "view", "settings", "look"]);
         if self.palette.open {
             self.touch("palette");
         }
@@ -321,6 +383,98 @@ impl Session {
 
     pub fn round_points(&self) -> bool {
         self.round_points
+    }
+
+    // --- colour ---------------------------------------------------------------
+
+    pub fn color_mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Whether any open cloud carries what a mode needs.
+    pub fn mode_available(&self, mode: Mode) -> bool {
+        match mode.needs() {
+            None => true,
+            Some(attr) => self.scenes().any(|(_, s)| s.tree.attrs.contains(attr)),
+        }
+    }
+
+    /// Choose the mode that suits the open clouds, unless the user has
+    /// chosen one that still works.
+    fn pick_mode(&mut self) {
+        if !self.mode_auto && self.mode_available(self.mode) {
+            return;
+        }
+        let has = |attr: Attrs| self.scenes().any(|(_, s)| s.tree.attrs.contains(attr));
+        self.mode = if has(Attrs::RGB) {
+            Mode::Rgb
+        } else if has(Attrs::INTENSITY) {
+            Mode::Intensity
+        } else {
+            Mode::Height
+        };
+        self.mode_auto = true;
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.mode_auto = false;
+        self.touch("look");
+    }
+
+    /// The range a mode's colours are spread over when the user has not set
+    /// one, in the mode's own units. Heights are real heights.
+    pub(crate) fn auto_range(&self, mode: Mode) -> [f64; 2] {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        match mode {
+            Mode::Height => {
+                let base = self.origin()[2];
+                for (_, scene) in self.scenes().filter(|(_, s)| !s.tree.nodes.is_empty()) {
+                    let [a, b] = scene.tree.spread.z;
+                    lo = lo.min(base + f64::from(a + scene.shift[2]));
+                    hi = hi.max(base + f64::from(b + scene.shift[2]));
+                }
+            }
+            Mode::Intensity => {
+                for (_, scene) in self.scenes().filter(|(_, s)| s.tree.attrs.contains(Attrs::INTENSITY)) {
+                    let [a, b] = scene.tree.spread.intensity;
+                    lo = lo.min(f64::from(a));
+                    hi = hi.max(f64::from(b));
+                }
+            }
+            Mode::Return => return [1.0, 5.0],
+            Mode::Distance => {
+                let (dist, span) = (f64::from(self.camera.dist), f64::from(self.camera.span));
+                return [(dist - span).max(0.0), dist + span];
+            }
+            Mode::Rgb | Mode::Class | Mode::Single => return [0.0, 1.0],
+        }
+        if lo.is_finite() && hi.is_finite() && hi > lo {
+            [lo, hi]
+        } else if lo.is_finite() {
+            [lo - 0.5, lo + 0.5]
+        } else {
+            [0.0, 1.0]
+        }
+    }
+
+    /// The range in use for the current mode, and whether it is automatic.
+    pub(crate) fn color_range(&self) -> ([f64; 2], bool) {
+        match self.range_manual {
+            Some((mode, range)) if mode == self.mode => (range, false),
+            _ => (self.auto_range(self.mode), true),
+        }
+    }
+
+    /// Everything the renderer needs to colour points.
+    pub fn paint(&self) -> Paint {
+        let (range, _) = self.color_range();
+        // Heights are stored relative to the session's zero.
+        let base = if self.mode == Mode::Height { self.origin()[2] } else { 0.0 };
+        let ramp = ramp::find(&self.ramp, &self.ramps).or_else(|| ramp::find(ramp::DEFAULT, &[])).map(Ramp::lut).unwrap_or([[128, 128, 128, 255]; 256]);
+        let background = if self.theme == "light" { [236.0 / 255.0, 238.0 / 255.0, 241.0 / 255.0] } else { [11.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0] };
+        Paint { mode: self.mode, range: [(range[0] - base) as f32, (range[1] - base) as f32], ramp, classes: color::class_colours(), single: self.single, edl: self.edl, background }
     }
 
     pub fn grid_on(&self) -> bool {

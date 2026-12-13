@@ -3,13 +3,15 @@
 //! fetches what moved. The page holds no state of its own beyond this.
 
 use crate::cloud::Attrs;
+use crate::color::Mode;
 use crate::command;
 use crate::keymap;
+use crate::ramp;
 use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 7] = ["commands", "scene", "view", "settings", "status", "palette", "jobs"];
+pub const TOPICS: [&str; 8] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look"];
 
 /// The command list overlay.
 #[derive(Default)]
@@ -265,6 +267,23 @@ impl Session {
                 "round_points": self.round_points,
             }),
             "settings" => serde_json::to_value(self.settings()).unwrap_or(Value::Null),
+            "look" => {
+                let (range, auto) = self.color_range();
+                let modes: Vec<Value> = Mode::ALL.into_iter().map(|m| json!({ "id": m.id(), "title": m.title(), "available": self.mode_available(m) })).collect();
+                let ramps: Vec<Value> = ramp::builtin().iter().map(|r| (r, true)).chain(self.ramps.iter().map(|r| (r, false))).map(|(r, builtin)| json!({ "name": r.name(), "stops": r.stops(), "builtin": builtin })).collect();
+                json!({
+                    "mode": self.mode.id(),
+                    "modes": modes,
+                    "uses_ramp": self.mode.uses_ramp(),
+                    "ramp": self.ramp,
+                    "ramps": ramps,
+                    "range": { "min": range[0], "max": range[1], "auto": auto, "unit": self.mode.unit() },
+                    "single": self.single,
+                    "edl": self.edl,
+                    "adaptive": self.adaptive,
+                    "theme": self.theme,
+                })
+            }
             "status" => json!({
                 "drawn": self.drawn_points(),
                 "loading": self.loading(),

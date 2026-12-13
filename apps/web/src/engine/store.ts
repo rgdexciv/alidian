@@ -31,6 +31,13 @@ export interface Job {
   message: string;
 }
 
+export interface RampInfo {
+  name: string;
+  builtin: boolean;
+  /** Position from 0 to 1, and the colour there. */
+  stops: Array<[number, [number, number, number]]>;
+}
+
 export interface Topics {
   commands: CommandInfo[];
   scene: { scenes: SceneInfo[]; origin: [number, number, number]; total: number };
@@ -51,6 +58,18 @@ export interface Topics {
   status: { drawn: number; loading: number; held_mb: number; message: string };
   palette: { open: boolean; query: string; selected: number; items: CommandInfo[] };
   jobs: Job[];
+  look: {
+    mode: string;
+    modes: Array<{ id: string; title: string; available: boolean }>;
+    uses_ramp: boolean;
+    ramp: string;
+    ramps: RampInfo[];
+    range: { min: number; max: number; auto: boolean; unit: string };
+    single: [number, number, number];
+    edl: number;
+    adaptive: boolean;
+    theme: "dark" | "light";
+  };
 }
 
 interface Store {

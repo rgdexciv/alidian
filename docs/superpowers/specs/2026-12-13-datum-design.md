@@ -220,4 +220,6 @@ Render spike, measured 2026-12-13 on the owner's laptop (Intel UHD 620 through D
 | 4,000,000 | 33.3 ms | 30.2 ms | 30.3 ms |
 
 Two million points hold 60 frames per second and four million hold 30. Point size and round points cost almost nothing at this scale, so the limit is the number of points, not their look. The default point budget is 2,000,000. The whole engine is a 146 KB WebAssembly file and a full release build takes about two minutes.
+
+Measured again the same day with depth shading and the ground grid on (Core Task 8): 2,000,000 points cost 17.6 ms raw and still pace at 16.7 ms; 4,000,000 cost 32.0 ms. Depth shading adds about 1.7 ms a frame.
 - Holding 90% Rust gets harder as panels multiply; the "Rust decides" rule and the per-block count are the guard.

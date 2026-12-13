@@ -60,7 +60,7 @@ export function CommandList() {
                 ref={selected ? chosen : undefined}
                 role="option"
                 aria-selected={selected}
-                className={`flex cursor-default items-center justify-between gap-4 px-4 py-2 text-[13px] ${selected ? "bg-white/[0.07] text-[var(--ink)]" : "text-[var(--ink)]"}`}
+                className={`flex cursor-default items-center justify-between gap-4 px-4 py-2 text-[13px] ${selected ? "bg-[var(--hover)] text-[var(--ink)]" : "text-[var(--ink)]"}`}
                 onPointerMove={() => {
                   if (!selected) run("palette.move", { delta: index - palette.selected });
                 }}

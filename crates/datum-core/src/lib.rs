@@ -2,6 +2,7 @@
 
 pub mod camera;
 pub mod cloud;
+pub mod color;
 pub mod command;
 pub mod gizmo;
 pub mod io;
@@ -9,6 +10,7 @@ pub mod keymap;
 pub mod math;
 pub mod nav;
 pub mod octree;
+pub mod ramp;
 pub mod scene;
 pub mod session;
 pub mod settings;

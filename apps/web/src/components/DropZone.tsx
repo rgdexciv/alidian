@@ -78,7 +78,7 @@ export function DropZone() {
         }}
       />
 
-      {over ? <div className="absolute inset-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-white/[0.03]" /> : null}
+      {over ? <div className="absolute inset-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-[var(--hover)]" /> : null}
 
       {!ready ? null : empty ? (
         <div className="pointer-events-auto absolute left-1/2 top-1/2 w-[22rem] -translate-x-1/2 -translate-y-1/2 text-center">
@@ -86,7 +86,7 @@ export function DropZone() {
           <p className="mt-1.5 text-[12px] text-[var(--ink-dim)]">LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS)</p>
           <button
             type="button"
-            className="mt-5 h-8 rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink)] transition-colors hover:bg-white/[0.06] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
+            className="mt-5 h-8 rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink)] transition-colors hover:bg-[var(--hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
             onClick={() => input.current?.click()}
           >
             Choose a file
@@ -109,7 +109,7 @@ export function DropZone() {
                 )}
               </div>
               {job.state === "reading" ? (
-                <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-white/[0.08]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.progress * 100)} aria-label={`Reading ${job.name}`}>
+                <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-[var(--pressed)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.progress * 100)} aria-label={`Reading ${job.name}`}>
                   <div className="h-full bg-[var(--ink)] transition-[width] duration-150" style={{ width: `${job.progress * 100}%` }} />
                 </div>
               ) : null}

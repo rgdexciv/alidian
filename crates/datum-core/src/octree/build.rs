@@ -1,6 +1,7 @@
 //! Building the tree from a point source, in memory.
 
-use super::{Node, Octree, NONE};
+use super::{Node, Octree, Spread, NONE};
+use crate::color;
 use crate::cloud::Points;
 use crate::io::{IoError, PointSource, SourceInfo};
 
@@ -62,7 +63,7 @@ pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnM
     let attrs = all.attrs();
     if n == 0 {
         progress(1.0);
-        let tree = Octree { nodes: Vec::new(), origin, min: [0.0; 3], max: [0.0; 3], spacing: 0.0, total: 0, attrs };
+        let tree = Octree { nodes: Vec::new(), origin, min: [0.0; 3], max: [0.0; 3], spacing: 0.0, total: 0, attrs, spread: Spread::default() };
         return Ok(Built { tree, chunks: Vec::new(), info });
     }
 
@@ -73,6 +74,7 @@ pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnM
             hi[a] = hi[a].max(p[a]);
         }
     }
+    let spread = measure(&all);
     let extent = (0..3).map(|a| hi[a] - lo[a]).fold(0.0_f32, f32::max);
     // A cube around the data, a hair larger so points on the far faces are
     // inside. A single point still gets a cube to live in.
@@ -176,6 +178,33 @@ pub fn build(src: &mut dyn PointSource, opts: &BuildOpts, progress: &mut dyn FnM
     }
     progress(1.0);
 
-    let tree = Octree { nodes, origin, min: lo, max: hi, spacing: size / grid as f32, total: n as u64, attrs };
+    let tree = Octree { nodes, origin, min: lo, max: hi, spacing: size / grid as f32, total: n as u64, attrs, spread };
     Ok(Built { tree, chunks, info })
+}
+
+/// The typical heights and intensities of a cloud.
+fn measure(all: &Points) -> Spread {
+    let mut heights: Vec<f32> = all.pos.iter().map(|p| p[2]).collect();
+    let z = color::percentile_range(&mut heights);
+    drop(heights);
+    let mut spread = Spread { z: [z.0, z.1], ..Spread::default() };
+    if !all.intensity.is_empty() {
+        // Intensity has 65536 possible values: count them all.
+        let mut counts = vec![0u32; 1 << 16];
+        for &v in &all.intensity {
+            counts[usize::from(v)] += 1;
+        }
+        let n = all.intensity.len() as u64;
+        let at = |rank: u64| {
+            let mut seen = 0u64;
+            counts.iter().position(|&c| {
+                seen += u64::from(c);
+                seen > rank
+            })
+        };
+        if let (Some(lo), Some(hi)) = (at(n * 2 / 100), at((n * 98 / 100).min(n - 1))) {
+            spread.intensity = if hi > lo { [lo as f32, hi as f32] } else { [lo as f32 - 0.5, lo as f32 + 0.5] };
+        }
+    }
+    spread
 }

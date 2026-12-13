@@ -31,6 +31,22 @@ pub struct Node {
     pub children: [u32; 8],
 }
 
+/// The middle 96% of a cloud's heights and intensities, measured over every
+/// point while indexing. Colours are spread over these so a few stray values
+/// do not wash them out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spread {
+    /// Heights, relative to the origin.
+    pub z: [f32; 2],
+    pub intensity: [f32; 2],
+}
+
+impl Default for Spread {
+    fn default() -> Spread {
+        Spread { z: [0.0, 1.0], intensity: [0.0, 65535.0] }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Octree {
     /// The root is node 0. Empty for an empty cloud.
@@ -44,4 +60,5 @@ pub struct Octree {
     pub spacing: f32,
     pub total: u64,
     pub attrs: Attrs,
+    pub spread: Spread,
 }

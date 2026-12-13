@@ -1,9 +1,11 @@
 "use client";
 
+import { useEffect } from "react";
 import { Engine } from "@/engine/load";
 import { useStore, useTopic } from "@/engine/store";
 import { CommandList } from "./CommandList";
 import { DropZone } from "./DropZone";
+import { LookPanel } from "./LookPanel";
 import { Stage } from "./Stage";
 import { ViewBar } from "./ViewBar";
 
@@ -33,11 +35,17 @@ function StatusLine() {
 
 /** The whole window: the 3D view with everything that floats over it. */
 export function Shell() {
+  // The page's own colours follow the theme the engine holds.
+  const theme = useTopic("look")?.theme ?? "dark";
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
   return (
     <main className="fixed inset-0">
       <Stage />
       <DropZone />
       <ViewBar />
+      <LookPanel />
       <StatusLine />
       <CommandList />
     </main>

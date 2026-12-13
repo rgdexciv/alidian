@@ -5,10 +5,10 @@
 
 use crate::cloud::{Attrs, Points};
 use crate::io::{take, IoError};
-use crate::octree::{Node, Octree, NONE};
+use crate::octree::{Node, Octree, Spread, NONE};
 
-const TREE_MAGIC: &[u8; 4] = b"DTR1";
-const TREE_HEADER: usize = 69;
+const TREE_MAGIC: &[u8; 4] = b"DTR2";
+const TREE_HEADER: usize = 85;
 const NODE_BYTES: usize = 53;
 
 fn damaged(what: &str) -> IoError {
@@ -102,6 +102,9 @@ pub fn tree_to_bytes(tree: &Octree) -> Vec<u8> {
     out.extend_from_slice(&tree.total.to_le_bytes());
     out.push(tree.attrs.bits());
     out.extend_from_slice(&(tree.nodes.len() as u32).to_le_bytes());
+    for v in tree.spread.z.iter().chain(&tree.spread.intensity) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
     for node in &tree.nodes {
         out.push(node.level);
         for v in node.min {
@@ -131,7 +134,8 @@ pub fn tree_from_bytes(b: &[u8]) -> Result<Octree, IoError> {
     if count.checked_mul(NODE_BYTES).and_then(|len| len.checked_add(TREE_HEADER)) != Some(b.len()) {
         return Err(damaged("index"));
     }
-    let finite = origin.iter().all(|v| v.is_finite()) && min.iter().chain(&max).all(|v| v.is_finite()) && spacing.is_finite();
+    let spread = Spread { z: [69, 73].map(f32_at), intensity: [77, 81].map(f32_at) };
+    let finite = origin.iter().all(|v| v.is_finite()) && min.iter().chain(&max).all(|v| v.is_finite()) && spacing.is_finite() && spread.z.iter().chain(&spread.intensity).all(|v| v.is_finite());
     if !finite {
         return Err(damaged("index"));
     }
@@ -167,7 +171,7 @@ pub fn tree_from_bytes(b: &[u8]) -> Result<Octree, IoError> {
     if sum != total {
         return Err(damaged("index"));
     }
-    Ok(Octree { nodes, origin, min, max, spacing, total, attrs })
+    Ok(Octree { nodes, origin, min, max, spacing, total, attrs, spread })
 }
 
 // --- what the renderer wants ------------------------------------------------

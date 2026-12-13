@@ -3,9 +3,11 @@
 //! place where an action is defined and checked.
 
 use crate::camera::Preset;
+use crate::color::Mode;
+use crate::ramp::{self, Ramp, Stop};
 use crate::nav::Style;
 use crate::session::Session;
-use crate::settings::{Settings, BUDGET_RANGE, POINT_PX_RANGE};
+use crate::settings::{Settings, BUDGET_RANGE, EDL_RANGE, MAX_RAMPS, POINT_PX_RANGE, THEMES};
 use glam::Vec3;
 use serde_json::Value;
 
@@ -53,6 +55,20 @@ static COMMANDS: &[Spec] = &[
     spec("look.point_smaller", "Make points smaller", "Look", &["["], true),
     spec("look.round_points", "Round or square points", "Look", &[], true),
     spec("look.point_size", "Set the point size", "Look", &[], false),
+    spec("color.next_mode", "Colour the cloud another way", "Look", &["C"], true),
+    spec("color.mode", "Choose how the cloud is coloured", "Look", &[], false),
+    spec("color.next_ramp", "Use the next colour ramp", "Look", &["Shift+C"], true),
+    spec("color.ramp", "Choose a colour ramp", "Look", &[], false),
+    spec("color.range", "Set the colour range", "Look", &[], false),
+    spec("color.range_auto", "Fit the colour range to the cloud", "Look", &[], true),
+    spec("color.single", "Set the one colour", "Look", &[], false),
+    spec("ramp.save", "Save a colour ramp", "Look", &[], false),
+    spec("ramp.delete", "Delete a colour ramp", "Look", &[], false),
+    spec("look.edl", "Set the depth shading", "Look", &[], false),
+    spec("look.edl_toggle", "Depth shading on or off", "Look", &["E"], true),
+    spec("look.adaptive", "Fill the gaps between points or not", "Look", &[], true),
+    spec("look.theme", "Choose light or dark", "App", &[], false),
+    spec("look.theme_toggle", "Light or dark", "App", &[], true),
     spec("scene.close", "Close a scene", "Scene", &[], false),
     spec("palette.open", "Open the command list", "App", &["Ctrl+K"], true),
     spec("palette.close", "Close the command list", "App", &[], false),
@@ -168,6 +184,113 @@ impl Session {
                 self.round_points = args.get("on").and_then(Value::as_bool).unwrap_or(!self.round_points);
                 self.touch_all(&["view", "settings"]);
             }
+            "color.mode" => {
+                let id = text(args, "mode")?;
+                let mode = Mode::parse(id).ok_or_else(|| format!("There is no colour mode \"{id}\"."))?;
+                if !self.mode_available(mode) {
+                    return Err(mode.missing().to_string());
+                }
+                self.set_mode(mode);
+            }
+            "color.next_mode" => {
+                let usable: Vec<Mode> = Mode::ALL.into_iter().filter(|m| self.mode_available(*m)).collect();
+                let at = usable.iter().position(|m| *m == self.mode).map_or(0, |at| (at + 1) % usable.len());
+                if let Some(&mode) = usable.get(at) {
+                    self.set_mode(mode);
+                }
+            }
+            "color.ramp" => {
+                let name = text(args, "name")?;
+                if ramp::find(name, &self.ramps).is_none() {
+                    return Err(format!("There is no colour ramp \"{name}\"."));
+                }
+                self.ramp = name.to_string();
+                self.touch_all(&["look", "settings"]);
+            }
+            "color.next_ramp" => {
+                let names: Vec<String> = ramp::builtin().iter().chain(&self.ramps).map(|r| r.name().to_string()).collect();
+                let at = names.iter().position(|n| *n == self.ramp).map_or(0, |at| (at + 1) % names.len());
+                if let Some(name) = names.get(at) {
+                    self.ramp = name.clone();
+                    self.touch_all(&["look", "settings"]);
+                }
+            }
+            "color.range" => {
+                let (min, max) = (number(args, "min")?, number(args, "max")?);
+                if max <= min {
+                    return Err("The top of the range must be above the bottom.".into());
+                }
+                self.range_manual = Some((self.mode, [min, max]));
+                self.touch("look");
+            }
+            "color.range_auto" => {
+                self.range_manual = None;
+                self.touch("look");
+            }
+            "color.single" => {
+                let rgb: [u8; 3] = args.get("rgb").cloned().and_then(|v| serde_json::from_value(v).ok()).ok_or("This needs a colour called \"rgb\": three whole numbers from 0 to 255.")?;
+                self.single = rgb;
+                self.touch_all(&["look", "settings"]);
+            }
+            "ramp.save" => {
+                let name = text(args, "name")?.trim().to_string();
+                if name.is_empty() {
+                    return Err("A colour ramp needs a name.".into());
+                }
+                if ramp::is_builtin(&name) {
+                    return Err(format!("\"{name}\" is a built-in ramp. Pick another name."));
+                }
+                let stops: Vec<Stop> = args.get("stops").cloned().and_then(|v| serde_json::from_value(v).ok()).ok_or("This needs \"stops\": a list of positions from 0 to 1, each with a colour of three numbers.")?;
+                let made = Ramp::new(&name, stops);
+                if made.stops().is_empty() {
+                    return Err("A colour ramp needs at least one colour.".into());
+                }
+                match self.ramps.iter().position(|r| r.name() == name) {
+                    Some(at) => self.ramps[at] = made,
+                    None if self.ramps.len() < MAX_RAMPS => self.ramps.push(made),
+                    None => return Err(format!("There is room for {MAX_RAMPS} ramps. Delete one first.")),
+                }
+                self.ramp = name;
+                self.touch_all(&["look", "settings"]);
+            }
+            "ramp.delete" => {
+                let name = text(args, "name")?;
+                if ramp::is_builtin(name) {
+                    return Err("Built-in ramps cannot be deleted.".into());
+                }
+                self.ramps.retain(|r| r.name() != name);
+                if self.ramp == name {
+                    self.ramp = ramp::DEFAULT.to_string();
+                }
+                self.touch_all(&["look", "settings"]);
+            }
+            "look.edl" => {
+                let strength = number(args, "strength")? as f32;
+                self.set_edl(strength);
+            }
+            "look.edl_toggle" => {
+                if self.edl > 0.0 {
+                    self.set_edl(0.0);
+                } else {
+                    self.set_edl(if self.edl_last > 0.0 { self.edl_last } else { 1.0 });
+                }
+            }
+            "look.adaptive" => {
+                self.adaptive = args.get("on").and_then(Value::as_bool).unwrap_or(!self.adaptive);
+                self.touch_all(&["look", "settings"]);
+            }
+            "look.theme" => {
+                let name = text(args, "name")?;
+                if !THEMES.contains(&name) {
+                    return Err(format!("There is no theme \"{name}\"."));
+                }
+                self.theme = name.to_string();
+                self.touch_all(&["look", "settings"]);
+            }
+            "look.theme_toggle" => {
+                self.theme = if self.theme == THEMES[0] { THEMES[1] } else { THEMES[0] }.to_string();
+                self.touch_all(&["look", "settings"]);
+            }
             "scene.close" => {
                 let scene = whole(args, "id")?;
                 self.scene_close(u32::try_from(scene).unwrap_or(u32::MAX));
@@ -253,6 +376,14 @@ impl Session {
         }
         self.go(to);
         self.touch("view");
+    }
+
+    fn set_edl(&mut self, strength: f32) {
+        if self.edl > 0.0 {
+            self.edl_last = self.edl;
+        }
+        self.edl = strength.clamp(EDL_RANGE.0, EDL_RANGE.1);
+        self.touch_all(&["look", "settings"]);
     }
 
     fn set_point_px(&mut self, px: f32) {

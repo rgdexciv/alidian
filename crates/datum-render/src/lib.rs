@@ -5,21 +5,18 @@
 //! again.
 
 mod context;
+mod edl;
 mod lines;
 mod points;
 
 use datum_core::gizmo::Overlay;
+use edl::EdlPass;
 use glam::{Mat4, Vec3};
 use glow::HasContext;
 use lines::OverlayPass;
 use points::PointPass;
 
 pub use points::{interleave, VERTEX_BYTES};
-
-/// Background of the 3D view, `#0B0D10`.
-pub const CLEAR: [f32; 3] = [11.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0];
-/// The line between split views, `#262B33`.
-pub const DIVIDER: [f32; 3] = [38.0 / 255.0, 43.0 / 255.0, 51.0 / 255.0];
 
 /// What one view is drawn with.
 #[derive(Clone)]
@@ -30,10 +27,20 @@ pub struct FrameParams {
     pub eye: Vec3,
     /// Point size in device pixels.
     pub point_px: f32,
-    /// Above 0, points have a world size: on-screen size is `atten / distance`.
-    pub atten: f32,
+    /// The largest a point grown to close gaps may get.
     pub max_px: f32,
     pub round: bool,
+    /// Pixels a world unit covers at distance 1, or everywhere in a flat view.
+    pub px_per_unit: f32,
+    /// How points are coloured, as the shader numbers the modes.
+    pub mode: i32,
+    /// The values at the two ends of the colour ramp.
+    pub range: [f32; 2],
+    pub single: [f32; 3],
+    /// The view's depth range and kind, for depth shading.
+    pub near: f32,
+    pub far: f32,
+    pub ortho: bool,
 }
 
 /// A small view of its own drawn on top of a view, such as the view cube.
@@ -52,6 +59,8 @@ pub struct ViewDraw<'a> {
     pub frame: FrameParams,
     /// Nodes to draw, in order.
     pub keys: &'a [u32],
+    /// For each key, the world size its points are grown to, or 0.
+    pub sizes: &'a [f32],
     /// Drawn after the points, see-through, and hidden where points are
     /// nearer: the ground grid.
     pub under: Option<&'a Overlay>,
@@ -68,6 +77,7 @@ pub struct DrawStats {
 struct Passes {
     points: PointPass,
     overlay: OverlayPass,
+    edl: EdlPass,
 }
 
 pub struct Renderer {
@@ -79,7 +89,14 @@ pub struct Renderer {
 }
 
 fn passes(gl: &glow::Context) -> Result<Passes, String> {
-    Ok(Passes { points: PointPass::new(gl)?, overlay: OverlayPass::new(gl)? })
+    Ok(Passes { points: PointPass::new(gl)?, overlay: OverlayPass::new(gl)?, edl: EdlPass::new(gl)? })
+}
+
+/// The line between split views: a step away from the background, lighter on
+/// a dark one and darker on a light one.
+fn divider(background: [f32; 3]) -> [f32; 3] {
+    let light = background[0] + background[1] + background[2] > 1.5;
+    background.map(|c| if light { c - 0.14 } else { c + 0.11 })
 }
 
 impl Renderer {
@@ -121,6 +138,13 @@ impl Renderer {
         self.passes.as_ref().map_or(0, |p| p.points.points())
     }
 
+    /// Replace the colour ramp and the colour of each class.
+    pub fn set_tables(&mut self, ramp: &[[u8; 4]; 256], classes: &[[u8; 4]; 256]) {
+        if let Some(p) = self.passes.as_mut() {
+            p.points.set_tables(&self.gl, ramp, classes);
+        }
+    }
+
     /// A rectangle given from the top left, as GL wants it: whole pixels,
     /// measured from the bottom left, kept inside the canvas.
     fn gl_rect(&self, rect: [f32; 4]) -> [i32; 4] {
@@ -131,33 +155,42 @@ impl Renderer {
         [x, self.height - bottom, right - x, bottom - top]
     }
 
-    /// Clear the canvas and draw every view.
-    pub fn draw_views(&mut self, views: &[ViewDraw<'_>]) -> DrawStats {
+    /// Clear the canvas and draw every view. `edl` is the strength of the
+    /// depth shading, 0 for none.
+    pub fn draw_views(&mut self, views: &[ViewDraw<'_>], edl: f32, background: [f32; 3]) -> DrawStats {
         let mut stats = DrawStats::default();
         let rects: Vec<[i32; 4]> = views.iter().map(|v| self.gl_rect(v.rect)).collect();
         let insets: Vec<Option<[i32; 4]>> = views.iter().map(|v| v.inset.as_ref().map(|i| self.gl_rect(i.rect))).collect();
+        let (width, height) = (self.width, self.height);
         let Some(passes) = self.passes.as_mut() else {
             return stats;
         };
         let gl = &self.gl;
         let split = views.len() > 1;
         unsafe {
+            // With depth shading the cloud is drawn off screen first.
+            let shaded = edl > 0.0 && passes.edl.begin(gl, width, height);
+            if !shaded {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            }
             gl.disable(glow::SCISSOR_TEST);
-            gl.viewport(0, 0, self.width, self.height);
+            gl.viewport(0, 0, width, height);
             // What shows between split views is the divider.
-            let back = if split { DIVIDER } else { CLEAR };
+            let back = if split { divider(background) } else { background };
             gl.clear_color(back[0], back[1], back[2], 1.0);
             gl.depth_mask(true);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.enable(glow::SCISSOR_TEST);
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
-            gl.clear_color(CLEAR[0], CLEAR[1], CLEAR[2], 1.0);
+            gl.clear_color(background[0], background[1], background[2], 1.0);
 
-            for ((view, rect), inset_rect) in views.iter().zip(&rects).zip(&insets) {
-                // Leave a one-pixel line on the right and bottom of a split view.
-                let gap = i32::from(split);
-                let (x, y, w, h) = (rect[0], rect[1] + gap, (rect[2] - gap).max(0), (rect[3] - gap).max(0));
+            // Leave a one-pixel line on the right and bottom of a split view.
+            let gap = i32::from(split);
+            let inner = |rect: &[i32; 4]| (rect[0], rect[1] + gap, (rect[2] - gap).max(0), (rect[3] - gap).max(0));
+
+            for (view, rect) in views.iter().zip(&rects) {
+                let (x, y, w, h) = inner(rect);
                 if w == 0 || h == 0 {
                     continue;
                 }
@@ -167,19 +200,33 @@ impl Renderer {
                     gl.clear(glow::COLOR_BUFFER_BIT);
                 }
                 gl.disable(glow::BLEND);
-                let drawn = passes.points.draw(gl, &view.frame, view.keys);
+                let drawn = passes.points.draw(gl, &view.frame, view.keys, view.sizes);
                 stats.points += drawn.points;
                 stats.draws += drawn.draws;
-
-                let view_proj = view.frame.proj * view.frame.view_rot;
                 if let Some(under) = view.under {
                     gl.enable(glow::BLEND);
                     gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
                     gl.depth_mask(false);
-                    passes.overlay.draw(gl, &view_proj, under);
+                    passes.overlay.draw(gl, &(view.frame.proj * view.frame.view_rot), under);
                     gl.depth_mask(true);
                     gl.disable(glow::BLEND);
                 }
+            }
+
+            if shaded {
+                // Copy to the canvas, each view shaded with its own depth range.
+                gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+                gl.viewport(0, 0, width, height);
+                gl.disable(glow::DEPTH_TEST);
+                gl.disable(glow::BLEND);
+                for (view, rect) in views.iter().zip(&rects) {
+                    gl.scissor(rect[0], rect[1], rect[2], rect[3]);
+                    passes.edl.resolve(gl, edl, view.frame.near, view.frame.far, view.frame.ortho);
+                }
+                gl.enable(glow::DEPTH_TEST);
+            }
+
+            for (view, inset_rect) in views.iter().zip(&insets) {
                 if let (Some(inset), Some(r)) = (&view.inset, inset_rect) {
                     if r[2] > 0 && r[3] > 0 {
                         gl.scissor(r[0], r[1], r[2], r[3]);
@@ -209,7 +256,7 @@ impl Renderer {
     }
 
     /// The browser gave the context back, empty. The caller uploads its
-    /// nodes again after this.
+    /// nodes and colour tables again after this.
     pub fn on_context_restored(&mut self, gl: glow::Context) -> Result<(), String> {
         self.gl = gl;
         self.passes = Some(passes(&self.gl)?);

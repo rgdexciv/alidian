@@ -1,12 +1,17 @@
 //! What the user has set and wants kept between visits.
 
 use crate::keymap::Keymap;
+use crate::ramp::{self, Ramp};
 use crate::session::DEFAULT_BUDGET;
 use serde::{Deserialize, Serialize};
 
 pub const POINT_PX_RANGE: (f32, f32) = (1.0, 64.0);
 pub const BUDGET_RANGE: (u64, u64) = (10_000, 50_000_000);
 pub const MIN_PX_RANGE: (f32, f32) = (0.0, 2000.0);
+pub const EDL_RANGE: (f32, f32) = (0.0, 3.0);
+/// Ramps a user may keep.
+pub const MAX_RAMPS: usize = 64;
+pub const THEMES: [&str; 2] = ["dark", "light"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -14,16 +19,40 @@ pub struct Settings {
     /// Point size in device pixels.
     pub point_px: f32,
     pub round_points: bool,
+    /// Grow the coarsest points on screen so they close the gaps between them.
+    pub adaptive: bool,
     /// Points drawn per frame at most.
     pub budget: u64,
     /// Parts of the cloud smaller than this on screen are left out.
     pub min_px: f32,
+    /// Strength of the depth shading; 0 is off.
+    pub edl: f32,
+    /// "dark" or "light".
+    pub theme: String,
+    /// The colour ramp in use, by name.
+    pub ramp: String,
+    /// Ramps the user made.
+    pub ramps: Vec<Ramp>,
+    /// The colour of the one-colour mode.
+    pub single: [u8; 3],
     pub keymap: Keymap,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { point_px: 2.0, round_points: true, budget: DEFAULT_BUDGET, min_px: 40.0, keymap: Keymap::default() }
+        Settings {
+            point_px: 2.0,
+            round_points: true,
+            adaptive: true,
+            budget: DEFAULT_BUDGET,
+            min_px: 40.0,
+            edl: 1.0,
+            theme: THEMES[0].to_string(),
+            ramp: ramp::DEFAULT.to_string(),
+            ramps: Vec::new(),
+            single: [222, 226, 232],
+            keymap: Keymap::default(),
+        }
     }
 }
 
@@ -48,11 +77,26 @@ impl Settings {
 
     pub fn sanitized(self) -> Settings {
         let defaults = Settings::default();
+        // A saved ramp must have a name of its own and at least one colour.
+        let mut ramps: Vec<Ramp> = Vec::new();
+        for candidate in self.ramps.into_iter().map(Ramp::sanitized) {
+            let taken = ramp::is_builtin(candidate.name()) || ramps.iter().any(|r| r.name() == candidate.name());
+            if !candidate.name().is_empty() && !candidate.stops().is_empty() && !taken && ramps.len() < MAX_RAMPS {
+                ramps.push(candidate);
+            }
+        }
+        let ramp = if ramp::find(&self.ramp, &ramps).is_some() { self.ramp } else { defaults.ramp };
         Settings {
             point_px: clamp_or(self.point_px, POINT_PX_RANGE, defaults.point_px),
             round_points: self.round_points,
+            adaptive: self.adaptive,
             budget: self.budget.clamp(BUDGET_RANGE.0, BUDGET_RANGE.1),
             min_px: clamp_or(self.min_px, MIN_PX_RANGE, defaults.min_px),
+            edl: clamp_or(self.edl, EDL_RANGE, defaults.edl),
+            theme: if THEMES.contains(&self.theme.as_str()) { self.theme } else { defaults.theme },
+            ramp,
+            ramps,
+            single: self.single,
             keymap: self.keymap.sanitized(),
         }
     }

@@ -50,6 +50,9 @@ pub struct Viewport {
     pub camera: Camera,
     /// Renderer keys this view draws, parents before children.
     pub draw: Vec<u32>,
+    /// For each key in `draw`, the world size its points are grown to so
+    /// they close the gaps between them, or 0 to leave them at the set size.
+    pub sizes: Vec<f32>,
 }
 
 /// Where each view of a split sits: x, y, width, height, y from the top.

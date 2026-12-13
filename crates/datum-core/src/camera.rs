@@ -132,15 +132,32 @@ impl Camera {
 
     pub fn proj(&self, aspect: f32) -> Mat4 {
         let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
-        let reach = self.span * 2.5;
+        let (near, far) = self.clip_planes();
         if self.ortho {
             let hh = self.half_height();
-            math::orthographic(hh * aspect, hh, -reach, self.dist + reach)
+            math::orthographic(hh * aspect, hh, near, far)
         } else {
-            let far = (self.dist + reach).max(self.dist * 4.0);
-            let near = (far * 1e-5).max(self.dist * 0.005);
             math::perspective(self.fov_y, aspect, near, far)
         }
+    }
+
+    /// How near and how far the camera draws, as distances along its view
+    /// direction. A flat view also takes in what lies behind the eye.
+    pub fn clip_planes(&self) -> (f32, f32) {
+        let reach = self.span * 2.5;
+        if self.ortho {
+            (-reach, self.dist + reach)
+        } else {
+            let far = (self.dist + reach).max(self.dist * 4.0);
+            ((far * 1e-5).max(self.dist * 0.005), far)
+        }
+    }
+
+    /// Pixels a world unit covers in a view `viewport_h` pixels tall: at
+    /// distance 1 in perspective, everywhere in a flat view.
+    pub fn px_per_unit(&self, viewport_h: f32) -> f32 {
+        let half = if self.ortho { self.half_height() } else { (self.fov_y * 0.5).tan() };
+        viewport_h / (2.0 * half.max(1e-9))
     }
 
     // --- looking through the view --------------------------------------------

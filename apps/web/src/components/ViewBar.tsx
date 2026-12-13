@@ -10,7 +10,7 @@ function Button({ label, title, pressed, onClick }: { label: string; title: stri
       aria-label={title}
       aria-pressed={pressed}
       className={`h-7 min-w-7 px-2 text-[11.5px] transition-colors focus-visible:relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)] ${
-        pressed ? "bg-white/[0.11] text-[var(--ink)]" : "text-[var(--ink-dim)] hover:bg-white/[0.06] hover:text-[var(--ink)]"
+        pressed ? "bg-[var(--pressed)] text-[var(--ink)]" : "text-[var(--ink-dim)] hover:bg-[var(--hover)] hover:text-[var(--ink)]"
       }`}
       onClick={onClick}
     >

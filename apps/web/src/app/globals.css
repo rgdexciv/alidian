@@ -10,6 +10,24 @@
   --focus: #9fb4d1;
   --bad: #f0a3a0;
   --warn: #e0c48a;
+  --hover: rgb(255 255 255 / 0.06);
+  --pressed: rgb(255 255 255 / 0.11);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --stage: #eceef1;
+  --ink: #14171c;
+  --ink-dim: #58616e;
+  --panel: #f8f9fb;
+  --line: #d3d8de;
+  --line-strong: #b4bcc6;
+  --focus: #2c5a9a;
+  --bad: #a52f2b;
+  --warn: #7d5310;
+  --hover: rgb(0 0 0 / 0.05);
+  --pressed: rgb(0 0 0 / 0.09);
+  color-scheme: light;
 }
 
 html,

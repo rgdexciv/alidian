@@ -44,6 +44,8 @@ pub struct Engine {
     bench: Vec<Tile>,
     bench_keys: Vec<u32>,
     spin: bool,
+    /// The look revision the renderer's colour tables were made from.
+    tables_rev: u32,
 }
 
 fn webgl2(canvas: &HtmlCanvasElement) -> Result<WebGl2RenderingContext, JsValue> {
@@ -94,6 +96,7 @@ impl Engine {
             bench: Vec::new(),
             bench_keys: Vec::new(),
             spin: false,
+            tables_rev: 0,
         })
     }
 
@@ -147,6 +150,12 @@ impl Engine {
     fn draw(&mut self) -> DrawStats {
         self.session.update(self.aspect(), self.height as f32);
         self.sync_gpu();
+        let paint = self.session.paint();
+        let look = self.session.revision("look");
+        if look != self.tables_rev {
+            self.renderer.set_tables(&paint.ramp, &paint.classes);
+            self.tables_rev = look;
+        }
         let session = &self.session;
         let bench = !self.bench_keys.is_empty();
         let has_cloud = bench || session.scenes().next().is_some();
@@ -163,6 +172,7 @@ impl Engine {
             .enumerate()
             .map(|(index, port)| {
                 let aspect = port.rect[2] / port.rect[3].max(1.0);
+                let (near, far) = port.camera.clip_planes();
                 ViewDraw {
                     rect: port.rect,
                     frame: FrameParams {
@@ -170,17 +180,26 @@ impl Engine {
                         proj: port.camera.proj(aspect),
                         eye: port.camera.eye(),
                         point_px: session.point_px(),
-                        atten: 0.0,
-                        max_px: 64.0,
+                        max_px: 28.0,
                         round: session.round_points(),
+                        // A point grown to close gaps reaches a little past
+                        // its neighbours.
+                        px_per_unit: port.camera.px_per_unit(port.rect[3]) * 1.6,
+                        mode: paint.mode.shader_id(),
+                        range: paint.range,
+                        single: paint.single.map(|c| f32::from(c) / 255.0),
+                        near,
+                        far,
+                        ortho: port.camera.ortho,
                     },
                     keys: if bench { &self.bench_keys } else { &port.draw },
+                    sizes: if bench { &[] } else { &port.sizes },
                     under: grids[index].as_ref(),
                     inset: cube.as_ref().filter(|_| index == 0).map(|(rect, camera, overlay)| Inset { rect: *rect, view_rot: camera.view_rot(), proj: camera.proj(1.0), overlay }),
                 }
             })
             .collect();
-        self.renderer.draw_views(&views)
+        self.renderer.draw_views(&views, paint.edl, paint.background)
     }
 
     /// Bring the GPU in step with what the session holds in memory.
@@ -381,6 +400,7 @@ impl Engine {
         self.renderer.on_context_restored(gl).map_err(fail)?;
         self.renderer.resize(self.width, self.height);
         self.lost = false;
+        self.tables_rev = 0;
         for key in self.session.loaded_keys() {
             self.upload_node(key);
         }

@@ -94,7 +94,7 @@ fn damaged_tree_bytes_are_an_error_not_a_panic() {
     // A child that points outside the tree, or back at the root, is refused:
     // drawing code walks these links.
     let mut bad_child = bytes.clone();
-    let first_child = bytes.len() - (bytes.len() - 69) + 21; // root's first child slot
+    let first_child = 85 + 21; // the root's first child slot: header, then level, corner, size and count
     bad_child[first_child..first_child + 4].copy_from_slice(&0u32.to_le_bytes());
     let tree = tree_from_bytes(&bad_child);
     assert!(tree.is_err(), "a node may not be its own descendant");
