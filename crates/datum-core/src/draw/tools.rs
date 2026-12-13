@@ -93,6 +93,39 @@ impl ToolKind {
     }
 }
 
+/// A line or polygon with its repeated corners taken out, or why it is no
+/// longer one: a line needs two different corners; a polygon three that do
+/// not lie on one line, with sides that do not cross.
+pub fn clean(shape: &Shape) -> Result<Shape, String> {
+    match shape {
+        Shape::Polyline { points } => {
+            let pts = geom::dedup(&points.iter().map(|p| DVec3::from(*p)).collect::<Vec<_>>(), 1e-6);
+            if pts.len() < 2 {
+                return Err("a line needs two different corners".into());
+            }
+            Ok(Shape::Polyline { points: pts.iter().map(|p| p.to_array()).collect() })
+        }
+        Shape::Polygon { points } => {
+            let mut pts = geom::dedup(&points.iter().map(|p| DVec3::from(*p)).collect::<Vec<_>>(), 1e-6);
+            if pts.len() > 2 && (pts[0] - pts[pts.len() - 1]).length() <= 1e-6 {
+                pts.pop();
+            }
+            if pts.len() < 3 {
+                return Err("a polygon needs three different corners".into());
+            }
+            if geom::self_crossing(&pts, true) {
+                return Err("its sides would cross".into());
+            }
+            if geom::area(&pts.iter().map(|p| p.truncate()).collect::<Vec<DVec2>>()).abs() <= 1e-9 {
+                return Err("its corners would lie on one line".into());
+            }
+            Ok(Shape::Polygon { points: pts.iter().map(|p| p.to_array()).collect() })
+        }
+        Shape::Cuboid { size, .. } if size.iter().any(|v| !(v.is_finite() && *v > 0.0)) => Err("a box needs some size in every direction".into()),
+        Shape::Cuboid { .. } => Ok(shape.clone()),
+    }
+}
+
 /// Turn the points placed with a drawing tool into a shape. `span` gives the
 /// lowest and highest height of the cloud's points over a footprint (four
 /// corners in plan), when there are any; boxes are fitted to it.

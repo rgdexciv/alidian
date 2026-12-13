@@ -54,6 +54,11 @@ impl Recording {
         !self.positions.is_empty()
     }
 
+    /// The scenes of the frames shown now.
+    pub(crate) fn shown_scenes(&self) -> Vec<u32> {
+        self.window().filter_map(|i| self.open.get(&i).copied()).collect()
+    }
+
     /// The frames that should be shown: the current one and those laid under it.
     fn window(&self) -> RangeInclusive<usize> {
         self.current + 1 - self.layers.min(self.current + 1)..=self.current
@@ -186,6 +191,7 @@ impl Session {
             rec.current = to;
             rec.since = 0.0;
         }
+        self.drawing_frame_changed();
         self.tidy_frames();
         self.touch("frames");
     }

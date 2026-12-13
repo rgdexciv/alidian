@@ -181,10 +181,10 @@ fn offset_keeps_heights_and_distance() {
 #[test]
 fn offset_too_far_inward_is_refused() {
     let mut s = open();
-    // Anticlockwise, so a positive offset goes inward.
+    // A negative offset goes inward, however the polygon was drawn.
     polygon(&mut s, &[at(2.0, 2.0, 0.0), at(6.0, 2.0, 0.0), at(6.0, 6.0, 0.0), at(2.0, 6.0, 0.0)]);
-    s.run("draw.offset", &json!({ "distance": 3.0 })).unwrap_err();
+    s.run("draw.offset", &json!({ "distance": -3.0 })).unwrap_err();
     assert_eq!(objects(&s).len(), 1);
-    s.run("draw.offset", &json!({ "distance": 1.0 })).unwrap();
+    s.run("draw.offset", &json!({ "distance": -1.0 })).unwrap();
     assert!((objects(&s)[1]["area"].as_f64().unwrap() - 4.0).abs() < 1e-9);
 }

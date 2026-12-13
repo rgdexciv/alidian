@@ -191,8 +191,9 @@ impl Session {
                 return true;
             }
         }
-        // Plain keys belong to the text being typed.
-        if typing && mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 {
+        // Keys belong to the text being typed, the command list's key apart:
+        // Ctrl+Z in a field undoes typing, not the drawing.
+        if typing && (mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 || self.keymap.resolve(&chord) != Some("palette.open")) {
             return false;
         }
         // A tool in hand takes Escape, Enter and Backspace first.

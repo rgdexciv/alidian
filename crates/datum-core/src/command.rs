@@ -98,6 +98,8 @@ static COMMANDS: &[Spec] = &[
     spec("draw.delete", "Delete the selection", "Draw", &["Delete"], true),
     spec("draw.select", "Select a drawn object", "Draw", &[], false),
     spec("draw.select_none", "Select nothing", "Draw", &[], true),
+    spec("draw.select_all", "Select every drawn object", "Draw", &["Ctrl+A"], true),
+    spec("draw.clear", "Start a new drawing", "Draw", &[], true),
     spec("draw.rename", "Rename a drawn object", "Draw", &[], false),
     spec("draw.update", "Change a box's size, heading or place", "Draw", &[], false),
     spec("draw.merge", "Join the selected lines or polygons", "Draw", &["M"], true),

@@ -4,7 +4,7 @@
 use glam::{DVec2, DVec3};
 
 /// Signed area of an outline in plan: positive when it runs anticlockwise.
-fn signed_area(p: &[DVec2]) -> f64 {
+pub fn signed_area(p: &[DVec2]) -> f64 {
     let n = p.len();
     if n < 3 {
         return 0.0;
@@ -92,7 +92,10 @@ pub fn chainage(points: &[DVec3]) -> Vec<f64> {
 /// chords stray at most `tolerance` from the circle. Heights run along the
 /// arc from `a`'s through `mid`'s to `b`'s.
 pub fn arc(a: DVec3, mid: DVec3, b: DVec3, tolerance: f64) -> Result<Vec<DVec3>, String> {
-    let (p, q, r) = (a.truncate(), mid.truncate(), b.truncate());
+    // Worked out from the first point: squaring survey coordinates in the
+    // millions would cost the arc its millimetres.
+    let base = a.truncate();
+    let (p, q, r) = (DVec2::ZERO, mid.truncate() - base, b.truncate() - base);
     let d = 2.0 * (p.x * (q.y - r.y) + q.x * (r.y - p.y) + r.x * (p.y - q.y));
     let scale = (q - p).length().max((r - p).length()).max((r - q).length());
     if !d.is_finite() || d.abs() <= 1e-9 * scale * scale || (q - p).length() < 1e-9 || (r - q).length() < 1e-9 || (r - p).length() < 1e-9 {
@@ -101,6 +104,9 @@ pub fn arc(a: DVec3, mid: DVec3, b: DVec3, tolerance: f64) -> Result<Vec<DVec3>,
     let (pp, qq, rr) = (p.length_squared(), q.length_squared(), r.length_squared());
     let centre = DVec2::new((pp * (q.y - r.y) + qq * (r.y - p.y) + rr * (p.y - q.y)) / d, (pp * (r.x - q.x) + qq * (p.x - r.x) + rr * (q.x - p.x)) / d);
     let radius = (p - centre).length();
+    if !(radius.is_finite() && radius >= 1e-4) {
+        return Err("These three points are too close together for an arc.".into());
+    }
     let angle = |v: DVec2| (v - centre).y.atan2((v - centre).x);
     let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
     let (start, through, end) = (angle(p), angle(q), angle(r));
@@ -117,7 +123,7 @@ pub fn arc(a: DVec3, mid: DVec3, b: DVec3, tolerance: f64) -> Result<Vec<DVec3>,
         for i in 1..n {
             let f = i as f64 / n as f64;
             let t = from + by * f;
-            out.push(DVec3::new(centre.x + radius * t.cos(), centre.y + radius * t.sin(), z0 + (z1 - z0) * f));
+            out.push(DVec3::new(base.x + centre.x + radius * t.cos(), base.y + centre.y + radius * t.sin(), z0 + (z1 - z0) * f));
         }
         out.push(end);
     };
@@ -237,6 +243,21 @@ pub enum Cut {
     Two(Vec<DVec3>, Vec<DVec3>),
     /// The segment crossed the outline this many times, not twice.
     Crossings(usize),
+    /// It crossed twice, but ran outside the polygon between the crossings.
+    Outside,
+}
+
+/// Whether a place in plan lies inside a closed outline.
+pub fn inside(points: &[DVec3], at: DVec2) -> bool {
+    let n = points.len();
+    let mut within = false;
+    for i in 0..n {
+        let (p, q) = (points[i].truncate(), points[(i + n - 1) % n].truncate());
+        if (p.y > at.y) != (q.y > at.y) && at.x < (q.x - p.x) * (at.y - p.y) / (q.y - p.y) + p.x {
+            within = !within;
+        }
+    }
+    within
 }
 
 /// Cut a polygon along the segment from `a` to `b` in plan. The segment
@@ -259,6 +280,9 @@ pub fn cut_polygon(points: &[DVec3], a: DVec3, b: DVec3) -> Cut {
     }
     hits.sort_by(|x, y| (x.0, x.1).partial_cmp(&(y.0, y.1)).unwrap_or(std::cmp::Ordering::Equal));
     let ((i, _, first), (j, _, second)) = (hits[0], hits[1]);
+    if !inside(points, (first.truncate() + second.truncate()) / 2.0) {
+        return Cut::Outside;
+    }
     let mut one = vec![first];
     one.extend((i + 1..=j).map(|k| points[k % n]));
     one.push(second);

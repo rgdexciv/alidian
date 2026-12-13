@@ -52,11 +52,11 @@ impl Session {
             None => out.push(text("Pick a drawing tool in the bar over the view: L draws a line, O a polygon, B a box, V selects.", "dim")),
         }
 
-        let mut snap = vec![toggle("Snapping", set.snap, run("snap.toggle", Value::Null))];
+        let mut snap = vec![row("Snapping", vec![toggle("Snapping", set.snap, run("snap.toggle", Value::Null))])];
         for (kind, label, on) in [("vertex", "Corners", set.vertex), ("midpoint", "Middles", set.midpoint), ("edge", "Lines", set.edge), ("cloud", "Points", set.cloud), ("ground", "Ground", set.ground), ("grid", "Grid", set.grid), ("angle", "Angles", set.angle)] {
             snap.push(Widget::Check { label: label.into(), on, run: run("snap.set", json!({ "kind": kind, "on": !on })) });
         }
-        snap.push(Widget::Slider { label: "Snap reach".into(), value: f64::from(set.tolerance_px), min: 2.0, max: 40.0, step: 1.0, shown: format!("{} px", set.tolerance_px), run: with("snap.tolerance", json!({}), "px") });
+        snap.push(row("Reach", vec![Widget::Slider { label: "Snap reach".into(), value: f64::from(set.tolerance_px), min: 2.0, max: 40.0, step: 1.0, shown: format!("{} px", set.tolerance_px), run: with("snap.tolerance", json!({}), "px") }]));
         if set.angle {
             snap.push(Widget::Number { label: "Angle step (degrees)".into(), value: set.angle_step, run: with("snap.angle", json!({}), "deg") });
         }
@@ -91,7 +91,7 @@ impl Session {
                 "Offset",
                 vec![
                     Widget::Number { label: "Offset distance (m)".into(), value: d.offset, run: with("draw.offset_distance", json!({}), "m") },
-                    button("Offset", &self.titled("Make a parallel copy this far away", "draw.offset"), run("draw.offset", Value::Null)),
+                    button("Offset", &self.titled("Make a parallel copy this far away: positive grows a polygon, and goes to the left of the way a line runs", "draw.offset"), run("draw.offset", Value::Null)),
                 ],
             ));
         }

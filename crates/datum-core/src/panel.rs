@@ -401,6 +401,7 @@ impl Session {
                 unless(action("Save as DXF", "save-dxf", Value::Null, false), drawn),
                 action("Save project", "save-project", Value::Null, false),
                 action("Open project", "open-project", Value::Null, false),
+                unless(button("New drawing", "Start again with nothing drawn; Undo brings it back", run("draw.clear", Value::Null)), drawn),
             ],
         ));
         if !drawn {

@@ -215,6 +215,7 @@ impl Session {
     /// Pick a drawing tool up, or put it down. Picking one up puts any
     /// measuring tool down and brings the Draw panel forward.
     pub(crate) fn take_draw_tool(&mut self, kind: Option<ToolKind>) {
+        self.grab_release();
         if kind.is_some() {
             self.take_tool(None);
             self.dock.show("draw");
@@ -236,20 +237,35 @@ impl Session {
         Some((r[0] + u * r[2], r[1] + v * r[3]))
     }
 
-    /// Every point drawn in the main view that no clip hides, in world coordinates.
-    fn visible_points(&self, mut each: impl FnMut(DVec3)) {
-        let Some(port) = self.viewports().first() else {
+    /// Every loaded point that no clip hides and that lies in one of the
+    /// windows in plan (lowest and highest corner), in world coordinates.
+    /// Every loaded part of the shown scenes counts, whatever the view shows,
+    /// and parts whose cube misses every window are not read at all.
+    fn points_near(&self, windows: &[(DVec2, DVec2)], mut each: impl FnMut(DVec3)) {
+        if windows.is_empty() {
             return;
-        };
-        for &key in &port.draw {
-            let (scene_id, _) = split_key(key);
+        }
+        let shown = self.recording.as_ref().map(|r| r.shown_scenes());
+        for key in self.loaded_keys() {
+            let (scene_id, node_id) = split_key(key);
+            if shown.as_ref().is_some_and(|s| !s.contains(&scene_id)) {
+                continue;
+            }
             let (Some(held), Some(scene)) = (self.node(key), self.scene(scene_id)) else {
                 continue;
             };
             let o = scene.tree.origin;
+            if let Some(node) = scene.tree.nodes.get(node_id as usize) {
+                let lo = DVec2::new(o[0] + f64::from(node.min[0]), o[1] + f64::from(node.min[1]));
+                let hi = lo + DVec2::splat(f64::from(node.size));
+                if !windows.iter().any(|(a, b)| lo.x <= b.x && hi.x >= a.x && lo.y <= b.y && hi.y >= a.y) {
+                    continue;
+                }
+            }
             for p in &held.points.pos {
                 let w = [o[0] + f64::from(p[0]), o[1] + f64::from(p[1]), o[2] + f64::from(p[2])];
-                if self.clip_shows(w) {
+                let plan = DVec2::new(w[0], w[1]);
+                if windows.iter().any(|(a, b)| plan.cmpge(*a).all() && plan.cmple(*b).all()) && self.clip_shows(w) {
                     each(DVec3::from(w));
                 }
             }
@@ -268,7 +284,8 @@ impl Session {
             }
         }
         let mut heights: Vec<Vec<f64>> = vec![Vec::new(); places.len()];
-        self.visible_points(|w| {
+        let windows: Vec<(DVec2, DVec2)> = places.iter().filter(|p| p.is_finite()).map(|p| (*p - DVec2::ONE, *p + DVec2::ONE)).collect();
+        self.points_near(&windows, |w| {
             let (cx, cy) = cell(w.truncate());
             for dx in -1..=1 {
                 for dy in -1..=1 {
@@ -314,7 +331,8 @@ impl Session {
             true
         };
         let mut heights: Vec<f64> = Vec::new();
-        self.visible_points(|w| {
+        let (lo, hi) = ring.iter().fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        self.points_near(&[(lo, hi)], |w| {
             if inside(w.truncate()) {
                 heights.push(w.z);
             }
@@ -401,7 +419,8 @@ impl Session {
             None => self.on_plane(view, x, y, from)?,
         };
         if set.snap && set.grid && matches!(snap.kind, SnapKind::Plane | SnapKind::Cloud) {
-            snap.point = to_grid(snap.point, f64::from(gizmo::grid_spacing(port.camera.dist)));
+            let origin = DVec3::from(self.origin());
+            snap.point = to_grid(snap.point - origin, f64::from(gizmo::grid_spacing(port.camera.dist))) + origin;
         }
         if set.snap && set.angle {
             if let Some(f) = from {
@@ -615,6 +634,25 @@ impl Session {
         None
     }
 
+    /// The place on a line nearest the pointer's ray, on the side of it
+    /// that passes nearest the pointer on screen.
+    fn on_line_under(&self, view: usize, x: f32, y: f32, points: &[DVec3]) -> Option<DVec3> {
+        let at = DVec2::new(f64::from(x), f64::from(y));
+        let mut best: Option<(f64, DVec3, DVec3)> = None;
+        for w in points.windows(2) {
+            let (Some(sa), Some(sb)) = (self.screen(view, w[0]), self.screen(view, w[1])) else {
+                continue;
+            };
+            let (_, q) = nearest_on_segment(at, DVec2::new(f64::from(sa.0), f64::from(sa.1)), DVec2::new(f64::from(sb.0), f64::from(sb.1)));
+            let d = (q - at).length();
+            if best.as_ref().is_none_or(|(bd, _, _)| d < *bd) {
+                best = Some((d, w[0], w[1]));
+            }
+        }
+        let (_, a, b) = best?;
+        self.on_side_under(view, x, y, a, b)
+    }
+
     /// The object whose outline passes nearest the pointer, within reach.
     fn object_at(&self, view: usize, x: f32, y: f32) -> Option<ObjectId> {
         let reach = f64::from(self.drawing.settings.tolerance_px);
@@ -752,6 +790,23 @@ impl Session {
             for o in &grab.before {
                 self.drawing.objects.set(&o.id, Some(o.clone()));
             }
+            let mut cleaned = Vec::with_capacity(after.len());
+            for o in after {
+                match tools::clean(&o.shape) {
+                    Ok(shape) => {
+                        if shape.points().len() != o.shape.points().len() {
+                            self.drawing.vertices.clear();
+                        }
+                        cleaned.push(Object { shape, ..o });
+                    }
+                    Err(why) => {
+                        self.say(&format!("{} was left as it was: {why}.", o.name));
+                        self.touch("draw");
+                        return;
+                    }
+                }
+            }
+            let after = cleaned;
             let name = if grab.insert.is_some() { "Insert corner" } else { "Move corners" };
             let at = self.now();
             let d = &mut self.drawing;
@@ -782,7 +837,8 @@ impl Session {
             let line = self.object_at(view, x, y).and_then(|id| self.drawing.objects.get(&id).cloned()).filter(|o| matches!(o.shape, Shape::Polyline { .. }));
             if let Some(o) = line {
                 let points: Vec<DVec3> = o.shape.points().iter().map(|p| DVec3::from(*p)).collect();
-                match geom::split_polyline(&points, snap.point) {
+                let at = self.on_line_under(view, x, y, &points).unwrap_or(snap.point);
+                match geom::split_polyline(&points, at) {
                     Some((first, second)) => {
                         let other = self.drawing.ids.next();
                         let changes = vec![
@@ -806,9 +862,12 @@ impl Session {
         self.drawing.draft.clear();
         let polygons: Vec<Object> = self.drawing.objects.iter().filter(|o| matches!(o.shape, Shape::Polygon { .. }) && self.shown(o)).cloned().collect();
         let mut done = false;
+        let mut outside = false;
         for o in polygons {
             let points: Vec<DVec3> = o.shape.points().iter().map(|p| DVec3::from(*p)).collect();
-            if let Cut::Two(a, b) = geom::cut_polygon(&points, start, snap.point) {
+            let cut = geom::cut_polygon(&points, start, snap.point);
+            outside |= matches!(cut, Cut::Outside);
+            if let Cut::Two(a, b) = cut {
                 let other = self.drawing.ids.next();
                 let changes = vec![(o.id.clone(), Some(Object { shape: with_points(&o.shape, a), ..o.clone() })), (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, b), frame: o.frame }))];
                 let at = self.now();
@@ -819,7 +878,7 @@ impl Session {
             }
         }
         if !done {
-            self.say("A cut must cross a polygon's outline exactly twice.");
+            self.say(if outside { "That cut runs outside the polygon between its crossings; cut across the polygon itself." } else { "A cut must cross a polygon's outline exactly twice." });
         }
         self.touch("draw");
     }
@@ -872,6 +931,10 @@ impl Session {
 
     /// Run a drawing command. `None` when `id` is not one.
     pub(crate) fn draw_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
+        // A corner held mid-drag is let go first, so its move is one step of its own.
+        if self.drawing.grab.is_some() && (id.starts_with("draw.") || id.starts_with("edit.") || id.starts_with("snap.")) {
+            self.grab_release();
+        }
         let number = |name: &str| args.get(name).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| format!("This needs a number called \"{name}\"."));
         let tool = ToolKind::ALL.iter().copied().find(|k| k.command() == id);
         let result = if let Some(kind) = tool {
@@ -900,6 +963,27 @@ impl Session {
                 "edit.undo_to" => number("step").map(|n| self.go_to_step(n.max(0.0) as usize)),
                 "draw.delete" => self.delete_selection(),
                 "draw.select" => self.select(args),
+                "draw.select_all" => {
+                    let shown: BTreeSet<ObjectId> = self.drawing.objects.iter().filter(|o| self.shown(o)).map(|o| o.id.clone()).collect();
+                    self.drawing.selected = shown;
+                    self.drawing.vertices.clear();
+                    Ok(())
+                }
+                "draw.clear" => {
+                    if self.drawing.objects.is_empty() {
+                        Err("Nothing is drawn yet.".into())
+                    } else {
+                        let at = self.now();
+                        let d = &mut self.drawing;
+                        let changes = d.objects.iter().map(|o| (o.id.clone(), None)).collect();
+                        d.history.apply(&mut d.objects, "New drawing", at, changes);
+                        d.selected.clear();
+                        d.vertices.clear();
+                        d.draft.clear();
+                        self.say("A new drawing: Undo brings back what was drawn.");
+                        Ok(())
+                    }
+                }
                 "draw.select_none" => {
                     self.drawing.selected.clear();
                     self.drawing.vertices.clear();
@@ -1002,6 +1086,20 @@ impl Session {
         Ok(())
     }
 
+    /// The frame changed: objects it hides are let go, and a drawing begun
+    /// on the last frame is dropped, so nothing unseen is changed.
+    pub(crate) fn drawing_frame_changed(&mut self) {
+        self.grab_release();
+        let hidden: Vec<ObjectId> = self.drawing.objects.iter().filter(|o| !self.shown(o)).map(|o| o.id.clone()).collect();
+        let d = &mut self.drawing;
+        d.selected.retain(|id| !hidden.contains(id));
+        d.vertices.retain(|(id, _)| !hidden.contains(id));
+        if self.recording.as_ref().is_some_and(|r| !r.has_poses()) {
+            d.draft.clear();
+        }
+        self.touch("draw");
+    }
+
     /// Drop selected objects and corners that no longer exist.
     fn tidy_selection(&mut self) {
         let d = &mut self.drawing;
@@ -1025,7 +1123,8 @@ impl Session {
                     gone.push(o.name.clone());
                     changes.push((o.id.clone(), None));
                 } else {
-                    changes.push((o.id.clone(), Some(Object { shape: with_points(&o.shape, left), ..o })));
+                    let shape = tools::clean(&with_points(&o.shape, left)).map_err(|why| format!("Taking those corners away would spoil {}: {why}.", o.name))?;
+                    changes.push((o.id.clone(), Some(Object { shape, ..o })));
                 }
             }
             "Delete corners"
@@ -1139,7 +1238,11 @@ impl Session {
         let mut made = BTreeSet::new();
         for o in chosen {
             let pts: Vec<DVec3> = o.shape.points().iter().map(|p| DVec3::from(*p)).collect();
-            let moved = geom::offset(&pts, distance, matches!(o.shape, Shape::Polygon { .. }))?;
+            let closed = matches!(o.shape, Shape::Polygon { .. });
+            // Offsets go to the left of the way a line runs; for a polygon,
+            // positive is outward whichever way round it was drawn.
+            let anticlockwise = closed && geom::signed_area(&pts.iter().map(|p| p.truncate()).collect::<Vec<_>>()) > 0.0;
+            let moved = geom::offset(&pts, if anticlockwise { -distance } else { distance }, closed)?;
             let id = self.drawing.ids.next();
             made.insert(id.clone());
             changes.push((id.clone(), Some(Object { id, name: format!("{} offset", o.name), shape: with_points(&o.shape, moved), frame: o.frame })));
@@ -1177,9 +1280,9 @@ impl Session {
             n => format!("{} and {} more", list[..3].join(", "), n - 3),
         };
         if bare.len() == places.len() {
-            return Err(format!("There are no points under {}, so no height was changed.", named(&bare)));
+            return Err(format!("No points are loaded under {}, so no height was changed.", named(&bare)));
         }
-        let said = (!bare.is_empty()).then(|| format!("No points under {}, so it kept its height.", named(&bare)));
+        let said = (!bare.is_empty()).then(|| format!("No points are loaded under {}, so it kept its height.", named(&bare)));
         let lookup: Vec<(DVec3, Option<f64>)> = places.into_iter().zip(grounds).collect();
         let height = move |p: DVec3| lookup.iter().find(|(q, _)| *q == p).and_then(|(_, z)| *z);
         self.set_heights("Height to ground", &height)?;
