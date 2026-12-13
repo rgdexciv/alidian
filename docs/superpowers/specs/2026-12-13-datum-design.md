@@ -186,6 +186,21 @@ Visual identity: its own, dark-first, dense like a professional instrument, with
 - No licence file. No co-author trailer on commits.
 - Tests: Rust unit tests for formats, octree, geometry, tools, undo, validation and workflow; browser tests for the main journeys (open, navigate, draw, label, validate, review, export); a screenshot tour; one headed real-GPU check per block.
 - Build order inside the first build: Core, Drawing, Annotation, Workflow, with a working app and a check-in at the end of each.
+- Live: https://datum-lime.vercel.app (Vercel project `datum`, root `apps/web`).
+
+### Rust share, measured
+
+Product source only: hand-written Rust in `crates/*/src` against TypeScript, TSX and CSS in `apps/web/src`; generated WASM glue, configuration and tests left out.
+
+| When | Rust lines | TS and CSS lines | Rust share |
+| --- | --- | --- | --- |
+| End of Core Task 6 | | | 88% |
+| End of Core Task 11 (one hand-written panel per feature) | 9,224 | 1,560 | 85% |
+| Core Task 12, panels described by Rust, before the dock | 9,963 | 1,132 | 89.8% |
+| End of Core Task 12 (dock, toolbar, design pass) | 10,419 | 1,560 | 87.0% |
+| After dead topic types were removed, with Task 13 part 1 | 11,093 | 1,489 | 88.2% |
+
+Under the 90% target. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The rest of Core and the Drawing, Annotation and Workflow blocks are mostly Rust, with their panels as data, so the share is expected to rise; it is measured again at the end of each block. Alongside: 189 lines of GLSL shaders, 4,345 lines of Rust tests, 1,507 lines of browser tests.
 
 ## 10. Later blocks (not in the first build)
 

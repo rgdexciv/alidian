@@ -4,103 +4,32 @@
 import { create } from "zustand";
 import { Engine } from "./load";
 
+/** One command as the command list shows it. */
 export interface CommandInfo {
   id: string;
   title: string;
   group: string;
   keys: string[];
-  listed: boolean;
 }
 
-export interface SceneInfo {
-  id: number;
-  name: string;
-  points: number;
-  size: [number, number, number];
-  attrs: { rgb: boolean; intensity: boolean; class: boolean; returns: boolean };
-}
-
-export interface Job {
-  id: number;
-  name: string;
-  state: "reading" | "ready" | "failed";
-  progress: number;
-  points: number;
-  format: string;
-  warnings: string[];
-  message: string;
-}
-
-export interface RampInfo {
-  name: string;
-  builtin: boolean;
-  /** Position from 0 to 1, and the colour there. */
-  stops: Array<[number, [number, number, number]]>;
-}
-
-export interface ClipInfo {
-  id: number;
-  name: string;
-  kind: "box" | "slab" | "polygon" | "height";
-  keep: "inside" | "outside";
-  on: boolean;
-  center?: number[];
-  half?: number[];
-  /** Degrees. */
-  yaw?: number;
-  thickness?: number;
-  corners?: number;
-  min?: number;
-  max?: number;
-}
-
+/**
+ * The few fields of the engine's topics that the page reads itself. Panels
+ * and the toolbar arrive already described (see components/Widgets.tsx and
+ * components/Toolbar.tsx); the other topics are kept whole but unread here.
+ */
 export interface Topics {
   commands: CommandInfo[];
-  scene: { scenes: SceneInfo[]; origin: [number, number, number]; total: number };
-  view: {
-    style: "orbit" | "fly" | "topdown";
-    preset: string | null;
-    split: number;
-    linked: boolean;
-    grid: boolean;
-    motion: boolean;
-    ortho: boolean;
-    budget: number;
-    min_px: number;
-    point_px: number;
-    round_points: boolean;
-  };
-  settings: Record<string, unknown>;
-  status: { drawn: number; loading: number; held_mb: number; message: string };
+  scene: { scenes: Array<{ id: number; name: string }>; total: number };
+  view: { split: number };
+  settings: unknown;
+  status: { drawn: number; loading: number; message: string };
   palette: { open: boolean; query: string; selected: number; items: CommandInfo[] };
-  jobs: Job[];
-  look: {
-    mode: string;
-    modes: Array<{ id: string; title: string; available: boolean }>;
-    uses_ramp: boolean;
-    ramp: string;
-    ramps: RampInfo[];
-    range: { min: number; max: number; auto: boolean; unit: string };
-    single: [number, number, number];
-    edl: number;
-    adaptive: boolean;
-    theme: "dark" | "light";
-  };
-  measure: {
-    /** "select", or "measure." and a kind. */
-    tool: string;
-    /** What the tool in hand wants next. */
-    hint: string | null;
-    draft: { kind: string; points: number } | null;
-    items: Array<{ id: number; kind: string; name: string; values: Array<{ label: string; text: string }>; points: Array<[number, number, number]> }>;
-    kinds: Array<{ id: string; title: string }>;
-    units: { feet: boolean; decimals: number };
-  };
-  clip: { items: ClipInfo[] };
+  jobs: unknown[];
+  look: { theme: "dark" | "light" };
+  measure: unknown;
+  clip: unknown;
   layout: { dock: unknown; open: string[]; panels: string[]; saved: string[] };
-  /** Every panel, described as widgets. See components/Widgets.tsx. */
   panels: unknown[];
-  /** The tools along the view's edge. See components/Toolbar.tsx. */
   toolbar: unknown[];
 }
 
