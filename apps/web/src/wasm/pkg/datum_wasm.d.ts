@@ -49,6 +49,10 @@ export class Engine {
     job_done(job: number, note: string): void;
     job_fail(job: number, message: string): void;
     /**
+     * How a text file's columns were read (JSON from `Importer.layout`).
+     */
+    job_layout(job: number, layout: string): void;
+    /**
      * Say something about a finished file beside it, such as how it was indexed.
      */
     job_note(job: number, note: string): void;
@@ -143,6 +147,10 @@ export class Engine {
      */
     take_closed(): Uint32Array;
     /**
+     * Files to read again with chosen columns, as JSON `[[job, [roles...]], ...]`.
+     */
+    take_rereads(): string;
+    /**
      * The names of every panel topic.
      */
     static topics(): string[];
@@ -173,6 +181,10 @@ export class Importer {
      */
     export_note(format: string): string;
     format(): string;
+    /**
+     * How a text file's columns were read, as JSON for `Engine.job_layout`; none for other files.
+     */
+    layout(): string | undefined;
     constructor(file: File);
     /**
      * The points of one node, as bytes for `Engine.node_load`.
@@ -194,7 +206,7 @@ export class Importer {
      * points than `large_above` (or than fit in memory) and must be indexed
      * in parts.
      */
-    prepare(large_above: number): boolean;
+    prepare(large_above: number, columns?: string[] | null): boolean;
     /**
      * Read and index the file in memory, calling `on_progress` with values
      * from 0 to 1. Returns the tree as bytes for `Engine.scene_open`.
@@ -257,6 +269,7 @@ export interface InitOutput {
     readonly engine_job_begin: (a: number, b: number, c: number) => number;
     readonly engine_job_done: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_fail: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_job_layout: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_note: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_progress: (a: number, b: number, c: number) => void;
     readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
@@ -282,6 +295,7 @@ export interface InitOutput {
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
     readonly engine_take_closed: (a: number) => [number, number];
+    readonly engine_take_rereads: (a: number) => [number, number];
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -289,12 +303,13 @@ export interface InitOutput {
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
     readonly importer_format: (a: number) => [number, number];
+    readonly importer_layout: (a: number) => [number, number];
     readonly importer_new: (a: any) => number;
     readonly importer_node: (a: number, b: number) => [number, number, number];
     readonly importer_note: (a: number) => [number, number];
     readonly importer_open_cached: (a: number, b: any) => [number, number, number];
     readonly importer_points: (a: number) => number;
-    readonly importer_prepare: (a: number, b: number) => [number, number, number];
+    readonly importer_prepare: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly importer_run: (a: number, b: any) => [number, number, number];
     readonly importer_run_large: (a: number, b: any, c: any) => [number, number, number];
     readonly importer_warnings: (a: number) => [number, number];

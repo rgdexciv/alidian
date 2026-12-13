@@ -516,3 +516,31 @@ fn coordinate_system_records_are_kept() {
     let other = with_vlr(las_bytes(2, 1, &sample(5, false), 0.001, [0.0; 3], None), "SomeVendor", 1, b"x");
     assert!(open(other, Format::Las).unwrap().info().crs.is_empty(), "only coordinate systems are kept");
 }
+
+#[test]
+fn a_text_file_says_which_column_holds_what_and_can_be_read_another_way() {
+    use datum_core::io::XyzColumns;
+    // Six numbers a row and no header: read as colour by default, though they may be normals.
+    let six = b"1 2 3 0.1 0.2 0.9\n4 5 6 0.0 1.0 0.0\n".to_vec();
+    let src = open(six.clone(), Format::Xyz).unwrap();
+    let layout = src.info().layout.clone().expect("a text file has a layout");
+    assert_eq!(layout.roles, ["x", "y", "z", "red", "green", "blue"]);
+    assert_eq!(layout.names, ["Column 1", "Column 2", "Column 3", "Column 4", "Column 5", "Column 6"]);
+    assert_eq!(layout.sample, ["1", "2", "3", "0.1", "0.2", "0.9"]);
+    assert!(src.info().attrs.contains(Attrs::RGB));
+
+    let roles: Vec<String> = ["x", "y", "z", "skip", "skip", "skip"].iter().map(|s| s.to_string()).collect();
+    let columns = XyzColumns::from_roles(&roles).unwrap();
+    let src = io::open(Box::new(Cursor::new(six)), Format::Xyz, &OpenOpts { xyz_columns: Some(columns) }).unwrap();
+    assert!(!src.info().attrs.contains(Attrs::RGB), "read again with the last three skipped");
+    assert_eq!(src.info().layout.as_ref().unwrap().roles, roles);
+
+    let named = open(b"x y z nx ny nz\n1 2 3 0 0 1\n".to_vec(), Format::Xyz).unwrap();
+    assert_eq!(named.info().layout.as_ref().unwrap().names, ["x", "y", "z", "nx", "ny", "nz"]);
+
+    let refuse = |r: &[&str]| XyzColumns::from_roles(&r.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_err();
+    assert!(refuse(&["x", "y", "skip"]).contains("z"));
+    assert!(refuse(&["x", "x", "y", "z"]).contains("twice"));
+    assert!(refuse(&["x", "y", "z", "red"]).contains("red, green and blue"));
+    assert!(refuse(&["x", "y", "z", "depth"]).contains("depth"));
+}

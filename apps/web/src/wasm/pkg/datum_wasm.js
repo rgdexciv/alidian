@@ -155,6 +155,17 @@ export class Engine {
         wasm.engine_job_fail(this.__wbg_ptr, val2, ptr0, len0);
     }
     /**
+     * How a text file's columns were read (JSON from `Importer.layout`).
+     * @param {number} job
+     * @param {string} layout
+     */
+    job_layout(job, layout) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(layout, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_job_layout(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
      * Say something about a finished file beside it, such as how it was indexed.
      * @param {number} job
      * @param {string} note
@@ -517,6 +528,22 @@ export class Engine {
         return v1;
     }
     /**
+     * Files to read again with chosen columns, as JSON `[[job, [roles...]], ...]`.
+     * @returns {string}
+     */
+    take_rereads() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_take_rereads(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * The names of every panel topic.
      * @returns {string[]}
      */
@@ -646,6 +673,19 @@ export class Importer {
         }
     }
     /**
+     * How a text file's columns were read, as JSON for `Engine.job_layout`; none for other files.
+     * @returns {string | undefined}
+     */
+    layout() {
+        const ret = wasm.importer_layout(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * @param {File} file
      */
     constructor(file) {
@@ -708,10 +748,14 @@ export class Importer {
      * points than `large_above` (or than fit in memory) and must be indexed
      * in parts.
      * @param {number} large_above
+     * @param {string[] | null} [columns]
      * @returns {boolean}
      */
-    prepare(large_above) {
-        const ret = wasm.importer_prepare(this.__wbg_ptr, large_above);
+    prepare(large_above, columns) {
+        const val2 = +large_above;
+        var ptr0 = isLikeNone(columns) ? 0 : passArrayJsValueToWasm0(columns, wasm.__wbindgen_malloc);
+        var len0 = WASM_VECTOR_LEN;
+        const ret = wasm.importer_prepare(this.__wbg_ptr, val2, ptr0, len0);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

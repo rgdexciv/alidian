@@ -357,3 +357,37 @@ fn kept_indexes_can_be_cleared_from_settings() {
     assert_eq!(clear["w"], "action");
     assert_eq!(clear["what"], "clear-cache");
 }
+
+#[test]
+fn a_text_files_columns_can_be_changed_and_the_file_read_again() {
+    use datum_core::io::TextLayout;
+    let mut s = Session::new();
+    let points = (0..300).map(|i| [f64::from(i % 20), f64::from(i / 20), 0.0]).collect();
+    let tree = octree::build(&mut MemSource::new(points), &BuildOpts::default(), &mut |_| {}).unwrap().tree;
+    let job = s.job_begin("scan.txt");
+    let scene = s.scene_open("scan.txt", tree);
+    s.job_ready(job, scene, 300, "XYZ", Vec::new());
+    let roles = |r: &[&str]| r.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    s.job_layout(job, TextLayout { names: roles(&["Column 1", "Column 2", "Column 3", "Column 4"]), sample: roles(&["1", "2", "3", "0.5"]), roles: roles(&["x", "y", "z", "intensity"]) });
+
+    let all = panels(&s);
+    let fourth = find(&all, "files", "Column 4 (0.5)");
+    assert_eq!(fourth["w"], "select");
+    assert_eq!(fourth["value"], "intensity");
+    send(&mut s, &fourth, json!("skip")).unwrap();
+    let all = panels(&s);
+    assert_eq!(find(&all, "files", "Column 4 (0.5)")["value"], "skip");
+    let again = find(&all, "files", "Read scan.txt again with these columns");
+    s.run(again["run"]["id"].as_str().unwrap(), &again["run"]["args"]).unwrap();
+    assert_eq!(s.take_rereads(), [(job, roles(&["x", "y", "z", "skip"]))]);
+    assert_eq!(s.scenes().count(), 0, "the old reading is closed");
+    let jobs: Value = serde_json::from_str(&s.snapshot("jobs")).unwrap();
+    assert_eq!(jobs[0]["state"], "reading");
+
+    // Columns without x, y and z are refused before anything is closed.
+    let job2 = s.job_begin("bad.txt");
+    s.job_ready(job2, u32::MAX, 0, "XYZ", Vec::new());
+    s.job_layout(job2, TextLayout { names: roles(&["a", "b", "c"]), sample: roles(&["1", "2", "3"]), roles: roles(&["x", "y", "z"]) });
+    s.run("job.column", &json!({ "id": job2, "column": 2, "role": "skip" })).unwrap();
+    assert!(s.run("job.reread", &json!({ "id": job2 })).unwrap_err().contains("z"));
+}

@@ -130,3 +130,18 @@ test("dismissing a finished job keeps its scene", async ({ page }) => {
   expect((await stats(page)).scenes).toBe(1);
   expect(await coverage(page)).toBeGreaterThan(0.01);
 });
+
+test("a text file's columns can be chosen and the file read again", async ({ page }) => {
+  await ready(page);
+  // Six numbers a row: read as colour at first, though they are normals.
+  const rows = Array.from({ length: 400 }, (_, i) => `${i % 20} ${Math.floor(i / 20)} ${(i % 7) * 0.1} 0.1 0.2 0.97`).join("\n");
+  await page.getByTestId("file-input").setInputFiles({ name: "normals.txt", mimeType: "text/plain", buffer: Buffer.from(rows) });
+  const files = page.getByTestId("files-panel");
+  await expect(files.getByLabel("Column 4 (0.1)")).toHaveValue("red", { timeout: 30_000 });
+  const modes = async () => (await page.evaluate(() => JSON.parse((window as unknown as { __datum: { snapshot(t: string): string } }).__datum.snapshot("look")))).modes as Array<{ id: string; available: boolean }>;
+  expect((await modes()).find((m) => m.id === "rgb")?.available).toBe(true);
+  for (const label of ["Column 4 (0.1)", "Column 5 (0.2)", "Column 6 (0.97)"]) await files.getByLabel(label).selectOption("skip");
+  await files.getByRole("button", { name: "Read normals.txt again with these columns" }).click();
+  await expect.poll(async () => (await modes()).find((m) => m.id === "rgb")?.available, { timeout: 30_000 }).toBe(false);
+  await expect.poll(async () => (await stats(page)).total).toBe(400);
+});

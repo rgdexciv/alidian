@@ -2,7 +2,7 @@
 //! by spaces, tabs, commas or semicolons, with or without a header row.
 
 use super::rows::{Row, RowReader, RowVals, Rows, Shape, CLASS, INTENSITY, R};
-use super::{Buffered, IoError, PointSource, ReadSeek};
+use super::{Buffered, IoError, PointSource, ReadSeek, TextLayout, COLUMN_ROLES};
 
 /// Lines looked at to work out the layout.
 const LEAD_LINES: usize = 64;
@@ -20,6 +20,55 @@ pub struct XyzColumns {
 }
 
 impl XyzColumns {
+    /// Columns from what each one holds (see `COLUMN_ROLES`). x, y and z
+    /// must each be held by exactly one column; red, green and blue go
+    /// together.
+    pub fn from_roles(roles: &[String]) -> Result<XyzColumns, String> {
+        if let Some(odd) = roles.iter().find(|r| !COLUMN_ROLES.contains(&r.as_str())) {
+            return Err(format!("\"{odd}\" is not something a column can hold."));
+        }
+        let one = |role: &str| -> Result<Option<usize>, String> {
+            let mut at = roles.iter().enumerate().filter(|(_, r)| r.as_str() == role).map(|(i, _)| i);
+            match (at.next(), at.next()) {
+                (first, None) => Ok(first),
+                _ => Err(format!("Only one column can hold {role}; it is chosen twice.")),
+            }
+        };
+        let need = |role: &str| one(role)?.ok_or_else(|| format!("A column must hold {role}."));
+        let rgb = match (one("red")?, one("green")?, one("blue")?) {
+            (Some(r), Some(g), Some(b)) => Some([r, g, b]),
+            (None, None, None) => None,
+            _ => return Err("Colour needs columns for red, green and blue together.".into()),
+        };
+        Ok(XyzColumns { x: need("x")?, y: need("y")?, z: need("z")?, intensity: one("intensity")?, rgb, class: one("class")? })
+    }
+
+    /// What each of `width` columns holds under this layout.
+    pub fn roles(&self, width: usize) -> Vec<String> {
+        let mut out = vec!["skip".to_string(); width];
+        let mut set = |at: usize, role: &str| {
+            if at >= out.len() {
+                out.resize(at + 1, "skip".to_string());
+            }
+            out[at] = role.to_string();
+        };
+        set(self.x, "x");
+        set(self.y, "y");
+        set(self.z, "z");
+        if let Some(i) = self.intensity {
+            set(i, "intensity");
+        }
+        if let Some([r, g, b]) = self.rgb {
+            set(r, "red");
+            set(g, "green");
+            set(b, "blue");
+        }
+        if let Some(c) = self.class {
+            set(c, "class");
+        }
+        out
+    }
+
     /// The usual meaning of a row with `n` columns and no header.
     fn by_count(n: usize) -> Option<XyzColumns> {
         let base = XyzColumns { x: 0, y: 1, z: 2, ..XyzColumns::default() };
@@ -91,6 +140,7 @@ struct XyzRows {
     columns: XyzColumns,
     line: Vec<u8>,
     fixed: String,
+    layout: TextLayout,
 }
 
 pub fn open(reader: Box<dyn ReadSeek>, columns: Option<XyzColumns>) -> Result<Box<dyn PointSource>, IoError> {
@@ -153,12 +203,20 @@ pub fn open(reader: Box<dyn ReadSeek>, columns: Option<XyzColumns>) -> Result<Bo
         }
     };
 
-    let mut rows = XyzRows { r, data_at, delimiter, decimal_comma, col_slot: columns.col_slot(), columns, line: Vec::new(), fixed: String::new() };
+    let sample: Vec<String> = lead.get(skip).map(|(_, l)| tokens(l, delimiter).map(str::to_string).collect()).unwrap_or_default();
+    let width = sample.len().max(if has_header { first.len() } else { 0 });
+    let names: Vec<String> = (0..width).map(|i| if has_header { first.get(i).map_or_else(|| format!("Column {}", i + 1), |t| t.to_string()) } else { format!("Column {}", i + 1) }).collect();
+    let layout = TextLayout { roles: columns.roles(width), names, sample };
+    let mut rows = XyzRows { r, data_at, delimiter, decimal_comma, col_slot: columns.col_slot(), columns, line: Vec::new(), fixed: String::new(), layout };
     rows.rewind()?;
     Ok(Box::new(Rows::open(rows, Vec::new())?))
 }
 
 impl RowReader for XyzRows {
+    fn layout(&self) -> Option<TextLayout> {
+        Some(self.layout.clone())
+    }
+
     fn shape(&self) -> Shape {
         Shape {
             rgb: self.columns.rgb.is_some(),

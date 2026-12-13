@@ -5,14 +5,14 @@
 import init, { Importer, Sequencer } from "@/wasm/pkg/datum_wasm.js";
 
 export type ToWorker =
-  | { type: "open"; file: File; largeAbove: number }
+  | { type: "open"; file: File; largeAbove: number; columns?: string[] }
   | { type: "folder"; files: File[]; paths: string[] }
   | { type: "frame"; index: number }
   | { type: "frame-node"; index: number; id: number }
   | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string };
 export type FromWorker =
   | { type: "progress"; value: number }
-  | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string }
+  | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string; layout: string }
   | { type: "node"; id: number; bytes: Uint8Array }
   | { type: "node-error"; id: number; message: string }
   | { type: "export-progress"; job: number; value: number }
@@ -97,8 +97,8 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
     if (message.type === "open") {
       importer = new Importer(message.file);
       const progress = (value: number) => send({ type: "progress", value });
-      const tree = importer.prepare(message.largeAbove) ? await indexLarge(importer, progress) : importer.run(progress);
-      send({ type: "ready", tree, points: importer.points(), warnings: importer.warnings(), format: importer.format(), note: importer.note() }, [tree.buffer]);
+      const tree = importer.prepare(message.largeAbove, message.columns) ? await indexLarge(importer, progress) : importer.run(progress);
+      send({ type: "ready", tree, points: importer.points(), warnings: importer.warnings(), format: importer.format(), note: importer.note(), layout: importer.layout() ?? "" }, [tree.buffer]);
     } else if (message.type === "folder") {
       sequencer = new Sequencer(message.files, message.paths);
       send({ type: "sequence", info: sequencer.info() });

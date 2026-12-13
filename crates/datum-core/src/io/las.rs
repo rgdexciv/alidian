@@ -300,7 +300,7 @@ pub fn open(reader: Box<dyn ReadSeek>) -> Result<Box<dyn PointSource>, IoError> 
             bounds = None;
         }
     }
-    let info = SourceInfo { count: Some(total), bounds, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings, crs };
+    let info = SourceInfo { count: Some(total), bounds, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings, crs, layout: None };
     Ok(Box::new(LasSource { records, points_at: h.points_at, record_len: h.record_len, decoder, total, next: 0, bad: 0, info, scratch }))
 }
 

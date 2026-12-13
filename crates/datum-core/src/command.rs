@@ -136,6 +136,8 @@ static COMMANDS: &[Spec] = &[
     spec("palette.move", "Move in the command list", "App", &[], false),
     spec("palette.run", "Run the chosen command", "App", &[], false),
     spec("job.dismiss", "Dismiss a finished file", "App", &[], false),
+    spec("job.column", "Choose what a text file's column holds", "App", &[], false),
+    spec("job.reread", "Read a text file again with the columns chosen", "App", &[], false),
     spec("keys.bind", "Give a command a key", "Keys", &[], false),
     spec("keys.unbind", "Take a key from a command", "Keys", &[], false),
     spec("keys.reset", "Reset keys to the defaults", "Keys", &[], false),
@@ -419,6 +421,15 @@ impl Session {
                 if let Some(chosen) = chosen {
                     return self.run(chosen, &Value::Null);
                 }
+            }
+            "job.column" => {
+                let job = whole(args, "id")?;
+                let column = whole(args, "column")?;
+                self.job_column(u32::try_from(job).unwrap_or(u32::MAX), usize::try_from(column).unwrap_or(usize::MAX), text(args, "role")?)?;
+            }
+            "job.reread" => {
+                let job = whole(args, "id")?;
+                self.job_reread(u32::try_from(job).unwrap_or(u32::MAX))?;
             }
             "job.dismiss" => {
                 let job = whole(args, "id")?;

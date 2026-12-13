@@ -10,7 +10,7 @@ use crate::jsfile::JsFile;
 use crate::opfs::OpfsFile;
 use datum_core::cloud::Points;
 use datum_core::export::{self, Job};
-use datum_core::io::{self, OpenOpts, PointSource, Vlr};
+use datum_core::io::{self, OpenOpts, PointSource, TextLayout, Vlr, XyzColumns};
 use datum_core::octree::{self, build_out_of_core, node_key, BuildOpts, Built, ChunkStore, LogStore, Octree, BUCKET_LIMIT};
 use datum_core::scene;
 use std::io::{Read, Seek, SeekFrom};
@@ -44,6 +44,9 @@ pub struct Importer {
     note: String,
     /// The source's coordinate-system records, written back into LAS exports.
     crs: Vec<Vlr>,
+    /// How a text file's columns were read, and the roles asked for, if any.
+    layout: Option<TextLayout>,
+    roles: Option<Vec<String>>,
 }
 
 fn fail(message: impl std::fmt::Display) -> JsValue {
@@ -59,13 +62,13 @@ fn info_json(format: &str, points: u64, warnings: &[String], crs: &[Vlr]) -> Str
 impl Importer {
     #[wasm_bindgen(constructor)]
     pub fn new(file: web_sys::File) -> Importer {
-        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new() }
+        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new(), layout: None, roles: None }
     }
 
     /// Open the file and decide how to index it: `true` when it has more
     /// points than `large_above` (or than fit in memory) and must be indexed
     /// in parts.
-    pub fn prepare(&mut self, large_above: f64) -> Result<bool, JsValue> {
+    pub fn prepare(&mut self, large_above: f64, columns: Option<Vec<String>>) -> Result<bool, JsValue> {
         let name = self.file.name();
         let mut file = JsFile::new(self.file.clone()).map_err(|e| fail(format!("The file could not be read: {e}.")))?;
         let mut head = [0u8; 512];
@@ -73,7 +76,13 @@ impl Importer {
         file.seek(SeekFrom::Start(0)).map_err(fail)?;
         let format = io::sniff(&head[..got], &name).ok_or_else(|| fail("This kind of file is not supported. Datum opens LAS, LAZ, PLY, PCD, E57 and text point files (XYZ, TXT, CSV, PTS)."))?;
         self.format = format.name();
-        let source = io::open(Box::new(file), format, &OpenOpts::default()).map_err(fail)?;
+        let xyz_columns = match &columns {
+            Some(roles) => Some(XyzColumns::from_roles(roles).map_err(fail)?),
+            None => None,
+        };
+        self.roles = columns;
+        let source = io::open(Box::new(file), format, &OpenOpts { xyz_columns }).map_err(fail)?;
+        self.layout = source.info().layout.clone();
         let count = source.info().count.unwrap_or((self.file.size().max(0.0) / TEXT_BYTES_PER_POINT) as u64);
         self.large_above = if large_above.is_finite() && large_above >= 1.0 { large_above as u64 } else { u64::MAX };
         self.source = Some(source);
@@ -84,7 +93,8 @@ impl Importer {
     /// was last changed, so a changed file is indexed again.
     pub fn cache_name(&self) -> String {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        let key = format!("{}|{}|{}", self.file.name(), self.file.size(), self.file.last_modified());
+        // Columns chosen by hand make a different index of the same file.
+        let key = format!("{}|{}|{}|{}", self.file.name(), self.file.size(), self.file.last_modified(), self.roles.as_ref().map(|r| r.join(",")).unwrap_or_default());
         for byte in key.bytes() {
             hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
         }
@@ -149,7 +159,7 @@ impl Importer {
     /// from 0 to 1. Returns the tree as bytes for `Engine.scene_open`.
     pub fn run(&mut self, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
         if self.source.is_none() {
-            self.prepare(f64::INFINITY)?;
+            self.prepare(f64::INFINITY, None)?;
         }
         let mut source = self.source.take().ok_or_else(|| fail("The file was not opened first."))?;
         if let Some(count) = source.info().count.filter(|n| *n > MAX_POINTS) {
@@ -236,6 +246,11 @@ impl Importer {
     /// What is said beside a finished export of the given kind.
     pub fn export_note(&self, format: &str) -> String {
         export::format_named(format).map_or("saved", export::note).to_string()
+    }
+
+    /// How a text file's columns were read, as JSON for `Engine.job_layout`; none for other files.
+    pub fn layout(&self) -> Option<String> {
+        self.layout.as_ref().and_then(|l| serde_json::to_string(l).ok())
     }
 
     /// How the file was indexed, said beside it when it is ready.

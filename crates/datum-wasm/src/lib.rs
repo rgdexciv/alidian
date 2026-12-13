@@ -473,6 +473,18 @@ impl Engine {
         self.session.frame_failed(index as usize);
     }
 
+    /// How a text file's columns were read (JSON from `Importer.layout`).
+    pub fn job_layout(&mut self, job: u32, layout: &str) {
+        if let Ok(layout) = serde_json::from_str(layout) {
+            self.session.job_layout(job, layout);
+        }
+    }
+
+    /// Files to read again with chosen columns, as JSON `[[job, [roles...]], ...]`.
+    pub fn take_rereads(&mut self) -> String {
+        serde_json::to_string(&self.session.take_rereads()).unwrap_or_else(|_| "[]".into())
+    }
+
     /// Put a message on the status line, for what only the page did.
     pub fn say(&mut self, text: &str) {
         self.session.say(text);

@@ -42,6 +42,10 @@ pub(crate) trait RowReader {
     fn shortfall(&self) -> Option<(u64, u64)> {
         None
     }
+    /// How the columns were read, for files whose columns can be chosen.
+    fn layout(&self) -> Option<super::TextLayout> {
+        None
+    }
 }
 
 /// How stored values map onto bytes and 16-bit intensity.
@@ -135,7 +139,7 @@ impl<R: RowReader> Rows<R> {
             attrs.insert(Attrs::CLASS);
         }
         let kept_warnings = warnings.len();
-        let info = SourceInfo { count: shape.count, bounds: None, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings, crs: Vec::new() };
+        let info = SourceInfo { count: shape.count, bounds: None, attrs, anchor: anchor.unwrap_or([0.0; 3]), warnings, crs: Vec::new(), layout: inner.layout() };
         Ok(Rows { inner, shape, rgb, intensity, info, row: 0, bad: 0, done: false, kept_warnings })
     }
 

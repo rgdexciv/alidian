@@ -52,6 +52,9 @@ pub struct Job {
     pub note: String,
     /// The scene the file became, while it is open.
     pub scene: Option<u32>,
+    /// How a text file's columns were read, and the roles chosen for the next reading.
+    pub layout: Option<crate::io::TextLayout>,
+    pub columns: Vec<String>,
 }
 
 /// How well a command matches a search, or `None` when it does not. Every
@@ -216,7 +219,7 @@ impl Session {
     /// A file has started to be read. Returns the job's id.
     pub fn job_begin(&mut self, name: &str) -> u32 {
         self.next_job += 1;
-        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new(), note: String::new(), scene: None });
+        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new(), note: String::new(), scene: None, layout: None, columns: Vec::new() });
         self.touch("jobs");
         // Whoever opens a file wants to see it being read.
         self.dock.show("files");
@@ -247,6 +250,52 @@ impl Session {
             job.warnings = warnings;
             self.touch("jobs");
         }
+    }
+
+    /// How a text file's columns were read; its card then lets them be changed.
+    pub fn job_layout(&mut self, id: u32, layout: crate::io::TextLayout) {
+        if let Some(job) = self.job_mut(id) {
+            job.columns = layout.roles.clone();
+            job.layout = Some(layout);
+            self.touch("jobs");
+        }
+    }
+
+    /// Files to read again, each with the roles chosen for its columns.
+    pub fn take_rereads(&mut self) -> Vec<(u32, Vec<String>)> {
+        std::mem::take(&mut self.rereads)
+    }
+
+    /// Choose what a column of a text file holds, for its next reading.
+    pub(crate) fn job_column(&mut self, id: u32, column: usize, role: &str) -> Result<(), String> {
+        if !crate::io::COLUMN_ROLES.contains(&role) {
+            return Err(format!("\"{role}\" is not something a column can hold."));
+        }
+        let job = self.job_mut(id).ok_or("That file is no longer listed.")?;
+        let slot = job.columns.get_mut(column).ok_or("That file has no such column.")?;
+        *slot = role.to_string();
+        self.touch("jobs");
+        Ok(())
+    }
+
+    /// Read a text file again with the columns chosen. The reading it had is closed first.
+    pub(crate) fn job_reread(&mut self, id: u32) -> Result<(), String> {
+        let job = self.jobs.iter().find(|j| j.id == id).ok_or("That file is no longer listed.")?;
+        crate::io::XyzColumns::from_roles(&job.columns)?;
+        let (roles, scene) = (job.columns.clone(), job.scene);
+        if let Some(job) = self.job_mut(id) {
+            job.scene = None;
+            job.state = JobState::Reading;
+            job.progress = 0.0;
+            job.note.clear();
+            job.warnings.clear();
+        }
+        if let Some(scene) = scene {
+            self.scene_close(scene);
+        }
+        self.rereads.push((id, roles));
+        self.touch("jobs");
+        Ok(())
     }
 
     /// Say something about a finished file beside it.

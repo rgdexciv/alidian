@@ -161,6 +161,8 @@ pub struct Session {
     failed_said: HashSet<u32>,
     /// Scenes closed since the page last asked, so it can let their readers go.
     closed: Vec<u32>,
+    /// Text files to read again with chosen columns.
+    pub(crate) rereads: Vec<(u32, Vec<String>)>,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -237,6 +239,7 @@ impl Session {
             failed: HashMap::new(),
             failed_said: HashSet::new(),
             closed: Vec::new(),
+            rereads: Vec::new(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }

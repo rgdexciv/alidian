@@ -13,27 +13,33 @@ export class Bridge {
   private recordingShown = false;
   private frames = new Map<number, number>();
   /** Files waiting their turn: a few are read at a time, so memory is not all taken at once. */
-  private queue: File[] = [];
+  private queue: Array<{ file: File; job?: number; columns?: string[] }> = [];
+  /** Each job's file, so a text file can be read again with other columns. */
+  private files = new Map<number, File>();
   private disposed = false;
 
   constructor(private engine: Engine) {}
 
-  open(file: File) {
+  open(file: File, job?: number, columns?: string[]) {
     if (this.reading.size >= 2) {
-      this.queue.push(file);
+      this.queue.push({ file, job, columns });
       return;
     }
-    this.read(file);
+    this.read(file, job, columns);
   }
 
   /** Start the next file waiting, if there is room. */
   private next() {
-    while (this.reading.size < 2 && this.queue.length > 0) this.read(this.queue.shift()!);
+    while (this.reading.size < 2 && this.queue.length > 0) {
+      const next = this.queue.shift()!;
+      this.read(next.file, next.job, next.columns);
+    }
   }
 
-  private read(file: File) {
+  private read(file: File, again?: number, columns?: string[]) {
     const engine = this.engine;
-    const job = engine.job_begin(file.name);
+    const job = again ?? engine.job_begin(file.name);
+    this.files.set(job, file);
     const worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
     this.reading.add(worker);
     let scene = -1;
@@ -55,6 +61,7 @@ export class Bridge {
           try {
             scene = engine.job_ready(job, file.name, message.tree, message.points, message.format, message.warnings);
             if (message.note) engine.job_note(job, message.note);
+            if (message.layout) engine.job_layout(job, message.layout);
           } catch {
             // The engine recorded why on the job.
             this.reading.delete(worker);
@@ -103,7 +110,7 @@ export class Bridge {
       }
       stop("Reading stopped unexpectedly. The file may be too large for this device's memory.");
     };
-    worker.postMessage({ type: "open", file, largeAbove: engine.large_above() } satisfies ToWorker);
+    worker.postMessage({ type: "open", file, largeAbove: engine.large_above(), columns } satisfies ToWorker);
   }
 
   /** Open a recording folder (KITTI, nuScenes): `paths` are the files' places in it. */
@@ -190,6 +197,11 @@ export class Bridge {
       this.workers.get(scene)?.terminate();
       this.workers.delete(scene);
       this.frames.delete(scene);
+    }
+    // Text files the engine wants read again, with the columns chosen.
+    for (const [job, roles] of JSON.parse(this.engine.take_rereads()) as Array<[number, string[]]>) {
+      const file = this.files.get(job);
+      if (file) this.open(file, job, roles);
     }
     if (this.recording && this.recordingShown && !this.engine.recording_active()) {
       this.recording.terminate();

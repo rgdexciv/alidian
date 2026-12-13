@@ -113,6 +113,20 @@ pub struct Vlr {
     pub data: Vec<u8>,
 }
 
+/// How a text file's columns were read: a name for each (from its header,
+/// or "Column 1" ...), the first row's values, and what each column was taken
+/// to hold ("x", "y", "z", "intensity", "red", "green", "blue", "class" or
+/// "skip").
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TextLayout {
+    pub names: Vec<String>,
+    pub sample: Vec<String>,
+    pub roles: Vec<String>,
+}
+
+/// What a column of a text file can hold.
+pub const COLUMN_ROLES: [&str; 9] = ["x", "y", "z", "intensity", "red", "green", "blue", "class", "skip"];
+
 /// What a source knows about itself. `warnings` can grow while reading.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceInfo {
@@ -126,6 +140,8 @@ pub struct SourceInfo {
     pub warnings: Vec<String>,
     /// The records that say which coordinate system the cloud is in.
     pub crs: Vec<Vlr>,
+    /// How a text file's columns were read; `None` for other files.
+    pub layout: Option<TextLayout>,
 }
 
 pub trait PointSource {

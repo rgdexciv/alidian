@@ -348,6 +348,24 @@ impl Session {
             for warning in &job.warnings {
                 items.push(Widget::Text { text: warning.clone(), tone: "warn", testid: "warning" });
             }
+            if let (JobState::Ready, Some(layout)) = (job.state, &job.layout) {
+                items.push(text("What each column holds:", "dim"));
+                for (i, name) in layout.names.iter().enumerate() {
+                    let sample = layout.sample.get(i).map(String::as_str).unwrap_or("");
+                    items.push(row(
+                        &format!("{name} ({sample})"),
+                        vec![Widget::Select {
+                            label: format!("{name} ({sample})"),
+                            value: job.columns.get(i).cloned().unwrap_or_else(|| "skip".into()),
+                            options: crate::io::COLUMN_ROLES.iter().map(|r| r.to_string()).collect(),
+                            run: with("job.column", json!({ "id": job.id, "column": i }), "role"),
+                        }],
+                    ));
+                }
+                if job.columns != layout.roles {
+                    items.push(Widget::Button { label: "Read again".into(), title: format!("Read {} again with these columns", job.name), pressed: None, disabled: false, primary: true, run: run("job.reread", json!({ "id": job.id })) });
+                }
+            }
             if job.state != JobState::Reading {
                 let mut actions = Vec::new();
                 if let Some(scene) = job.scene.filter(|s| self.scene(*s).is_some()) {
