@@ -25,7 +25,7 @@ export type FromWorker =
   | { type: "frame-error"; index: number; message: string }
   | { type: "frame-node-error"; index: number; id: number; message: string }
   | { type: "analyse-progress"; job: number; value: number }
-  | { type: "analysed"; job: number; outcome: string }
+  | { type: "analysed"; job: number; outcome: string; tree?: Uint8Array }
   | { type: "analyse-error"; job: number; message: string }
   | { type: "error"; message: string };
 
@@ -60,6 +60,27 @@ async function indexLarge(importer: Importer, progress: (value: number) => void)
   } finally {
     await root.removeEntry(`${name}.tmp`).catch(() => {});
     await keepNewest(root, 3);
+  }
+}
+
+/**
+ * A large cloud moved: its index is built again into a storage file of its
+ * own, leaving the file's kept index for the next visit. The index the move
+ * replaced is removed when it was one of these.
+ */
+async function moveLarge(importer: Importer, base: string, spec: string, progress: (value: number) => void): Promise<string> {
+  const root = await navigator.storage.getDirectory();
+  const open = async (file: string) => (await root.getFileHandle(file, { create: true }) as unknown as SyncOpen).createSyncAccessHandle({ mode: "readwrite-unsafe" });
+  try {
+    const outcome = importer.analyse_large(spec, await open(`${base}.tmp`), await open(`${base}.datum`), progress);
+    const before = importer.moved_before();
+    if (before) await root.removeEntry(`${before}.datum`).catch(() => {});
+    return outcome;
+  } catch (reason) {
+    await root.removeEntry(`${base}.datum`).catch(() => {});
+    throw reason;
+  } finally {
+    await root.removeEntry(`${base}.tmp`).catch(() => {});
   }
 }
 
@@ -118,8 +139,12 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
       if (!importer) throw new Error("No file is open.");
       const job = message.job;
       try {
-        const outcome = importer.analyse(message.spec, (value: number) => send({ type: "analyse-progress", job, value }));
-        send({ type: "analysed", job, outcome });
+        const progress = (value: number) => send({ type: "analyse-progress", job, value });
+        // A large cloud is moved into storage files of its own; Rust names them.
+        const files = importer.files_for(message.spec);
+        const outcome = files ? await moveLarge(importer, files, message.spec, progress) : importer.analyse(message.spec, progress);
+        const tree = importer.take_moved();
+        send({ type: "analysed", job, outcome, tree }, tree ? [tree.buffer] : []);
       } catch (reason) {
         send({ type: "analyse-error", job, message: reason instanceof Error ? reason.message : String(reason) });
       }

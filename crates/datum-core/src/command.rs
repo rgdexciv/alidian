@@ -173,6 +173,8 @@ static COMMANDS: &[Spec] = &[
     spec("layout.show_review", "Show the Review panel", "Layout", &[], true),
     spec("layout.show_metrics", "Show the Metrics panel", "Layout", &[], true),
     spec("analysis.run", "Run an analysis over a whole cloud", "Survey", &[], false),
+    spec("analysis.register", "Register one cloud onto another", "Survey", &[], false),
+    spec("analysis.apply", "Apply a result's move to its cloud", "Survey", &[], false),
     spec("view.hide_noise", "Hide or show points classed as noise", "View", &[], true),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),

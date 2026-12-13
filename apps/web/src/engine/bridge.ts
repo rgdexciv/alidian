@@ -119,7 +119,7 @@ export class Bridge {
           engine.job_fail(message.job, message.message);
           break;
         case "analysed":
-          engine.analysis_done(message.job, message.outcome);
+          engine.analysis_done(message.job, message.outcome, message.tree);
           break;
         case "analyse-error":
           engine.analysis_failed(message.job, message.message);

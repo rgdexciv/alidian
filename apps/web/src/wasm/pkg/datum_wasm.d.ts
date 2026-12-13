@@ -5,9 +5,10 @@ export class Engine {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * An analysis came back from its worker; a reply that cannot be read is said.
+     * An analysis came back from its worker, with the cloud's index when a
+     * move built it again; a reply that cannot be read is said.
      */
-    analysis_done(job: number, outcome: string): void;
+    analysis_done(job: number, outcome: string, tree?: Uint8Array | number[] | null): void;
     /**
      * An analysis could not be done in its worker.
      */
@@ -244,12 +245,13 @@ export class Engine {
 export class Importer {
     free(): void;
     [Symbol.dispose](): void;
-    /**
-     * Run an analysis (a `Job` as JSON) over every point of the cloud and
-     * write the point changes it makes into the cloud, keeping what they
-     * replace for undoing. The outcome comes back as JSON.
-     */
     analyse(spec: string, on_progress: Function): string;
+    /**
+     * Move a large cloud: every point read part by part from its index,
+     * moved, and indexed again in parts into `out` (`scratch` for sorting).
+     * The file's kept index stays as it was, for the next visit.
+     */
+    analyse_large(spec: string, scratch: FileSystemSyncAccessHandle, out: FileSystemSyncAccessHandle, on_progress: Function): string;
     /**
      * The name this file's index is kept under: its name, size and when it
      * was last changed, so a changed file is indexed again.
@@ -265,11 +267,25 @@ export class Importer {
      * What is said beside a finished export of the given kind.
      */
     export_note(format: string): string;
+    /**
+     * Run an analysis (a `Job` as JSON) over every point of the cloud and
+     * write the point changes it makes into the cloud, keeping what they
+     * replace for undoing. The outcome comes back as JSON.
+     * For a job that builds a large cloud's index again (a move), the name
+     * of the storage files the page must hand to `analyse_large`, without
+     * their ending; none for every other job.
+     */
+    files_for(spec: string): string | undefined;
     format(): string;
     /**
      * How a text file's columns were read, as JSON for `Engine.job_layout`; none for other files.
      */
     layout(): string | undefined;
+    /**
+     * The storage file of the large cloud's index before the last move, for
+     * the page to remove; none when that was the kept index of the file.
+     */
+    moved_before(): string | undefined;
     constructor(file: File);
     /**
      * The points of one node, as bytes for `Engine.node_load`.
@@ -303,6 +319,10 @@ export class Importer {
      * to `open_cached`, sealed so the next visit opens it at once.
      */
     run_large(scratch: FileSystemSyncAccessHandle, on_progress: Function): Uint8Array;
+    /**
+     * The index the last move built, once.
+     */
+    take_moved(): Uint8Array | undefined;
     /**
      * What the reader had to say about the file.
      */
@@ -340,7 +360,7 @@ export interface InitOutput {
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_importer_free: (a: number, b: number) => void;
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
-    readonly engine_analysis_done: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;
     readonly engine_bench_draw: (a: number, b: number) => void;
     readonly engine_bench_fill: (a: number, b: number) => [number, number];
@@ -403,11 +423,14 @@ export interface InitOutput {
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly importer_analyse: (a: number, b: number, c: number, d: any) => [number, number, number, number];
+    readonly importer_analyse_large: (a: number, b: number, c: number, d: any, e: any, f: any) => [number, number, number, number];
     readonly importer_cache_name: (a: number) => [number, number];
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
+    readonly importer_files_for: (a: number, b: number, c: number) => [number, number];
     readonly importer_format: (a: number) => [number, number];
     readonly importer_layout: (a: number) => [number, number];
+    readonly importer_moved_before: (a: number) => [number, number];
     readonly importer_new: (a: any) => number;
     readonly importer_node: (a: number, b: number) => [number, number, number];
     readonly importer_note: (a: number) => [number, number];
@@ -416,6 +439,7 @@ export interface InitOutput {
     readonly importer_prepare: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly importer_run: (a: number, b: any) => [number, number, number];
     readonly importer_run_large: (a: number, b: any, c: any) => [number, number, number];
+    readonly importer_take_moved: (a: number) => any;
     readonly importer_warnings: (a: number) => [number, number];
     readonly sequencer_frame: (a: number, b: number) => [number, number, number];
     readonly sequencer_info: (a: number) => [number, number];

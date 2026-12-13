@@ -654,6 +654,28 @@ impl Session {
     }
 
     /// Parts of a scene whose points changed are dropped, so they are read again.
+    /// Put a new index in place of a cloud's (the cloud was moved): every
+    /// part is read again; the cloud keeps its name and its place in the list.
+    pub(crate) fn scene_replace(&mut self, scene: u32, tree: Octree) -> Result<(), String> {
+        let nodes: Vec<u32> = match self.scenes.get(scene as usize) {
+            Some(Some(s)) => s.loaded.keys().copied().collect(),
+            _ => return Err("the cloud is no longer open.".into()),
+        };
+        self.drop_parts(scene, &nodes);
+        let origin = self.origin.unwrap_or(tree.origin);
+        let Some(Some(s)) = self.scenes.get_mut(scene as usize) else {
+            return Err("the cloud is no longer open.".into());
+        };
+        s.shift = [0, 1, 2].map(|k| (tree.origin[k] - origin[k]) as f32);
+        s.tree = tree;
+        s.pending.clear();
+        s.selected.clear();
+        self.candidates.retain(|(sc, _)| *sc != scene);
+        self.failed.retain(|k, _| split_key(*k).0 != scene);
+        self.touch_all(&["scene", "look"]);
+        Ok(())
+    }
+
     pub(crate) fn drop_parts(&mut self, scene: u32, nodes: &[u32]) {
         let Some(Some(s)) = self.scenes.get_mut(scene as usize) else {
             return;

@@ -523,9 +523,18 @@ impl Engine {
         serde_json::to_string(&self.session.take_analyses()).unwrap_or_else(|_| "[]".into())
     }
 
-    /// An analysis came back from its worker; a reply that cannot be read is said.
-    pub fn analysis_done(&mut self, job: u32, outcome: &str) {
-        if let Err(why) = self.session.analysis_done(job, outcome) {
+    /// An analysis came back from its worker, with the cloud's index when a
+    /// move built it again; a reply that cannot be read is said.
+    pub fn analysis_done(&mut self, job: u32, outcome: &str, tree: Option<Vec<u8>>) {
+        let tree = match tree.map(|bytes| scene::tree_from_bytes(&bytes)) {
+            Some(Err(e)) => {
+                self.session.analysis_failed(job, &format!("the moved cloud's index could not be read: {e}"));
+                return;
+            }
+            Some(Ok(t)) => Some(t),
+            None => None,
+        };
+        if let Err(why) = self.session.analysis_done_with(job, outcome, tree) {
             self.session.analysis_failed(job, &why);
         }
     }

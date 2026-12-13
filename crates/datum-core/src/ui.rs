@@ -361,11 +361,16 @@ impl Session {
                     .map(|(id, scene)| {
                         let attrs = scene.tree.attrs;
                         let size = [0, 1, 2].map(|k| scene.tree.max[k] - scene.tree.min[k]);
+                        let t = &scene.tree;
+                        // Where the cloud lies in the world (empty clouds have no place).
+                        let (low, high) = if t.total > 0 { (json!([0, 1, 2].map(|k| t.origin[k] + f64::from(t.min[k]))), json!([0, 1, 2].map(|k| t.origin[k] + f64::from(t.max[k])))) } else { (Value::Null, Value::Null) };
                         json!({
                             "id": id,
                             "name": scene.name,
                             "points": scene.tree.total,
                             "size": size,
+                            "low": low,
+                            "high": high,
                             "attrs": {
                                 "rgb": attrs.contains(Attrs::RGB),
                                 "intensity": attrs.contains(Attrs::INTENSITY),

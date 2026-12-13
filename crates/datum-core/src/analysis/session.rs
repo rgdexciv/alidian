@@ -3,6 +3,7 @@
 //! points changed are read again.
 
 use super::{Job, Outcome, Table};
+use crate::octree::Octree;
 use crate::session::Session;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -23,6 +24,19 @@ pub struct AnalysisResult {
     pub undo: Option<u32>,
     pub tables: Vec<Table>,
     pub transform: Option<[f64; 16]>,
+    /// Its move was applied to the cloud.
+    pub applied: bool,
+}
+
+/// What follows when an analysis comes back.
+#[derive(Clone, Debug)]
+enum Follow {
+    /// A sample for a registration: register `moving` onto it next.
+    Register { moving: u32, voxel: f64 },
+    /// A registration onto the cloud named.
+    Onto { fixed: String },
+    /// A move applying a result's.
+    Apply { result: u32 },
 }
 
 /// The analyses waiting, running and done.
@@ -33,6 +47,7 @@ pub struct Analyses {
     queue: Vec<(u32, u32, String)>,
     /// Handed to a worker: job number to its scene and job.
     running: BTreeMap<u32, (u32, Job)>,
+    follow: BTreeMap<u32, Follow>,
     pub results: Vec<AnalysisResult>,
 }
 
@@ -48,19 +63,74 @@ impl Session {
         self.scenes().map(|(id, _)| id).find(|id| !frames.contains(id)).ok_or_else(|| "Open a cloud to analyse: a file, not a recording's frames.".into())
     }
 
+    /// A cloud named by a number in `args`, open and not a recording's frame.
+    fn analysis_cloud(&self, args: &Value, key: &str) -> Result<u32, String> {
+        let scene = args.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or_else(|| format!("This needs the \"{key}\" cloud."))?;
+        self.scene(scene).ok_or("There is no such cloud.")?;
+        if self.recording.as_ref().is_some_and(|r| r.open.values().any(|id| *id == scene)) {
+            return Err("A recording's frame is not analysed: open the file itself.".into());
+        }
+        Ok(scene)
+    }
+
+    /// Hand a job to a cloud's worker; one at a time per cloud.
+    fn analysis_queue(&mut self, scene: u32, job: Job) -> Result<u32, String> {
+        if let Some((_, (_, busy))) = self.analyses.running.iter().find(|(_, (s, _))| *s == scene) {
+            let name = self.scene(scene).map(|s| s.name.clone()).unwrap_or_default();
+            return Err(format!("{name} is busy with {}: wait for it to finish.", busy.title()));
+        }
+        let spec = serde_json::to_string(&job).map_err(|e| e.to_string())?;
+        let a = &mut self.analyses;
+        a.next = a.next.wrapping_add(1).max(1);
+        let number = a.next;
+        a.queue.push((number, scene, spec));
+        a.running.insert(number, (scene, job));
+        Ok(number)
+    }
+
     pub(crate) fn analysis_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
+        let name_of = |s: &Session, scene: u32| s.scene(scene).map(|c| c.name.clone()).unwrap_or_default();
         let result = match id {
             "analysis.run" => (|| {
                 let job: Job = args.get("job").cloned().map(serde_json::from_value).transpose().map_err(|_| "There is no such analysis.".to_string())?.ok_or("This needs the \"job\" to run.")?;
+                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. }) {
+                    return Err(format!("{} is run from its own tool.", job.title()));
+                }
                 let scene = self.analysis_scene(args)?;
-                let spec = serde_json::to_string(&job).map_err(|e| e.to_string())?;
-                let a = &mut self.analyses;
-                a.next = a.next.wrapping_add(1).max(1);
-                let number = a.next;
-                a.queue.push((number, scene, spec));
-                a.running.insert(number, (scene, job.clone()));
-                let name = self.scene(scene).map(|s| s.name.clone()).unwrap_or_default();
-                self.say(&format!("{} on {name}: working.", job.title()));
+                let title = job.title();
+                self.analysis_queue(scene, job)?;
+                self.say(&format!("{title} on {}: working.", name_of(self, scene)));
+                Ok(())
+            })(),
+            "analysis.register" => (|| {
+                let moving = self.analysis_cloud(args, "moving")?;
+                let fixed = self.analysis_cloud(args, "fixed")?;
+                if moving == fixed {
+                    return Err("Registration moves one cloud onto another: pick two different clouds.".into());
+                }
+                if let Some((_, (_, busy))) = self.analyses.running.iter().find(|(_, (s, _))| *s == moving) {
+                    return Err(format!("{} is busy with {}: wait for it to finish.", name_of(self, moving), busy.title()));
+                }
+                let voxel = args.get("voxel").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.5).clamp(0.01, 100.0);
+                let number = self.analysis_queue(fixed, Job::Sample { voxel, most: super::register::MOST_SAMPLE })?;
+                self.analyses.follow.insert(number, Follow::Register { moving, voxel });
+                self.say(&format!("Registering {} onto {}: sampling {}.", name_of(self, moving), name_of(self, fixed), name_of(self, fixed)));
+                Ok(())
+            })(),
+            "analysis.apply" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to apply.")?;
+                let found = self.analyses.results.iter().find(|r| u64::from(r.id) == id).cloned().ok_or("There is no such result.")?;
+                let transform = found.transform.filter(|_| !found.failed).ok_or("That result has no move to apply.")?;
+                if found.applied {
+                    return Err("That move was applied already.".into());
+                }
+                if self.scene(found.scene).is_none() {
+                    return Err(format!("{} is no longer open.", found.cloud));
+                }
+                super::register::check_move(&transform)?;
+                let number = self.analysis_queue(found.scene, Job::Move { transform })?;
+                self.analyses.follow.insert(number, Follow::Apply { result: found.id });
+                self.say(&format!("Moving {}: building its index again.", found.cloud));
                 Ok(())
             })(),
             _ => return None,
@@ -77,15 +147,67 @@ impl Session {
         std::mem::take(&mut self.analyses.queue)
     }
 
-    fn analysis_result(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>) -> Result<(), String> {
+    fn analysis_result(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>, tree: Option<Octree>) -> Result<(), String> {
         let (scene, spec) = self.analyses.running.remove(&job).ok_or("That analysis is not running.")?;
+        let follow = self.analyses.follow.remove(&job);
         let cloud = self.scene(scene).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
-        let title = spec.title();
         let outcome = outcome.unwrap_or_default();
+        let mut failure = failure.map(str::to_string);
+        // A sample is the first half of a registration: the second runs on the moving cloud.
+        if let Some(Follow::Register { moving, voxel }) = follow {
+            let moving_name = self.scene(moving).map(|s| s.name.clone());
+            let next = match (&failure, moving_name) {
+                (Some(why), _) => Err(format!("sampling {cloud} failed: {why}")),
+                (None, None) => Err("the cloud to move was closed.".into()),
+                (None, Some(_)) if outcome.points.is_empty() => Err(format!("{cloud} gave no points.")),
+                (None, Some(_)) => self.analysis_queue(moving, Job::Register { fixed: outcome.points, voxel }),
+            };
+            match next {
+                Ok(number) => {
+                    self.analyses.follow.insert(number, Follow::Onto { fixed: cloud.clone() });
+                    let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_default();
+                    self.say(&format!("Registering {name} onto {cloud}: fitting."));
+                    self.touch("analysis");
+                }
+                Err(why) => {
+                    let id = self.analyses.results.len() as u32 + 1;
+                    let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
+                    let message = format!("Registration failed: {why}");
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false });
+                    self.say(&message);
+                    self.touch_all(&["analysis", "status"]);
+                }
+            }
+            return Ok(());
+        }
+        // A move puts the cloud's new index in place of the old.
+        let mut note = String::new();
+        if let Some(Follow::Apply { result }) = follow {
+            if failure.is_none() {
+                match tree.map(|t| self.scene_replace(scene, t)) {
+                    Some(Ok(())) => {
+                        for r in self.analyses.results.iter_mut().filter(|r| r.scene == scene) {
+                            // The worker's kept changes name the old index's parts.
+                            r.undo = None;
+                            if r.id == result {
+                                r.applied = true;
+                            }
+                        }
+                        note = " Drawings, measurements and clip boxes stay where they were.".into();
+                    }
+                    Some(Err(why)) => failure = Some(why),
+                    None => failure = Some("the moved cloud did not come back from its worker.".into()),
+                }
+            }
+        }
+        let title = spec.title();
         let failed = failure.is_some();
-        let message = failure.map_or_else(|| outcome.message.clone(), |why| format!("{title} failed: {why}"));
+        let mut message = failure.as_deref().map_or_else(|| format!("{}{note}", outcome.message), |why| format!("{title} failed: {why}"));
+        if let (Some(Follow::Onto { fixed }), false) = (&follow, failed) {
+            message = format!("{cloud} onto {fixed}: {message}");
+        }
         let id = self.analyses.results.len() as u32 + 1;
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec, title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform, applied: false });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
@@ -99,13 +221,18 @@ impl Session {
 
     /// An analysis came back from its worker (the outcome as JSON).
     pub fn analysis_done(&mut self, job: u32, outcome: &str) -> Result<(), String> {
+        self.analysis_done_with(job, outcome, None)
+    }
+
+    /// An analysis came back with the cloud's index built again (a move).
+    pub fn analysis_done_with(&mut self, job: u32, outcome: &str, tree: Option<Octree>) -> Result<(), String> {
         let outcome: Outcome = serde_json::from_str(outcome).map_err(|e| format!("The analysis gave an answer that could not be read: {e}"))?;
-        self.analysis_result(job, Some(outcome), None)
+        self.analysis_result(job, Some(outcome), None, tree)
     }
 
     /// An analysis could not be done; why is said.
     pub fn analysis_failed(&mut self, job: u32, why: &str) {
-        let _ = self.analysis_result(job, None, Some(why));
+        let _ = self.analysis_result(job, None, Some(why), None);
     }
 
     pub(crate) fn analysis_snapshot(&self) -> Value {

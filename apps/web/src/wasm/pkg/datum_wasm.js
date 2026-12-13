@@ -12,15 +12,26 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
-     * An analysis came back from its worker; a reply that cannot be read is said.
+     * An analysis came back from its worker, with the cloud's index when a
+     * move built it again; a reply that cannot be read is said.
      * @param {number} job
      * @param {string} outcome
+     * @param {Uint8Array | number[] | null} [tree]
      */
-    analysis_done(job, outcome) {
-        const val2 = +job;
-        const ptr0 = passStringToWasm0(outcome, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        wasm.engine_analysis_done(this.__wbg_ptr, val2, ptr0, len0);
+    analysis_done(job, outcome, tree) {
+        const val3 = +job;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(outcome, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(tree) ? 0 : passArray8ToWasm0(tree, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        wasm.engine_analysis_done(this.__wbg_ptr, val3, ptr0, len0, ptr1, len1);
     }
     /**
      * An analysis could not be done in its worker.
@@ -840,9 +851,6 @@ export class Importer {
         wasm.__wbg_importer_free(ptr, 0);
     }
     /**
-     * Run an analysis (a `Job` as JSON) over every point of the cloud and
-     * write the point changes it makes into the cloud, keeping what they
-     * replace for undoing. The outcome comes back as JSON.
      * @param {string} spec
      * @param {Function} on_progress
      * @returns {string}
@@ -854,6 +862,36 @@ export class Importer {
             const ptr0 = passStringToWasm0(spec, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len0 = WASM_VECTOR_LEN;
             const ret = wasm.importer_analyse(this.__wbg_ptr, ptr0, len0, on_progress);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * Move a large cloud: every point read part by part from its index,
+     * moved, and indexed again in parts into `out` (`scratch` for sorting).
+     * The file's kept index stays as it was, for the next visit.
+     * @param {string} spec
+     * @param {FileSystemSyncAccessHandle} scratch
+     * @param {FileSystemSyncAccessHandle} out
+     * @param {Function} on_progress
+     * @returns {string}
+     */
+    analyse_large(spec, scratch, out, on_progress) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(spec, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.importer_analyse_large(this.__wbg_ptr, ptr0, len0, scratch, out, on_progress);
             var ptr2 = ret[0];
             var len2 = ret[1];
             if (ret[3]) {
@@ -935,6 +973,27 @@ export class Importer {
         }
     }
     /**
+     * Run an analysis (a `Job` as JSON) over every point of the cloud and
+     * write the point changes it makes into the cloud, keeping what they
+     * replace for undoing. The outcome comes back as JSON.
+     * For a job that builds a large cloud's index again (a move), the name
+     * of the storage files the page must hand to `analyse_large`, without
+     * their ending; none for every other job.
+     * @param {string} spec
+     * @returns {string | undefined}
+     */
+    files_for(spec) {
+        const ptr0 = passStringToWasm0(spec, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.importer_files_for(this.__wbg_ptr, ptr0, len0);
+        let v2;
+        if (ret[0] !== 0) {
+            v2 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v2;
+    }
+    /**
      * @returns {string}
      */
     format() {
@@ -955,6 +1014,20 @@ export class Importer {
      */
     layout() {
         const ret = wasm.importer_layout(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
+     * The storage file of the large cloud's index before the last move, for
+     * the page to remove; none when that was the kept index of the file.
+     * @returns {string | undefined}
+     */
+    moved_before() {
+        const ret = wasm.importer_moved_before(this.__wbg_ptr);
         let v1;
         if (ret[0] !== 0) {
             v1 = getStringFromWasm0(ret[0], ret[1]);
@@ -1065,6 +1138,14 @@ export class Importer {
             throw takeFromExternrefTable0(ret[1]);
         }
         return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * The index the last move built, once.
+     * @returns {Uint8Array | undefined}
+     */
+    take_moved() {
+        const ret = wasm.importer_take_moved(this.__wbg_ptr);
+        return ret;
     }
     /**
      * What the reader had to say about the file.

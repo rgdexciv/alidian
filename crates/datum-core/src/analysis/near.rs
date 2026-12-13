@@ -95,6 +95,31 @@ impl Near {
         out
     }
 
+    /// The point nearest `p` within `most`, with its distance: the search
+    /// grows from one voxel, so a near point is found quickly and a far one
+    /// is not looked for past `most`.
+    pub fn nearest_within(&self, p: DVec3, most: f64) -> Option<(usize, f64)> {
+        if self.points.is_empty() || !p.is_finite() || !(most >= 0.0) || !most.is_finite() {
+            return None;
+        }
+        let mut r = self.cell.min(most);
+        loop {
+            let mut best: Option<(usize, f64)> = None;
+            self.around(p, r, |i, d| {
+                if best.is_none_or(|(j, b)| d < b || (d == b && i < j)) {
+                    best = Some((i, d));
+                }
+            });
+            if let Some((i, d)) = best {
+                return Some((i, d.sqrt()));
+            }
+            if r >= most {
+                return None;
+            }
+            r = (r * 2.0).min(most);
+        }
+    }
+
     /// The `k` points nearest `p` with their distances, nearest first.
     pub fn nearest(&self, p: DVec3, k: usize) -> Vec<(usize, f64)> {
         if k == 0 || self.points.is_empty() || !p.is_finite() {

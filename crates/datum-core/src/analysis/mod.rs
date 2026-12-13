@@ -206,6 +206,22 @@ pub enum Job {
     Undo { id: u32 },
     /// Ground by a progressive morphological filter, then vegetation by
     /// height above it and buildings by their flat shapes.
+    /// One point a voxel of the cloud, for another cloud to register onto.
+    Sample {
+        #[serde(default = "half")]
+        voxel: f64,
+        #[serde(default = "most_sample")]
+        most: usize,
+    },
+    /// The move that brings this cloud onto another, whose sample is `fixed`.
+    Register {
+        #[serde(default)]
+        fixed: Vec<[f64; 3]>,
+        #[serde(default = "half")]
+        voxel: f64,
+    },
+    /// Move the cloud: its worker builds its index again (column-major 4x4).
+    Move { transform: [f64; 16] },
     Classify {
         /// The ground grid's cell, in metres.
         #[serde(default = "one")]
@@ -220,6 +236,14 @@ pub enum Job {
         #[serde(default = "three_tenths")]
         tolerance: f64,
     },
+}
+
+fn half() -> f64 {
+    0.5
+}
+
+fn most_sample() -> usize {
+    register::MOST_SAMPLE
 }
 
 fn three_tenths() -> f64 {
@@ -249,6 +273,17 @@ impl Job {
             Job::Denoise { .. } => "Denoise",
             Job::Undo { .. } => "Undo",
             Job::Classify { .. } => "Classify",
+            Job::Sample { .. } => "Sample",
+            Job::Register { .. } => "Registration",
+            Job::Move { .. } => "Move",
+        }
+    }
+
+    /// The job as a result keeps it: without the other cloud's points.
+    pub fn light(&self) -> Job {
+        match self {
+            Job::Register { voxel, .. } => Job::Register { fixed: Vec::new(), voxel: *voxel },
+            other => other.clone(),
         }
     }
 }
@@ -278,6 +313,9 @@ pub struct Outcome {
     pub transform: Option<[f64; 16]>,
     /// The cloud has classes now, where it had none.
     pub classes_added: bool,
+    /// A sample of the cloud's points, for another cloud's registration.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 3]>,
     /// New classes: part, place in the part, class. Applied by the worker, not sent.
     #[serde(skip)]
     pub classes: Vec<(u32, u32, u8)>,
@@ -316,6 +354,9 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Denoise { k, sigma, radius } => denoise::denoise(cloud, *k, *sigma, *radius, progress),
         Job::Undo { .. } => Err("Undoing a change is done by the cloud's worker, which keeps it.".into()),
         Job::Classify { cell, slope, window, tolerance } => classify::classify(cloud, *cell, *slope, *window, *tolerance, progress),
+        Job::Sample { voxel, most } => register::sample_job(cloud, *voxel, *most, progress),
+        Job::Register { fixed, voxel } => register::register(cloud, fixed, *voxel, progress),
+        Job::Move { .. } => Err("Moving a cloud is done by its worker, which builds its index again.".into()),
     }
 }
 
@@ -337,3 +378,4 @@ fn summary(cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Outcome {
 
 pub mod classify;
 pub mod denoise;
+pub mod register;

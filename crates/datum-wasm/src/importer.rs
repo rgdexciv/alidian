@@ -51,6 +51,10 @@ pub struct Importer {
     /// part, place and class before.
     undo: Vec<(u32, Vec<(u32, u32, u8)>)>,
     next_undo: u32,
+    /// The index built again by the last move, for the page to take once.
+    moved: Option<Vec<u8>>,
+    /// Moves made of a large cloud: each one's index has its own storage file.
+    moves: u32,
 }
 
 /// Changes kept for undoing, at most.
@@ -111,7 +115,7 @@ fn info_json(format: &str, points: u64, warnings: &[String], crs: &[Vlr]) -> Str
 impl Importer {
     #[wasm_bindgen(constructor)]
     pub fn new(file: web_sys::File) -> Importer {
-        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new(), layout: None, roles: None, undo: Vec::new(), next_undo: 0 }
+        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new(), layout: None, roles: None, undo: Vec::new(), next_undo: 0, moved: None, moves: 0 }
     }
 
     /// Open the file and decide how to index it: `true` when it has more
@@ -244,12 +248,85 @@ impl Importer {
     /// Run an analysis (a `Job` as JSON) over every point of the cloud and
     /// write the point changes it makes into the cloud, keeping what they
     /// replace for undoing. The outcome comes back as JSON.
+    /// For a job that builds a large cloud's index again (a move), the name
+    /// of the storage files the page must hand to `analyse_large`, without
+    /// their ending; none for every other job.
+    pub fn files_for(&self, spec: &str) -> Option<String> {
+        let job: datum_core::analysis::Job = serde_json::from_str(spec).ok()?;
+        (matches!(job, datum_core::analysis::Job::Move { .. }) && matches!(self.index, Index::Large { .. })).then(|| format!("{}-moved-{}", self.cache_name(), self.moves + 1))
+    }
+
+    /// The storage file of the large cloud's index before the last move, for
+    /// the page to remove; none when that was the kept index of the file.
+    pub fn moved_before(&self) -> Option<String> {
+        (self.moves > 1).then(|| format!("{}-moved-{}", self.cache_name(), self.moves - 1))
+    }
+
+    /// Move a large cloud: every point read part by part from its index,
+    /// moved, and indexed again in parts into `out` (`scratch` for sorting).
+    /// The file's kept index stays as it was, for the next visit.
+    pub fn analyse_large(&mut self, spec: &str, scratch: FileSystemSyncAccessHandle, out: FileSystemSyncAccessHandle, on_progress: &js_sys::Function) -> Result<String, JsValue> {
+        use datum_core::analysis::{register, Job, Outcome};
+        let job: Job = serde_json::from_str(spec).map_err(|e| fail(format!("That analysis could not be read: {e}")))?;
+        let Job::Move { transform } = job else {
+            return Err(fail("Only a move is run in storage files."));
+        };
+        let m = register::check_move(&transform).map_err(fail)?;
+        let Index::Large { store, tree, warnings } = &self.index else {
+            return Err(fail("This cloud is held in memory: it is moved there."));
+        };
+        let mut work = LogStore::create(OpfsFile::new(scratch)).map_err(fail)?;
+        let mut target = LogStore::create(OpfsFile::new(out)).map_err(fail)?;
+        let limit = (self.large_above / 10).clamp(1_000, BUCKET_LIMIT);
+        let mut report = |value: f32| {
+            let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
+        };
+        let mut source = register::MovedSource::new(tree, m, |k| scene::decode_node(&store.get(&node_key(k as u32))?));
+        let built = build_out_of_core(&mut source, &mut work, &mut target, &BuildOpts::default(), limit, &mut report).map_err(fail)?;
+        drop(source);
+        drop(work);
+        let bytes = scene::tree_to_bytes(&built.tree);
+        // Not sealed: this index is for this visit only.
+        target.put("tree", &bytes).map_err(fail)?;
+        let warnings = warnings.clone();
+        let points = built.tree.total;
+        self.index = Index::Large { store: target, tree: built.tree, warnings };
+        self.moves += 1;
+        self.undo.clear();
+        self.moved = Some(bytes);
+        let outcome = Outcome { message: format!("Moved {points} points; the cloud's index was built again."), transform: Some(transform), ..Outcome::default() };
+        serde_json::to_string(&outcome).map_err(fail)
+    }
+
+    /// The index the last move built, once.
+    pub fn take_moved(&mut self) -> Option<js_sys::Uint8Array> {
+        self.moved.take().map(|b| js_sys::Uint8Array::from(&b[..]))
+    }
+
     pub fn analyse(&mut self, spec: &str, on_progress: &js_sys::Function) -> Result<String, JsValue> {
-        use datum_core::analysis::{self as analysis, Job, MemoryCloud, Outcome};
+        use datum_core::analysis::{self as analysis, register, Job, MemoryCloud, Outcome};
         let job: Job = serde_json::from_str(spec).map_err(|e| fail(format!("That analysis could not be read: {e}")))?;
         let mut progress = |value: f32| {
             let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
         };
+        if let Job::Move { transform } = job {
+            register::check_move(&transform).map_err(fail)?;
+            if !matches!(self.index, Index::Memory(_)) {
+                return Err(fail("A cloud indexed in parts is moved in storage files."));
+            }
+            let Index::Memory(built) = std::mem::replace(&mut self.index, Index::Nothing) else {
+                return Err(fail("No file is open."));
+            };
+            let moved = register::rebuild_moved(built, transform, &mut progress).map_err(fail)?;
+            let points = moved.tree.total;
+            self.moved = Some(scene::tree_to_bytes(&moved.tree));
+            self.index = Index::Memory(moved);
+            // Kept changes name the old index's parts.
+            self.undo.clear();
+            progress(1.0);
+            let outcome = Outcome { message: format!("Moved {points} points; the cloud's index was built again."), transform: Some(transform), ..Outcome::default() };
+            return serde_json::to_string(&outcome).map_err(fail);
+        }
         let mut outcome = match job {
             Job::Undo { id } => {
                 let at = self.undo.iter().position(|(n, _)| *n == id).ok_or_else(|| fail("That change is no longer kept: it was made before the cloud was opened again, or four changes ago."))?;
