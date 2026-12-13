@@ -203,7 +203,9 @@ fn painting_in_an_area_task_keeps_to_the_area_and_records_its_points() {
     let index = |x: u32, y: u32| y * 21 + x;
     assert_eq!(s.painted_class(0, index(2, 2)).as_deref(), Some("ground"));
     assert_eq!(s.painted_class(0, index(18, 2)), None, "the other half is another task's");
-    let touched = work(&s)["tasks"][0]["touched"].as_object().unwrap().values().next().unwrap().clone();
+    // The runs are kept in the project file (the topic leaves them out).
+    let project: Value = serde_json::from_str(&s.project_json()).unwrap();
+    let touched = project["work"]["tasks"][0]["touched"].as_object().unwrap().values().next().unwrap().clone();
     let has = |i: u32| touched.as_array().unwrap().iter().any(|r| (r[0].as_u64().unwrap()..r[0].as_u64().unwrap() + r[1].as_u64().unwrap()).contains(&u64::from(i)));
     assert!(has(index(2, 2)) && !has(index(18, 2)));
 }

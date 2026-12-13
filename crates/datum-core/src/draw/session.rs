@@ -1099,6 +1099,7 @@ impl Session {
 
     /// Undo or redo until the first `n` steps are done.
     fn go_to_step(&mut self, n: usize) {
+        self.log(&format!("Go to step {n}"), Vec::new());
         // An open project's first step is the open itself, undone whole.
         let marked = self.drawing.before_open.is_some();
         let d = &mut self.drawing;

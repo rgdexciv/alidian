@@ -169,6 +169,13 @@ impl Session {
             None => None,
             Some(p) => Some(serde_json::from_value(p).map_err(|e| format!("The package mark could not be read: {e}"))?),
         };
+        // A package of this very file comes back by merging, not by opening over it.
+        if let Some(p) = &package {
+            if step && self.work.package.is_none() && !self.work.tasks.is_empty() && p.master == self.project_id() {
+                let name = self.task(&p.task).map_or("one of its tasks".to_string(), |t| t.name.clone());
+                return Err(format!("This is a package of this file's {name}: take it in with \u{201c}Merge returned packages\u{201d} in the Tasks panel, not by opening it."));
+            }
+        }
         let earlier: Vec<String> = list(&mut file, "history", "history")?.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         file.remove("datum");
         file.remove("version");

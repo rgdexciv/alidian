@@ -28,6 +28,8 @@ pub struct Package {
 pub struct Conflict {
     pub task: TaskId,
     pub copies: Vec<String>,
+    /// What each copy says about itself, worked out once.
+    pub summaries: Vec<String>,
 }
 
 /// What a returned copy says about itself, for choosing between copies.
@@ -52,14 +54,17 @@ impl Session {
         }
         let id = TaskId(task.to_string());
         let name = self.task(&id).map(|t| t.name.clone()).ok_or("There is no such task.")?;
-        // The main file keeps when it sent the task: what comes back is measured from it.
-        let now = self.wall_ms();
+        // The main file keeps when it sent the task: what comes back is measured
+        // from it, and only a copy of this very send is taken. Each send has
+        // its own stamp, later than the one before.
+        let now = self.wall_ms().max(self.work.last_sent.saturating_add(1));
+        self.work.last_sent = now;
         if let Some(t) = self.work.tasks.iter_mut().find(|t| t.id == id) {
             t.sent_ms = now;
         }
         self.log(&format!("Sent {name}"), Vec::new());
         let mut v: Value = serde_json::from_str(&self.project_json()).map_err(|e| e.to_string())?;
-        v["package"] = json!(Package { task: id, master: self.project_id(), sent: self.wall_ms() });
+        v["package"] = json!(Package { task: id, master: self.project_id(), sent: now });
         Ok(v.to_string())
     }
 
@@ -91,8 +96,17 @@ impl Session {
                 refused.push(format!("File {n} was sent from another main file."));
                 continue;
             }
-            if self.task(&p.task).is_none() {
+            let Some(task) = self.task(&p.task) else {
                 refused.push(format!("File {n} is for a task this main file no longer has."));
+                continue;
+            };
+            // A task under review here, or one whose package came back already, takes no copy.
+            if matches!(task.state, TaskState::InReview | TaskState::Accepted) {
+                refused.push(format!("File {n}: {} is {} here; its package was not merged.", task.name, task.state.title()));
+                continue;
+            }
+            if task.sent_ms == 0 || p.sent != task.sent_ms {
+                refused.push(format!("File {n}: {}'s package was already merged, or the task was sent again since; send the task again to take another copy.", task.name));
                 continue;
             }
             let copies = by_task.entry(p.task).or_default();
@@ -105,14 +119,21 @@ impl Session {
             let name = self.task(&task).map(|t| t.name.clone()).unwrap_or_default();
             match &copies[..] {
                 [one] => match self.merge_one(&task, one) {
-                    Ok(true) => merged.push(name),
-                    Ok(false) => same.push(name),
+                    Ok((true, notes)) => {
+                        merged.push(name);
+                        refused.extend(notes);
+                    }
+                    Ok((false, notes)) => {
+                        same.push(name);
+                        refused.extend(notes);
+                    }
                     Err(why) => refused.push(why),
                 },
                 _ => {
                     waiting.push(format!("{name} came back in {} copies: pick one in the Tasks panel", copies.len()));
                     self.work.conflicts.retain(|c| c.task != task);
-                    self.work.conflicts.push(Conflict { task, copies });
+                    let summaries = copies.iter().map(|t| summary(t, &task)).collect();
+                    self.work.conflicts.push(Conflict { task, copies, summaries });
                 }
             }
         }
@@ -139,10 +160,11 @@ impl Session {
         self.lead_only("Merging packages")?;
         let at = self.work.conflicts.iter().position(|c| c.task == *task).ok_or("That task has no copies waiting.")?;
         let text = self.work.conflicts.get(at).and_then(|c| c.copies.get(copy)).cloned().ok_or("There is no such copy.")?;
-        self.merge_one(task, &text)?;
+        let (_, notes) = self.merge_one(task, &text)?;
         self.work.conflicts.remove(at);
         let name = self.task(task).map(|t| t.name.clone()).unwrap_or_default();
-        self.say(&format!("Merged {name}, copy {}.", copy + 1));
+        let notes = if notes.is_empty() { String::new() } else { format!(" {}", notes.join(" ")) };
+        self.say(&format!("Merged {name}, copy {}.{notes}", copy + 1));
         self.touch_all(&["work", "draw", "labels", "status"]);
         Ok(())
     }
@@ -174,8 +196,10 @@ impl Session {
     }
 
     /// Put one returned copy of a task in place of the main file's version,
-    /// as one undoable step. False when it changed nothing.
-    fn merge_one(&mut self, task: &TaskId, text: &str) -> Result<bool, String> {
+    /// as one undoable step. False when it changed nothing; with it, notes on
+    /// what was left out.
+    fn merge_one(&mut self, task: &TaskId, text: &str) -> Result<(bool, Vec<String>), String> {
+        let mut notes = Vec::new();
         let name = self.task(task).map(|t| t.name.clone()).ok_or("That task is gone.")?;
         let mut theirs = Session::new();
         theirs.project_load(text, false).map_err(|e| format!("The package for {name} is damaged: {e}"))?;
@@ -199,6 +223,10 @@ impl Session {
             }
             changes.push((o.id.clone(), Some(o.clone())));
         }
+        let outside = theirs.drawing.objects.iter().filter(|o| o.task.as_ref() != Some(task) && self.drawing.objects.get(&o.id).is_none()).count();
+        if outside > 0 {
+            notes.push(format!("{outside} object{} made outside {name} in its package {} left out.", if outside == 1 { "" } else { "s" }, if outside == 1 { "was" } else { "were" }));
+        }
 
         // Painted points: the package's codes go to the points this task
         // holds here, and to points nobody has painted that no other task
@@ -211,7 +239,13 @@ impl Session {
         for scan in scans {
             let their_list = theirs.drawing.objects.painted().scans.get(scan);
             let my_list = self.drawing.objects.painted().scans.get(scan);
-            let total = my_list.or(their_list).map_or(0, Vec::len);
+            // The scan's size is what this file knows of it: its own painted
+            // list, or the cloud open here; points of other scans are left out.
+            let known = my_list.map(Vec::len).or_else(|| self.scenes().filter_map(|(id, _)| self.scan_key(id)).find(|(key, _)| key == scan).map(|(_, n)| n));
+            let Some(total) = known else {
+                notes.push(format!("Points painted on {scan}, which is not open here, were left out."));
+                continue;
+            };
             let mine_runs = runs_within(my_task.touched.get(scan).map_or(&[][..], Vec::as_slice), total);
             let mut runs = mine_runs.clone();
             runs_merge(&mut runs, &runs_within(their_task.touched.get(scan).map_or(&[][..], Vec::as_slice), total));
@@ -220,16 +254,22 @@ impl Session {
             // A frame outside a frames task holds no point the package may paint.
             let in_frames = scan.rsplit_once('#').and_then(|(_, f)| f.parse::<usize>().ok()).is_none_or(|f| my_task.scope.contains_frame(f));
             let mut picked: Vec<(u32, u8)> = Vec::new();
+            let mut kept_here = 0usize;
             for index in runs_indices(&runs) {
                 if others.iter().any(|t| t.touched.get(scan).is_some_and(|r| runs_contains(r, index))) {
                     continue;
                 }
                 let ours = runs_contains(&mine_runs, index);
                 let code = their_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0);
-                let unpainted = my_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0) == 0;
-                if ours || (unpainted && in_frames && code != 0) {
+                let here = my_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0);
+                if ours || (here == 0 && in_frames && code != 0) {
                     picked.push((index, code));
+                } else if here != 0 {
+                    kept_here += 1;
                 }
+            }
+            if kept_here > 0 {
+                notes.push(format!("{kept_here} points painted in the main file before {name} was sent were left as they are."));
             }
             if let super::Scope::Area { .. } = &my_task.scope {
                 let fresh: BTreeSet<u32> = picked.iter().filter(|(i, _)| !runs_contains(&mine_runs, *i)).map(|(i, _)| *i).collect();
@@ -280,15 +320,35 @@ impl Session {
         let reworks = if my_task.state == TaskState::Rework && state != TaskState::Rework { my_task.reworks.saturating_add(1) } else { my_task.reworks };
         let most = if sent == 0 { my_task.active_ms } else { my_task.active_ms.saturating_add(self.wall_ms().saturating_sub(sent)) };
         let active_ms = their_task.active_ms.clamp(my_task.active_ms, most.max(my_task.active_ms));
-        let record = super::WorkTask { state, reworks, active_ms, touched: kept, sent_ms: my_task.sent_ms, ..my_task.clone() };
+        // The package is taken: another copy of this send is refused.
+        let record = super::WorkTask { state, reworks, active_ms, touched: kept, sent_ms: 0, ..my_task.clone() };
         let record_changed = my_task != record;
         if let Some(slot) = self.work.tasks.iter_mut().find(|t| t.id == *task) {
             *slot = record;
         }
-        let their_comments: Vec<_> = theirs.work.comments.iter().filter(|c| c.task == *task).cloned().collect();
-        let comments_changed = self.work.comments.iter().filter(|c| c.task == *task).cloned().collect::<Vec<_>>() != their_comments;
-        self.work.comments.retain(|c| c.task != *task);
-        self.work.comments.extend(their_comments);
+        // Comments by their ids: a package adds comments and resolves them,
+        // and never takes away one the main file has.
+        let mut comments_changed = false;
+        for c in theirs.work.comments.iter().filter(|c| c.task == *task) {
+            match self.work.comments.iter_mut().find(|m| m.id == c.id) {
+                Some(mine) => {
+                    if mine.resolved.is_none() && c.resolved.is_some() {
+                        mine.resolved = c.resolved.clone();
+                        comments_changed = true;
+                    }
+                }
+                None => {
+                    self.work.comments.push(c.clone());
+                    comments_changed = true;
+                }
+            }
+        }
+        // Labels made in the package come with it.
+        let new_labels: Vec<_> = theirs.labels.taxonomy.classes.iter().filter(|c| self.labels.taxonomy.find(&c.id).is_none()).cloned().collect();
+        if !new_labels.is_empty() {
+            notes.push(format!("{} new label{} came with it.", new_labels.len(), if new_labels.len() == 1 { "" } else { "s" }));
+            self.labels.taxonomy.classes.extend(new_labels);
+        }
         let known: BTreeSet<String> = self.work.log.iter().map(|e| e.id.clone()).collect();
         // Lines of this task only, made under the Annotator's hat: review and
         // leading happen in the main file.
@@ -299,6 +359,6 @@ impl Session {
         if any {
             self.log(&format!("Merge {name}"), Vec::new());
         }
-        Ok(any)
+        Ok((any, notes))
     }
 }

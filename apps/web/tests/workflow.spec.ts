@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { hillsFromAbove, run, topic } from "./helpers";
+import { hillsFromAbove, keptProject, run, topic } from "./helpers";
 
 interface Work {
   open: string | null;
@@ -31,6 +31,8 @@ test("a lead sends a task and merges it back", async ({ page, browser }) => {
   const [sent] = await Promise.all([page.waitForEvent("download"), panel.getByRole("button", { name: "Send as a package" }).click()]);
   expect(sent.suggestedFilename()).toBe("Area 1 of 2.datum");
   const packageText = await readFile((await sent.path())!);
+  // The send is kept by the page at once, so a closed tab does not forget it.
+  await expect.poll(() => keptProject(page), { timeout: 10_000 }).toContain("sent_ms");
 
   // The annotator, in a browser of their own.
   const elsewhere = await browser.newContext({ baseURL: "http://localhost:5190", viewport: { width: 1440, height: 900 } });

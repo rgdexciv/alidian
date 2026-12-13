@@ -3,7 +3,7 @@
 //! hour, edits, findings, rejects and reworks, as a panel and as CSV; and
 //! the newest lines of the permanent log for the History panel.
 
-use super::{task_metrics, TaskMetrics, WorkTask};
+use super::{task_metrics, TaskMetrics};
 use crate::panel::{action, group, heading, text, Widget};
 use crate::session::Session;
 use serde_json::Value;
@@ -79,21 +79,38 @@ impl Session {
         }
     }
 
-    /// A task's metrics as the Metrics panel and the CSV give them.
-    fn metrics_of(&self, task: &WorkTask, findings: &[crate::annotate::validate::Finding]) -> TaskMetrics {
-        let objects = self.drawing.objects.iter().filter(|o| o.task.as_ref() == Some(&task.id)).count();
-        let edits = self.work.log.iter().filter(|e| e.task.as_ref() == Some(&task.id)).count();
-        let found = findings.iter().filter(|f| self.drawing.objects.get(&crate::draw::ObjectId(f.object.clone())).is_some_and(|o| o.task.as_ref() == Some(&task.id))).count();
-        task_metrics(task, objects, edits, found)
+    /// Every task's metrics, counted in one pass over the objects, the log
+    /// and the findings.
+    fn all_metrics(&self) -> Vec<TaskMetrics> {
+        let tasks = &self.work.tasks;
+        let place: std::collections::HashMap<&super::TaskId, usize> = tasks.iter().enumerate().map(|(k, t)| (&t.id, k)).collect();
+        let (mut objects, mut edits, mut found) = (vec![0usize; tasks.len()], vec![0usize; tasks.len()], vec![0usize; tasks.len()]);
+        let mut owner: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for o in self.drawing.objects.iter() {
+            if let Some(&k) = o.task.as_ref().and_then(|t| place.get(t)) {
+                objects[k] += 1;
+                owner.insert(o.id.0.as_str(), k);
+            }
+        }
+        for e in &self.work.log {
+            if let Some(&k) = e.task.as_ref().and_then(|t| place.get(t)) {
+                edits[k] += 1;
+            }
+        }
+        for f in self.findings() {
+            if let Some(&k) = owner.get(f.object.as_str()) {
+                found[k] += 1;
+            }
+        }
+        tasks.iter().enumerate().map(|(k, t)| task_metrics(t, objects[k], edits[k], found[k])).collect()
     }
 
     /// Every task's metrics and the total, as CSV.
     pub fn metrics_csv(&self) -> String {
-        let findings = self.findings();
+        let all = self.all_metrics();
         let mut out = String::from("task,state,assignee,active minutes,objects,objects per hour,edits,findings,rejects,reworks\n");
         let mut total = TaskMetrics::default();
-        for t in &self.work.tasks {
-            let m = self.metrics_of(t, &findings);
+        for (t, m) in self.work.tasks.iter().zip(&all) {
             out.push_str(&format!(
                 "{},{},{},{},{},{:.1},{},{},{},{}\n",
                 cell(&t.name),
@@ -107,12 +124,12 @@ impl Session {
                 m.rejects,
                 m.reworks
             ));
-            total.active_ms += m.active_ms;
+            total.active_ms = total.active_ms.saturating_add(m.active_ms);
             total.objects += m.objects;
             total.edits += m.edits;
             total.findings += m.findings;
-            total.rejects += m.rejects;
-            total.reworks += m.reworks;
+            total.rejects = total.rejects.saturating_add(m.rejects);
+            total.reworks = total.reworks.saturating_add(m.reworks);
         }
         let per_hour = if total.active_ms >= 60_000 { total.objects as f64 / (total.active_ms as f64 / 3_600_000.0) } else { 0.0 };
         out.push_str(&format!("Total,,,{},{},{per_hour:.1},{},{},{},{}\n", total.active_ms / 60_000, total.objects, total.edits, total.findings, total.rejects, total.reworks));
@@ -124,14 +141,14 @@ impl Session {
         if self.work.tasks.is_empty() {
             return vec![text("Metrics are kept per task: the Lead splits the scene into tasks in the Tasks panel.", "dim")];
         }
-        let findings = self.findings();
+        let all = self.all_metrics();
         let mut out: Vec<Widget> = self
             .work
             .tasks
             .iter()
+            .zip(&all)
             .take(500)
-            .flat_map(|t| {
-                let m = self.metrics_of(t, &findings);
+            .flat_map(|(t, m)| {
                 let rows = vec![
                     ["State".to_string(), t.state.title().to_string()],
                     ["Assigned to".to_string(), t.assignee.clone().unwrap_or_else(|| "nobody".into())],

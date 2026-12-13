@@ -143,7 +143,8 @@ fn merging_the_same_package_twice_changes_nothing_more() {
     let back = ken.project_json();
     lead.merge_packages(&[back.clone()]).unwrap();
     let (objects_once, steps_once, log_once) = (objects(&lead), steps(&lead), work(&lead)["log_count"].clone());
-    lead.merge_packages(&[back.clone(), back]).unwrap();
+    // The send is taken: the same copy again is refused, and nothing changes.
+    assert!(lead.merge_packages(&[back.clone(), back]).unwrap_err().contains("already merged"));
     assert_eq!(objects(&lead), objects_once);
     assert_eq!(steps(&lead), steps_once);
     assert_eq!(work(&lead)["log_count"], log_once);
@@ -252,8 +253,11 @@ fn time_and_area_are_judged_by_the_main_file() {
     let package = lead.package_json(&tasks[0]).unwrap();
     let ken = annotator(&package, "Ken");
     let mut v: Value = serde_json::from_str(&ken.project_json()).unwrap();
-    // The package says it was sent at the dawn of time, and worked for a year.
-    v["package"]["sent"] = json!(1);
+    // A copy claiming another send is refused outright.
+    let mut forged = v.clone();
+    forged["package"]["sent"] = json!(1);
+    assert!(lead.merge_packages(&[forged.to_string()]).unwrap_err().contains("already merged"));
+    // The real send, said to have taken a year of work.
     let t = v["work"]["tasks"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == tasks[0]).unwrap();
     t["active_ms"] = json!(31_536_000_000u64);
     // And it paints a free point in the other half, whose place the main file has loaded.

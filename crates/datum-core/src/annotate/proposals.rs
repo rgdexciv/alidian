@@ -109,6 +109,7 @@ impl Session {
         let mut taken: Vec<(String, usize)> = Vec::new();
         let mut changes = Vec::new();
         let mut made = std::collections::BTreeSet::new();
+        let mut accepted: Vec<usize> = Vec::new();
         for &i in &which {
             let Some(p) = self.labels.proposals.get(i).cloned() else {
                 continue;
@@ -133,14 +134,27 @@ impl Session {
                 fill_defaults(&mut o.attrs, &c.attrs);
             }
             self.start_track(&mut o);
+            // With a task open, only what lies in it is taken; the rest stays proposed.
+            if self.work.open.is_some() && self.in_scope(&o).is_err() {
+                continue;
+            }
+            accepted.push(i);
             made.insert(id.clone());
             changes.push((id, Some(o)));
         }
-        for &i in which.iter().rev() {
-            self.labels.proposals.remove(i);
+        if changes.is_empty() {
+            let task = self.open_task().map_or("the open task".to_string(), |t| t.name.clone());
+            return Err(format!("None of those proposals lies in {task}."));
         }
+        let left = which.len() - accepted.len();
         let step = if changes.len() == 1 { "Accept proposal" } else { "Accept proposals" };
         self.step(step, changes)?;
+        for &i in accepted.iter().rev() {
+            self.labels.proposals.remove(i);
+        }
+        if left > 0 {
+            self.say(&format!("{left} proposal{} outside the open task stay{} proposed.", if left == 1 { "" } else { "s" }, if left == 1 { "s" } else { "" }));
+        }
         let d = &mut self.drawing;
         d.selected = made;
         d.vertices.clear();

@@ -304,8 +304,10 @@ impl Session {
         if t.classes.len() >= super::MOST_CLASSES {
             return Err(format!("A label list holds at most {} labels.", super::MOST_CLASSES));
         }
-        let n = (1..).find(|n| t.find(&format!("label_{n}")).is_none()).unwrap_or(1);
-        let id = format!("label_{n}");
+        let n = t.classes.len() + 1;
+        // Ids from this session's own random part, so labels made in two
+        // packages at once never share one.
+        let id = format!("label_{}", self.drawing.ids.next().0);
         let color = NEW_COLOURS[n % NEW_COLOURS.len()];
         t.classes.push(LabelClass { id: id.clone(), name: format!("New label {n}"), color, style: LineStyle::Solid, geometry: g, attrs: Vec::new(), links: Vec::new(), size: None });
         self.labels.editing = Some(id);

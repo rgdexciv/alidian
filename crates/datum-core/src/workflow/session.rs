@@ -2,7 +2,7 @@
 //! every change to objects and points checked against the open task and
 //! written to the log, the Tasks panel and the status line.
 
-use super::{runs_add, transition, Action, Comment, LogEntry, Person, Role, Scope, TaskId, TaskState, WorkTask};
+use super::{runs_add, runs_contains, transition, Action, Comment, LogEntry, Person, Role, Scope, TaskId, TaskState, WorkTask};
 use crate::draw::{Object, ObjectId};
 use crate::panel::{button, group, labelled, option, row, run, text, unless, with, Widget};
 use crate::session::Session;
@@ -29,6 +29,8 @@ pub struct Work {
     pub package: Option<super::Package>,
     /// Tasks that came back in more than one copy, waiting for the Lead.
     pub conflicts: Vec<super::Conflict>,
+    /// The stamp of the last send, so each send's is later.
+    pub last_sent: u64,
     /// The Review panel's comment, until it is pinned.
     pub draft: super::review::Draft,
     /// The page's time zone, minutes east of UTC, for times shown.
@@ -107,7 +109,7 @@ impl Session {
 
     /// Whether an object as it would be keeps to the open task: its frame,
     /// and its middle inside the task's area.
-    fn in_scope(&self, o: &Object) -> Result<(), String> {
+    pub(crate) fn in_scope(&self, o: &Object) -> Result<(), String> {
         let Some(task) = self.open_task() else {
             return Ok(());
         };
@@ -130,6 +132,7 @@ impl Session {
     /// object belongs to another task or would leave the open task's frames
     /// or area; new objects join the open task; the step is logged.
     pub(crate) fn step(&mut self, name: &str, mut changes: Vec<(ObjectId, Option<Object>)>) -> Result<bool, String> {
+        self.open_task_takes_edits()?;
         if !self.work.tasks.is_empty() {
             let open = self.work.open.clone();
             for (id, after) in changes.iter_mut() {
@@ -156,9 +159,21 @@ impl Session {
 
     /// Give points one code as one named step (see `History::apply_points`),
     /// recording them as the open task's.
-    pub(crate) fn step_points(&mut self, name: &str, code: u8, parts: Vec<(String, usize, Vec<u32>)>) -> Result<usize, String> {
+    pub(crate) fn step_points(&mut self, name: &str, code: u8, mut parts: Vec<(String, usize, Vec<u32>)>) -> Result<usize, String> {
+        self.open_task_takes_edits()?;
         if !self.work.tasks.is_empty() {
             self.frame_in_scope()?;
+            // Points another task painted are that task's: they are left.
+            let open = self.work.open.clone();
+            let mut left = 0usize;
+            for (scan, _, indices) in parts.iter_mut() {
+                let before = indices.len();
+                indices.retain(|i| !self.work.tasks.iter().any(|t| Some(&t.id) != open.as_ref() && t.touched.get(scan.as_str()).is_some_and(|r| runs_contains(r, *i))));
+                left += before - indices.len();
+            }
+            if left > 0 {
+                self.say(&format!("{left} points belong to other tasks and were left."));
+            }
         }
         let touched: Vec<(String, Vec<u32>)> = parts.iter().map(|(scan, _, indices)| (scan.clone(), indices.clone())).collect();
         let (at, tag) = (self.now(), self.work.open.as_ref().map(|t| t.0.clone()));
@@ -175,9 +190,21 @@ impl Session {
         Ok(done)
     }
 
+    /// Refused while the open task is accepted: the Lead reopens it first.
+    fn open_task_takes_edits(&self) -> Result<(), String> {
+        match self.open_task() {
+            Some(t) if t.state == TaskState::Accepted => Err(format!("{} is accepted: the Lead can Reopen it to change it.", t.name)),
+            _ => Ok(()),
+        }
+    }
+
     /// Whether the next step to undo (or redo) may be taken in the open task.
     pub(crate) fn undo_allowed(&self, redo: bool) -> Result<(), String> {
         if self.work.tasks.is_empty() {
+            return Ok(());
+        }
+        // Undoing an open brings back the whole file before it, whatever is open now.
+        if !redo && self.drawing.history.next_undo_is_mark() && self.drawing.before_open.is_some() {
             return Ok(());
         }
         let tag = if redo { self.drawing.history.next_redo_tag() } else { self.drawing.history.next_undo_tag() };
@@ -227,14 +254,22 @@ impl Session {
         let from = self.work.log.len().saturating_sub(LOG_SHOWN);
         json!({
             "person": self.work.person,
-            "tasks": self.work.tasks,
+            // The painted runs stay out: they can be long, and no panel shows them.
+            "tasks": self.work.tasks.iter().map(|t| {
+                let mut v = json!(t);
+                if let Some(m) = v.as_object_mut() {
+                    m.remove("touched");
+                    m.insert("painted".into(), json!(!t.touched.is_empty()));
+                }
+                v
+            }).collect::<Vec<_>>(),
             "open": self.work.open,
             "status": self.work_status(),
             "log": self.work.log.get(from..).unwrap_or_default(),
             "log_count": self.work.log.len(),
             "comments": self.work.comments,
             "package": self.work.package,
-            "conflicts": self.work.conflicts.iter().map(|c| json!({ "task": c.task, "copies": c.copies.iter().map(|t| super::merge::summary(t, &c.task)).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+            "conflicts": self.work.conflicts.iter().map(|c| json!({ "task": c.task, "copies": c.summaries })).collect::<Vec<_>>(),
         })
     }
 
@@ -367,6 +402,9 @@ impl Session {
     fn task_act(&mut self, args: &Value) -> Result<(), String> {
         let action: Action = args.get("action").cloned().and_then(|a| serde_json::from_value(a).ok()).ok_or("This needs an \"action\": start, submit, review, accept, reject or reopen.")?;
         let role = self.work.person.role;
+        if self.work.package.is_some() && matches!(action, Action::Review | Action::Accept | Action::Reject | Action::Reopen) {
+            return Err("Reviewing is done in the main file: save the package and send it back to the Lead.".into());
+        }
         let task = self.open_task().ok_or("Open a task first.")?;
         let (from, name, id) = (task.state, task.name.clone(), task.id.clone());
         let to = transition(from, action, role)?;
@@ -410,6 +448,10 @@ impl Session {
             "task.split_frames" => self.split_frames(count("per", 10)),
             "task.split_area" => self.split_area(count("columns", 2), count("rows", 2)),
             "task.from_polygon" => self.task_from_polygon(),
+            "task.open" | "task.close" if self.work.package.is_some() => {
+                let name = self.open_task().map_or("its task".to_string(), |t| t.name.clone());
+                Err(format!("This file is a package of {name}: only that task is worked here."))
+            }
             "task.open" => Self::task_id(args).and_then(|t| self.task_open(t)),
             "task.close" => {
                 self.work.open = None;
@@ -500,7 +542,7 @@ impl Session {
         }
         for c in &w.conflicts {
             let name = self.task(&c.task).map_or("A task", |t| t.name.as_str());
-            let items = c.copies.iter().enumerate().map(|(i, copy)| row(&format!("Copy {}: {}", i + 1, super::merge::summary(copy, &c.task)), vec![button("Use this one", &format!("Merge copy {} of {name}", i + 1), run("task.merge_pick", json!({ "task": c.task, "copy": i })))])).collect();
+            let items = c.summaries.iter().enumerate().map(|(i, said)| row(&format!("Copy {}: {said}", i + 1), vec![button("Use this one", &format!("Merge copy {} of {name}", i + 1), run("task.merge_pick", json!({ "task": c.task, "copy": i })))])).collect();
             out.push(group(format!("{name} came back twice"), items));
         }
         if p.role == Role::Lead && w.package.is_none() {
