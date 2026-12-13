@@ -377,6 +377,22 @@ export class Engine {
         wasm.engine_merge_packages(this.__wbg_ptr, ptr0, len0);
     }
     /**
+     * Every task's metrics and the total, as CSV.
+     * @returns {string}
+     */
+    metrics_csv() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_metrics_csv(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * @param {HTMLCanvasElement} canvas
      */
     constructor(canvas) {
@@ -648,6 +664,13 @@ export class Engine {
      */
     set_epoch(ms) {
         wasm.engine_set_epoch(this.__wbg_ptr, ms);
+    }
+    /**
+     * The page's time zone, in minutes east of UTC, for times in the log.
+     * @param {number} minutes
+     */
+    set_time_zone(minutes) {
+        wasm.engine_set_time_zone(this.__wbg_ptr, minutes);
     }
     /**
      * Take up settings saved on an earlier visit.

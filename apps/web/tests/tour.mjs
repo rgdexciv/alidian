@@ -134,6 +134,26 @@ async function tour(browser, theme) {
   await run(page, "layout.show_files");
   await settle(page);
   await shoot(page, theme, "11-validation-and-files");
+
+  // The Lead splits the ground into tasks and opens the first.
+  const work = async () => JSON.parse(await page.evaluate(() => window.__datum.snapshot("work")));
+  await run(page, "who.set", { name: "Ana", role: "lead" });
+  await run(page, "task.split_area", { columns: 2, rows: 2 });
+  await run(page, "task.open", { id: (await work()).tasks[0].id });
+  await run(page, "layout.show_tasks");
+  await settle(page);
+  await shoot(page, theme, "12-tasks");
+
+  // A reviewer pins an issue to the car; the Review and Metrics panels.
+  const drawn = JSON.parse(await page.evaluate(() => window.__datum.snapshot("draw")));
+  const car = drawn.objects.find((o) => o.label === "car");
+  await run(page, "who.set", { name: "Mia", role: "reviewer" });
+  if (car) await run(page, "draw.select", { id: car.id });
+  await run(page, "review.comment", { kind: "wrong_label", text: "This looks like a van." });
+  await run(page, "layout.show_review");
+  await run(page, "layout.show_metrics");
+  await settle(page);
+  await shoot(page, theme, "13-review-and-metrics");
   await page.close();
 }
 

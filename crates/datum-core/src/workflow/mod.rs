@@ -400,6 +400,7 @@ pub fn task_metrics(task: &WorkTask, objects: usize, edits: usize, findings: usi
 }
 
 pub mod merge;
+pub mod metrics;
 pub mod review;
 pub mod session;
 

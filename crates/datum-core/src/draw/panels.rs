@@ -158,7 +158,9 @@ impl Session {
     pub(crate) fn history_panel(&self) -> Vec<Widget> {
         let steps = self.drawing.history.steps();
         if steps.is_empty() {
-            return vec![text("Every change to the drawing is listed here, and can be undone.", "dim")];
+            let mut out = vec![text("Every change to the drawing is listed here, and can be undone.", "dim")];
+            out.extend(self.log_widgets());
+            return out;
         }
         let done = steps.iter().filter(|s| !s.undone).count();
         let name = |i: usize| steps.get(i).map_or("", |s| s.name.as_str());
@@ -176,6 +178,8 @@ impl Session {
         if done < steps.len() {
             out.push(group("Undone", (done..steps.len()).take(LISTED).map(|i| to(i, "Do again up to")).collect()));
         }
+        // The permanent log: who changed what and when, also what undo cannot reach.
+        out.extend(self.log_widgets());
         out
     }
 }

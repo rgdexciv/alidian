@@ -138,6 +138,7 @@ impl Session {
         }
         self.frames_advance(dt_ms);
         self.follow_step();
+        self.work_tick(dt_ms);
         let Some(glide) = self.glide.as_mut() else {
             return;
         };
@@ -219,6 +220,7 @@ impl Session {
     }
 
     pub fn pointer(&mut self, ev: PointerEvent) {
+        self.someone_works();
         if !(ev.x.is_finite() && ev.y.is_finite()) {
             return;
         }
@@ -322,6 +324,7 @@ impl Session {
     /// The wheel turned by `delta` pixels (down is positive) at a place on
     /// the canvas.
     pub fn wheel(&mut self, x: f32, y: f32, delta: f32, _mods: u8) {
+        self.someone_works();
         if !(x.is_finite() && y.is_finite() && delta.is_finite()) {
             return;
         }

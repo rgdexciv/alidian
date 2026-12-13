@@ -127,7 +127,7 @@ test("a closed panel comes back from the + menu, and the layout is remembered", 
   await page.getByRole("menuitem", { name: "Look" }).click();
   await expect(page.getByTestId("look-panel")).toBeVisible();
   const layout = await topic<Layout>(page, "layout");
-  expect(stacks(layout.dock.root)).toContainEqual(["files", "frames", "tasks", "keys", "settings", "look"]);
+  expect(stacks(layout.dock.root)).toContainEqual(["files", "frames", "tasks", "metrics", "keys", "settings", "look"]);
 
   await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"settings","look"'));
   await ready(page, true);

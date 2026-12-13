@@ -14,6 +14,7 @@ export async function loadEngine(canvas: HTMLCanvasElement): Promise<Engine> {
   crypto.getRandomValues(seed);
   engine.seed(seed[0], seed[1]);
   engine.set_epoch(Date.now());
+  engine.set_time_zone(-new Date().getTimezoneOffset());
   return engine;
 }
 

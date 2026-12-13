@@ -109,6 +109,10 @@ export class Engine {
      * file; what happened is said on the status line, a refusal too.
      */
     merge_packages(texts: string): void;
+    /**
+     * Every task's metrics and the total, as CSV.
+     */
+    metrics_csv(): string;
     constructor(canvas: HTMLCanvasElement);
     node_failed(scene: number, node: number): void;
     node_load(scene: number, node: number, bytes: Uint8Array | number[]): void;
@@ -185,6 +189,10 @@ export class Engine {
      * say when each change was made.
      */
     set_epoch(ms: number): void;
+    /**
+     * The page's time zone, in minutes east of UTC, for times in the log.
+     */
+    set_time_zone(minutes: number): void;
     /**
      * Take up settings saved on an earlier visit.
      * Take up saved settings. Returns the names of any that could not be
@@ -342,6 +350,7 @@ export interface InitOutput {
     readonly engine_large_above: (a: number) => number;
     readonly engine_measures_csv: (a: number) => [number, number];
     readonly engine_merge_packages: (a: number, b: number, c: number) => void;
+    readonly engine_metrics_csv: (a: number) => [number, number];
     readonly engine_new: (a: any) => [number, number, number];
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
@@ -362,6 +371,7 @@ export interface InitOutput {
     readonly engine_scene_open: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly engine_seed: (a: number, b: number, c: number) => void;
     readonly engine_set_epoch: (a: number, b: number) => void;
+    readonly engine_set_time_zone: (a: number, b: number) => void;
     readonly engine_settings_load: (a: number, b: number, c: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];

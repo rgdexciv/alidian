@@ -516,6 +516,16 @@ impl Engine {
         self.session.seed(hi, lo);
     }
 
+    /// Every task's metrics and the total, as CSV.
+    pub fn metrics_csv(&self) -> String {
+        self.session.metrics_csv()
+    }
+
+    /// The page's time zone, in minutes east of UTC, for times in the log.
+    pub fn set_time_zone(&mut self, minutes: i32) {
+        self.session.set_time_zone(minutes);
+    }
+
     /// One task as a package file for its annotator (the Lead's).
     pub fn package_json(&mut self, task: &str) -> Result<String, JsValue> {
         self.session.package_json(task).map_err(fail)

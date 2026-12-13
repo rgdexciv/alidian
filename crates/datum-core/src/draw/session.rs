@@ -1011,6 +1011,7 @@ impl Session {
                 "edit.undo" if self.drawing.history.next_undo_is_mark() && self.drawing.before_open.is_some() => self.undo_open(),
                 "edit.undo" => match self.drawing.history.undo(&mut self.drawing.objects) {
                     Some(name) => {
+                        self.log(&format!("Undo {name}"), Vec::new());
                         self.say(&format!("Undone: {name}."));
                         self.tidy_selection();
                         Ok(())
@@ -1019,6 +1020,7 @@ impl Session {
                 },
                 "edit.redo" => match self.drawing.history.redo(&mut self.drawing.objects) {
                     Some(name) => {
+                        self.log(&format!("Redo {name}"), Vec::new());
                         self.say(&format!("Done again: {name}."));
                         self.tidy_selection();
                         Ok(())
@@ -1171,6 +1173,7 @@ impl Session {
     fn undo_open(&mut self) -> Result<(), String> {
         let before = self.drawing.before_open.take().ok_or("There is nothing to undo.")?;
         self.project_load(&before, false)?;
+        self.log("Undo Open project", Vec::new());
         self.say("Undone: Open project.");
         Ok(())
     }

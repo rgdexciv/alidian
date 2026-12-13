@@ -171,6 +171,7 @@ static COMMANDS: &[Spec] = &[
     spec("task.delete", "Delete a task nobody has worked in", "Work", &[], false),
     spec("task.merge_pick", "Merge one copy of a task that came back twice", "Work", &[], false),
     spec("layout.show_review", "Show the Review panel", "Layout", &[], true),
+    spec("layout.show_metrics", "Show the Metrics panel", "Layout", &[], true),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),
     spec("review.reopen", "Open an issue again", "Work", &[], false),
@@ -277,6 +278,7 @@ impl Session {
     /// Run a command. Arguments are checked before anything changes, so a
     /// refused command leaves the session as it was.
     pub fn run(&mut self, id: &str, args: &Value) -> Result<Value, String> {
+        self.someone_works();
         match id {
             "view.fit" => {
                 if let Some((min, max)) = self.scene_bounds() {

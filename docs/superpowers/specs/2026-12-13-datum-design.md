@@ -212,8 +212,9 @@ Product source only: hand-written Rust in `crates/*/src` against TypeScript, TSX
 | After dead topic types were removed, with Task 13 part 1 | 11,093 | 1,489 | 88.2% |
 | End of Drawing (tools, snapping, undo, heights, project file; one chart widget added to the page) | 15,783 | 1,957 | 89.0% |
 | End of Annotation (labels and forms, links, validation, painting, photos, tracks, proposals, label exports; one photo widget added to the page) | 20,107 | 2,059 | 90.7% |
+| End of Workflow (hats, tasks and ownership, packages and merge, review and rework, the permanent log, metrics; the project kept in IndexedDB) | 22,302 | 2,172 | 91.1% |
 
-Over the 90% target since the end of Annotation. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. Workflow and the blocks after it are mostly Rust, with their panels as data; the share is measured again at the end of each block. Alongside: 189 lines of GLSL shaders, 8,737 lines of Rust tests, 2,252 lines of browser tests.
+Over the 90% target since the end of Annotation. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The section 10 blocks are mostly Rust, with their panels as data; the share is measured again at the end of each block. Alongside: 189 lines of GLSL shaders, 10,060 lines of Rust tests, 2,409 lines of browser tests.
 
 ## 10. Later blocks (not in the first build)
 

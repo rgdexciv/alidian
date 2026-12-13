@@ -146,6 +146,7 @@ impl Session {
     /// Returns true when the key was used, so the browser should not also
     /// act on it.
     pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
+        self.someone_works();
         let Some(chord) = keymap::chord(key, code, mods) else {
             return false;
         };

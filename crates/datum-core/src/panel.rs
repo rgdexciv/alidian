@@ -572,6 +572,7 @@ impl Session {
             Panel { id: "photo", title: "Photo".into(), widgets: self.photo_panel() },
             Panel { id: "tasks", title: "Tasks".into(), widgets: self.tasks_panel() },
             Panel { id: "review", title: self.review_title(), widgets: self.review_panel() },
+            Panel { id: "metrics", title: "Metrics".into(), widgets: self.metrics_panel() },
         ]
     }
 

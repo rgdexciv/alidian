@@ -31,6 +31,10 @@ pub struct Work {
     pub conflicts: Vec<super::Conflict>,
     /// The Review panel's comment, until it is pinned.
     pub draft: super::review::Draft,
+    /// The page's time zone, minutes east of UTC, for times shown.
+    pub zone_minutes: i32,
+    /// Time passed but not yet counted in whole milliseconds.
+    pub pending_ms: f64,
 }
 
 impl Session {
