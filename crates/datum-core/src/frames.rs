@@ -177,7 +177,7 @@ impl Session {
     }
 
     /// Show frame `to`, moving the view on with the sensor when following.
-    fn frame_go(&mut self, to: usize) {
+    pub(crate) fn frame_go(&mut self, to: usize) {
         let Some(rec) = self.recording.as_mut() else {
             return;
         };

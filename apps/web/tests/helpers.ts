@@ -119,3 +119,33 @@ export async function picture(page: Page): Promise<string> {
     return Array.from(ctx.getImageData(0, 0, 64, 40).data.filter((_, i) => i % 4 === 1), (v) => (v >> 4).toString(16)).join("");
   });
 }
+
+type Datum = { run(id: string, args: string): string };
+
+/** Run a command by name, as the command list would. */
+export const run = (page: Page, id: string, args: unknown = null) =>
+  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+
+/** Rolling hills seen from straight above, every part loaded: the middle of the view. */
+export async function hillsFromAbove(page: Page, keepStorage = false) {
+  const { expect } = await import("@playwright/test");
+  const { lasHills } = await import("./files");
+  await ready(page, keepStorage);
+  await run(page, "view.motion", { on: false });
+  await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(120_000) });
+  await expect
+    .poll(
+      async () => {
+        const a = await stats(page);
+        await page.waitForTimeout(200);
+        const b = await stats(page);
+        return a.total > 0 && a.points > 0 && a.points === b.points && a.loaded === b.loaded;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  await run(page, "view.top");
+  await page.waitForTimeout(300);
+  const box = (await page.getByTestId("stage").boundingBox())!;
+  return { cx: box.x + box.width / 2, cy: box.y + box.height / 2 };
+}

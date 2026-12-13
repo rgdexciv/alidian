@@ -321,3 +321,5 @@ pub mod export;
 mod session;
 
 pub use session::{fill_defaults, geometry_of_shape, geometry_of_tool, Labels};
+
+pub mod validate;

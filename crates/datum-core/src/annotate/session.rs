@@ -19,11 +19,13 @@ pub struct Labels {
     pub editing: Option<String>,
     /// A link of this kind waits for a click on the object to link to.
     pub linking: Option<String>,
+    /// Which validation rules are on, and their thresholds.
+    pub rules: super::validate::RuleSettings,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default() }
     }
 }
 
@@ -111,6 +113,36 @@ impl Session {
                     None => Err("This needs the \"key\" of a field.".into()),
                 },
                 "attr.spec_add" => self.spec_add(text_arg("kind")),
+                "validation.rule" => {
+                    let rule: Option<super::validate::Rule> = args.get("rule").and_then(|r| serde_json::from_value(r.clone()).ok());
+                    match (rule, args.get("on").and_then(Value::as_bool)) {
+                        (Some(rule), Some(on)) => {
+                            self.labels.rules.off.retain(|r| *r != rule);
+                            if !on {
+                                self.labels.rules.off.push(rule);
+                            }
+                            self.labels.rules = self.labels.rules.clone().sanitized();
+                            Ok(())
+                        }
+                        _ => Err("This needs a \"rule\" and \"on\".".into()),
+                    }
+                }
+                "validation.setting" => {
+                    let v = args.get("value").and_then(Value::as_f64).filter(|v| v.is_finite());
+                    let r = &mut self.labels.rules;
+                    match (text_arg("name").as_deref(), v) {
+                        (Some("z_spike_m"), Some(v)) => r.z_spike_m = v,
+                        (Some("duplicate_mm"), Some(v)) => r.duplicate_mm = v,
+                        (Some("track_gap_frames"), Some(v)) => r.track_gap_frames = v.max(1.0) as usize,
+                        _ => return Some(Err("This needs a setting \"name\" and a number \"value\".".into())),
+                    }
+                    self.labels.rules = self.labels.rules.clone().sanitized();
+                    Ok(())
+                }
+                "validation.go" => match text_arg("object") {
+                    Some(object) => self.validation_go(ObjectId(object), args.get("frame").and_then(Value::as_u64).map(|f| f as usize)),
+                    None => Err("This needs the \"object\" to go to.".into()),
+                },
                 "link.start" => match text_arg("kind") {
                     Some(kind) => self.link_start(kind),
                     None => Err("This needs the \"kind\" of link.".into()),
@@ -662,6 +694,66 @@ impl Session {
             let rows = kept.into_iter().map(|(k, v)| [k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string)]).collect();
             out.push(group("Kept from an earlier form", vec![Widget::Pairs { rows }]));
         }
+        out
+    }
+
+    /// Every finding of the rules that are on.
+    pub fn findings(&self) -> Vec<super::validate::Finding> {
+        super::validate::validate(&self.drawing.objects, &self.labels.taxonomy, &self.labels.rules)
+    }
+
+    /// Take the user to a finding: its frame, its object selected, the view on it.
+    fn validation_go(&mut self, id: ObjectId, frame: Option<usize>) -> Result<(), String> {
+        let o = self.drawing.objects.get(&id).cloned().ok_or("That object is no longer there.")?;
+        if let Some(f) = frame.or(o.frame) {
+            if self.recording.is_some() {
+                self.frame_go(f);
+            }
+        }
+        self.drawing.selected = [id].into();
+        self.drawing.vertices.clear();
+        let mut to = self.camera.clone();
+        to.target = self.to_local(super::validate::middle(&o).to_array());
+        to.dist = (super::validate::reach(&o) * 2.0).max(8.0) as f32;
+        self.go(to);
+        Ok(())
+    }
+
+    pub(crate) fn validation_snapshot(&self) -> Value {
+        let all = self.findings();
+        json!({ "count": all.len(), "findings": all, "settings": self.labels.rules })
+    }
+
+    pub(crate) fn validation_title(&self) -> String {
+        format!("Validation ({})", self.findings().len())
+    }
+
+    pub(crate) fn validation_panel(&self) -> Vec<Widget> {
+        use super::validate::Rule;
+        let all = self.findings();
+        let mut out = Vec::new();
+        if self.drawing.objects.is_empty() {
+            out.push(text("Nothing to check yet: draw and label some objects.", "dim"));
+        } else if all.is_empty() {
+            out.push(text("No findings: every rule that is on holds.", "dim"));
+        }
+        for rule in Rule::ALL {
+            let mine: Vec<_> = all.iter().filter(|f| f.rule == rule).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let mut items: Vec<Widget> = mine.iter().take(100).map(|f| Widget::Button { label: f.message.clone(), title: String::new(), pressed: None, disabled: false, primary: false, run: run("validation.go", json!({ "object": f.object, "frame": f.frame })) }).collect();
+            if mine.len() > 100 {
+                items.push(text(format!("and {} more", mine.len() - 100), "dim"));
+            }
+            out.push(group(format!("{} ({})", rule.title(), mine.len()), items));
+        }
+        let r = &self.labels.rules;
+        let mut rules: Vec<Widget> = Rule::ALL.iter().map(|rule| Widget::Check { label: rule.title().into(), on: r.is_on(*rule), run: run("validation.rule", json!({ "rule": rule, "on": !r.is_on(*rule) })) }).collect();
+        rules.push(Widget::Number { label: "Spike height (m)".into(), value: r.z_spike_m, run: with("validation.setting", json!({ "name": "z_spike_m" }), "value") });
+        rules.push(Widget::Number { label: "Repeated within (mm)".into(), value: r.duplicate_mm, run: with("validation.setting", json!({ "name": "duplicate_mm" }), "value") });
+        rules.push(Widget::Number { label: "Key frames at most (apart)".into(), value: r.track_gap_frames as f64, run: with("validation.setting", json!({ "name": "track_gap_frames" }), "value") });
+        out.push(group("Rules", rules));
         out
     }
 

@@ -175,7 +175,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "button":
       return (
-        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} aria-pressed={w.pressed ?? undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, w.pressed === true)}`} onClick={() => fire(w.run)}>
+        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} aria-pressed={w.pressed ?? undefined} disabled={w.disabled} className={`${(w.label?.length ?? 0) > 40 ? "h-auto min-h-7 py-1 text-left leading-snug" : "h-7"} rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, w.pressed === true)}`} onClick={() => fire(w.run)}>
           {w.label}
         </button>
       );

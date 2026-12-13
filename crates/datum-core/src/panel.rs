@@ -133,7 +133,7 @@ fn entry(label: &str, placeholder: &str, r: Run) -> Widget {
 #[derive(Clone, Debug, Serialize)]
 pub struct Panel {
     pub id: &'static str,
-    pub title: &'static str,
+    pub title: String,
     pub widgets: Vec<Widget>,
 }
 
@@ -528,18 +528,19 @@ impl Session {
     /// `layout::PANELS`.
     pub fn panels(&self) -> Vec<Panel> {
         vec![
-            Panel { id: "tools", title: "View", widgets: self.tools_panel() },
-            Panel { id: "measure", title: "Measure", widgets: self.measure_panel() },
-            Panel { id: "look", title: "Look", widgets: self.look_panel() },
-            Panel { id: "clip", title: "Clip", widgets: self.clip_panel() },
-            Panel { id: "files", title: "Files", widgets: self.files_panel() },
-            Panel { id: "keys", title: "Keys", widgets: self.keys_panel() },
-            Panel { id: "settings", title: "Settings", widgets: self.settings_panel() },
-            Panel { id: "frames", title: "Frames", widgets: self.frames_panel() },
-            Panel { id: "draw", title: "Draw", widgets: self.draw_panel() },
-            Panel { id: "history", title: "History", widgets: self.history_panel() },
-            Panel { id: "labels", title: "Labels", widgets: self.labels_panel() },
-            Panel { id: "attributes", title: "Attributes", widgets: self.attributes_panel() },
+            Panel { id: "tools", title: "View".into(), widgets: self.tools_panel() },
+            Panel { id: "measure", title: "Measure".into(), widgets: self.measure_panel() },
+            Panel { id: "look", title: "Look".into(), widgets: self.look_panel() },
+            Panel { id: "clip", title: "Clip".into(), widgets: self.clip_panel() },
+            Panel { id: "files", title: "Files".into(), widgets: self.files_panel() },
+            Panel { id: "keys", title: "Keys".into(), widgets: self.keys_panel() },
+            Panel { id: "settings", title: "Settings".into(), widgets: self.settings_panel() },
+            Panel { id: "frames", title: "Frames".into(), widgets: self.frames_panel() },
+            Panel { id: "draw", title: "Draw".into(), widgets: self.draw_panel() },
+            Panel { id: "history", title: "History".into(), widgets: self.history_panel() },
+            Panel { id: "labels", title: "Labels".into(), widgets: self.labels_panel() },
+            Panel { id: "attributes", title: "Attributes".into(), widgets: self.attributes_panel() },
+            Panel { id: "validation", title: self.validation_title(), widgets: self.validation_panel() },
         ]
     }
 

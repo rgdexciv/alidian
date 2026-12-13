@@ -12,11 +12,14 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 16] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw", "labels"];
+pub const TOPICS: [&str; 17] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw", "labels", "validation"];
 
 /// The topics the panels are drawn from: when any of these changes, so do
 /// the panels.
 const PANEL_SOURCES: [&str; 10] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels"];
+
+/// The topics validation is worked out from.
+const VALIDATION_SOURCES: [&str; 2] = ["draw", "labels"];
 
 /// The topics the toolbar is drawn from.
 const TOOLBAR_SOURCES: [&str; 5] = ["view", "measure", "commands", "palette", "draw"];
@@ -100,6 +103,7 @@ impl Session {
         let derived: Option<(u32, &[&str])> = match topic {
             "panels" => Some((self.panels_rev, &PANEL_SOURCES)),
             "toolbar" => Some((0, &TOOLBAR_SOURCES)),
+            "validation" => Some((0, &VALIDATION_SOURCES)),
             _ => None,
         };
         if let Some((own, sources)) = derived {
@@ -390,6 +394,7 @@ impl Session {
             "frames" => self.frames_snapshot(),
             "draw" => self.draw_snapshot(),
             "labels" => self.labels_snapshot(),
+            "validation" => self.validation_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures
