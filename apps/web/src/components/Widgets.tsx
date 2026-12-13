@@ -1,6 +1,8 @@
 "use client";
 
-import { run, useTopic } from "@/engine/store";
+import { save } from "@/engine/bridge";
+import { run, useStore, useTopic } from "@/engine/store";
+import { chooseFiles } from "./FileDrop";
 
 /** A command with its arguments; `arg` names where a widget's own value goes. */
 interface Run {
@@ -55,6 +57,33 @@ export interface PanelInfo {
 function fire(r: Run | undefined, value?: unknown) {
   if (!r) return;
   run(r.id, r.arg ? { ...(r.args ?? {}), [r.arg]: value } : (r.args ?? undefined));
+}
+
+/** The view as a PNG, at the size on screen or `scale` times it. */
+function picture(scale: number): string | null {
+  const engine = useStore.getState().engine;
+  const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]');
+  if (!engine || !stage) return null;
+  const dpr = window.devicePixelRatio || 1;
+  // Draw once at the wanted size and read the picture before the browser clears it.
+  engine.resize(stage.clientWidth, stage.clientHeight, dpr * scale);
+  engine.frame(performance.now());
+  const url = stage.toDataURL("image/png");
+  engine.resize(stage.clientWidth, stage.clientHeight, dpr);
+  engine.frame(performance.now());
+  return url;
+}
+
+/** The few things only the page can do. */
+async function act(what: string | undefined, args: Record<string, unknown> | null) {
+  const { engine, exportScene } = useStore.getState();
+  if (what === "open") chooseFiles();
+  else if (what === "export" && args) exportScene(Number(args.scene), String(args.name), String(args.format));
+  else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "datum-measurements.csv");
+  else if (what === "picture" || what === "picture2") {
+    const url = picture(what === "picture2" ? 2 : 1);
+    if (url) save(await (await fetch(url)).blob(), what === "picture2" ? "datum-view-2x.png" : "datum-view.png");
+  }
 }
 
 const TONE: Record<string, string> = { dim: "text-[var(--ink-dim)]", plain: "text-[var(--ink)]", warn: "text-[var(--warn)]", bad: "text-[var(--bad)]" };
@@ -193,6 +222,12 @@ function One({ widget: w }: { widget: Widget }) {
           <Widgets items={w.items ?? []} />
         </div>
       );
+    case "action":
+      return (
+        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] transition-colors disabled:opacity-40 ${ring} ${chip(false)}`} onClick={() => void act(w.what, (w as { args?: Record<string, unknown> | null }).args ?? null)}>
+          {w.label}
+        </button>
+      );
     default:
       return null;
   }
@@ -209,10 +244,12 @@ export function Widgets({ items }: { items: Widget[] }) {
 }
 
 /** One panel, drawn from the engine's description of it. */
-export function PanelView({ id, className }: { id: string; className?: string }) {
+export function PanelView({ id, className, always }: { id: string; className?: string; always?: boolean }) {
   const panel = (useTopic("panels") as PanelInfo[] | undefined)?.find((p) => p.id === id);
   const scenes = useTopic("scene")?.scenes.length ?? 0;
-  if (!panel || scenes === 0) return null;
+  const jobs = useTopic("jobs")?.length ?? 0;
+  // Until something is open (or being opened) there is nothing to control.
+  if (!panel || (scenes === 0 && !(always && jobs > 0))) return null;
   return (
     <section aria-label={panel.title} className={`pointer-events-auto flex flex-col gap-1.5 overflow-y-auto rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5 ${className ?? ""}`} data-testid={`${id}-panel`}>
       <Widgets items={panel.widgets} />

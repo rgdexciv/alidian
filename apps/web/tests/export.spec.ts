@@ -32,8 +32,7 @@ async function bytes(download: Download): Promise<Buffer> {
 
 /** Open the export dialog, pick a format and export. */
 async function exportAs(page: Page, label: string): Promise<Download> {
-  await page.getByRole("button", { name: "Export points, a picture or measurements" }).click();
-  const dialog = page.getByTestId("export-dialog");
+  const dialog = page.getByTestId("tools-panel");
   await dialog.getByRole("radio", { name: label }).click();
   const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Export points" }).click()]);
   return download;
@@ -86,8 +85,7 @@ test("the other formats start the way their readers expect", async ({ page }) =>
 
 test("the view saves as a picture and the measurements as a table", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Export points, a picture or measurements" }).click();
-  const dialog = page.getByTestId("export-dialog");
+  const dialog = page.getByTestId("tools-panel");
   await expect(dialog.getByRole("button", { name: "Measurements as CSV" })).toBeDisabled();
 
   const [small] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Picture", exact: true }).click()]);

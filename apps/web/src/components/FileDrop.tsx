@@ -1,0 +1,85 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useStore, useTopic } from "@/engine/store";
+
+const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc";
+
+/** Open the file picker. The one hidden input lives in `FileDrop`. */
+export function chooseFiles() {
+  document.querySelector<HTMLInputElement>('[data-testid="file-input"]')?.click();
+}
+
+/**
+ * Lets files in: dropped anywhere on the window, or picked. While nothing is
+ * open it also shows where to start.
+ */
+export function FileDrop() {
+  const ready = useStore((state) => state.engine !== null);
+  const openFiles = useStore((state) => state.openFiles);
+  // Both are read on every render: a hook must never sit behind a condition.
+  const jobs = useTopic("jobs")?.length ?? 0;
+  const scenes = useTopic("scene")?.scenes.length ?? 0;
+  const empty = jobs === 0 && scenes === 0;
+  const [over, setOver] = useState(false);
+  const latest = useRef(openFiles);
+  latest.current = openFiles;
+
+  useEffect(() => {
+    let depth = 0;
+    const carriesFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+    const enter = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      depth += 1;
+      setOver(true);
+    };
+    const hover = (e: DragEvent) => {
+      if (carriesFiles(e)) e.preventDefault();
+    };
+    const leave = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setOver(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setOver(false);
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length) latest.current(files);
+    };
+    const handlers: Array<[string, (e: DragEvent) => void]> = [["dragenter", enter], ["dragover", hover], ["dragleave", leave], ["drop", drop]];
+    for (const [type, fn] of handlers) window.addEventListener(type, fn as EventListener);
+    return () => {
+      for (const [type, fn] of handlers) window.removeEventListener(type, fn as EventListener);
+    };
+  }, []);
+
+  return (
+    <div className="pointer-events-none absolute inset-0" data-testid="drop-zone" data-over={over}>
+      <input
+        type="file"
+        accept={ACCEPT}
+        multiple
+        className="hidden"
+        data-testid="file-input"
+        onChange={(e) => {
+          if (e.target.files?.length) latest.current([...e.target.files]);
+          e.target.value = "";
+        }}
+      />
+      {over ? <div className="absolute inset-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-[var(--hover)]" /> : null}
+      {ready && empty ? (
+        <div className="pointer-events-auto absolute left-1/2 top-1/2 w-[22rem] -translate-x-1/2 -translate-y-1/2 text-center">
+          <p className="text-[15px] text-[var(--ink)]">Drop a point cloud here</p>
+          <p className="mt-1.5 text-[12px] text-[var(--ink-dim)]">LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS)</p>
+          <button type="button" className="mt-5 h-8 rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink)] transition-colors hover:bg-[var(--hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]" onClick={chooseFiles}>
+            Choose a file
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

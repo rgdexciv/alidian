@@ -4,10 +4,9 @@ import { useEffect } from "react";
 import { Engine } from "@/engine/load";
 import { useStore, useTopic } from "@/engine/store";
 import { CommandList } from "./CommandList";
-import { DropZone } from "./DropZone";
+import { FileDrop } from "./FileDrop";
 import { Labels } from "./Labels";
 import { Stage } from "./Stage";
-import { ViewBar } from "./ViewBar";
 import { PanelView } from "./Widgets";
 
 function StatusLine() {
@@ -45,10 +44,11 @@ export function Shell() {
     <main className="fixed inset-0">
       <Stage />
       <Labels />
-      <DropZone />
-      <ViewBar />
+      <FileDrop />
+      <PanelView id="tools" className="absolute left-3 top-3 max-h-[44%] w-60" />
+      <PanelView id="files" always className="absolute bottom-3 left-3 max-h-[22%] w-60" />
       <PanelView id="look" className="absolute right-3 top-28 max-h-[calc(100%-22rem)] w-64" />
-      <PanelView id="measure" className="absolute left-3 top-14 max-h-[calc(100%-16rem)] w-60" />
+      <PanelView id="measure" className="absolute left-3 top-[calc(44%+1.25rem)] max-h-[30%] w-60" />
       <PanelView id="clip" className="absolute bottom-3 right-3 max-h-56 w-64" />
       <StatusLine />
       <CommandList />

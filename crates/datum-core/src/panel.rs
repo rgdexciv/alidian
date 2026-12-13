@@ -109,7 +109,7 @@ impl Session {
         let mut look_from: Vec<Widget> = looks.iter().map(|(id, label, title, command)| pressed(label, title, preset == Some(*id), run(command, Value::Null))).collect();
         look_from.push(button("Fit", "Fit everything in view", run("view.fit", Value::Null)));
         let styles = [("orbit", "Orbit", "Steer by turning around the target", "nav.orbit"), ("fly", "Fly", "Steer by flying", "nav.fly"), ("topdown", "Map", "Steer like a map", "nav.topdown")];
-        let split: Vec<Option_> = (1..=4u8).map(|n| option(&n.to_string(), if n == 1 { "One view" } else { ["", "", "2 views", "3 views", "4 views"][usize::from(n)] }, self.layout.count == n, run("view.split", json!({ "count": n })))).collect();
+        let split: Vec<Widget> = (1..=4u8).map(|n| pressed(&n.to_string(), if n == 1 { "One view" } else { ["", "", "2 views", "3 views", "4 views"][usize::from(n)] }, self.layout.count == n, run("view.split", json!({ "count": n })))).collect();
 
         let mut out = vec![
             Widget::Group { label: "Look from".into(), items: look_from },
@@ -117,8 +117,8 @@ impl Session {
                 label: "Projection and grid".into(),
                 items: vec![pressed("Flat", "Perspective or flat view", self.camera.ortho, run("view.toggle_ortho", Value::Null)), pressed("Grid", "Show or hide the ground grid", self.grid, run("view.grid", Value::Null))],
             },
-            Widget::Choice { label: "Steering".into(), columns: 0, options: styles.iter().map(|(id, label, title, command)| option(label, title, self.style.name() == *id, run(command, Value::Null))).collect() },
-            Widget::Choice { label: "Split".into(), columns: 0, options: split },
+            Widget::Group { label: "Steering".into(), items: styles.iter().map(|(id, label, title, command)| pressed(label, title, self.style.name() == *id, run(command, Value::Null))).collect() },
+            Widget::Group { label: "Split".into(), items: split },
             row("Side views", vec![Widget::Toggle { label: "Link the side views".into(), on: self.layout.linked, run: run("view.link", Value::Null) }]),
         ];
 
@@ -132,13 +132,13 @@ impl Session {
             out.push(Widget::Choice { label: "File format".into(), columns: 4, options: formats.iter().map(|(id, label)| option(label, "", self.export_format == *id, run("export.format", json!({ "format": id })))).collect() });
             let on = self.clips.iter().filter(|c| c.on).count();
             out.push(text(if on > 0 { "Only what the clips that are on show is written." } else { "Every point is written, not just those on screen." }, "dim"));
-            out.push(Widget::Action { label: "Export points".into(), title: "Write the points to a file".into(), what: "export", args: json!({ "scene": scene, "name": name, "format": self.export_format }), disabled: false });
+            out.push(Widget::Action { label: "Export points".into(), title: String::new(), what: "export", args: json!({ "scene": scene, "name": name, "format": self.export_format }), disabled: false });
             out.push(Widget::Group {
                 label: "Picture and measurements".into(),
                 items: vec![
-                    Widget::Action { label: "Picture".into(), title: "Save the view as a picture".into(), what: "picture", args: Value::Null, disabled: false },
-                    Widget::Action { label: "Double size".into(), title: "Save the view as a picture, double size".into(), what: "picture2", args: Value::Null, disabled: false },
-                    Widget::Action { label: "CSV".into(), title: "Save the measurements as a table".into(), what: "csv", args: Value::Null, disabled: self.measures.is_empty() },
+                    Widget::Action { label: "Picture".into(), title: String::new(), what: "picture", args: Value::Null, disabled: false },
+                    Widget::Action { label: "Picture, double size".into(), title: String::new(), what: "picture2", args: Value::Null, disabled: false },
+                    Widget::Action { label: "Measurements as CSV".into(), title: String::new(), what: "csv", args: Value::Null, disabled: self.measures.is_empty() },
                 ],
             });
         }
@@ -283,7 +283,7 @@ impl Session {
             }
             out.push(Widget::Card { title: job.name.clone(), testid: "job", state: state.to_string(), items });
         }
-        out.push(Widget::Action { label: if self.jobs.is_empty() && self.scenes().next().is_none() { "Choose a file" } else { "Open another file" }.into(), title: "Open a point cloud".into(), what: "open", args: Value::Null, disabled: false });
+        out.push(Widget::Action { label: if self.jobs.is_empty() && self.scenes().next().is_none() { "Choose a file" } else { "Open another file" }.into(), title: String::new(), what: "open", args: Value::Null, disabled: false });
         out.push(text("LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS). A file can also be dropped anywhere on the window.", "dim"));
         out
     }
