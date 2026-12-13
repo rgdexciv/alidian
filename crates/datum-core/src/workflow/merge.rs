@@ -150,6 +150,11 @@ impl Session {
         theirs.project_load(text, false).map_err(|e| format!("The package for {name} is damaged: {e}"))?;
         let their_task = theirs.work.tasks.iter().find(|t| t.id == *task).cloned().ok_or_else(|| format!("The package for {name} has lost its task."))?;
         let my_task = self.task(task).cloned().ok_or("That task is gone.")?;
+        // A task under review or accepted here is not changed by a package.
+        if matches!(my_task.state, TaskState::InReview | TaskState::Accepted) {
+            return Err(format!("{name} is {} here; its package was not merged.", my_task.state.title()));
+        }
+        let sent = theirs.work.package.as_ref().map_or(0, |p| p.sent);
 
         // Objects: the main file's of this task out, the package's in. An
         // object the package says is this task's but that another task holds
@@ -181,12 +186,18 @@ impl Session {
             runs_merge(&mut runs, &runs_within(their_task.touched.get(scan).map_or(&[][..], Vec::as_slice), total));
             // The points that may change and the package's code for each,
             // then those codes in this file's numbering.
+            // A frame outside a frames task holds no point the package may paint.
+            let in_frames = scan.rsplit_once('#').and_then(|(_, f)| f.parse::<usize>().ok()).is_none_or(|f| my_task.scope.contains_frame(f));
             let mut picked: Vec<(u32, u8)> = Vec::new();
             for index in runs_indices(&runs) {
+                if others.iter().any(|t| t.touched.get(scan).is_some_and(|r| runs_contains(r, index))) {
+                    continue;
+                }
                 let ours = runs_contains(&mine_runs, index);
-                let free = my_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0) == 0 && !others.iter().any(|t| t.touched.get(scan).is_some_and(|r| runs_contains(r, index)));
-                if ours || free {
-                    picked.push((index, their_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0)));
+                let code = their_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0);
+                let unpainted = my_list.and_then(|l| l.get(index as usize)).copied().unwrap_or(0) == 0;
+                if ours || (unpainted && in_frames && code != 0) {
+                    picked.push((index, code));
                 }
             }
             let mut numbering: BTreeMap<u8, u8> = BTreeMap::new();
@@ -222,8 +233,18 @@ impl Session {
         // The task's record as it came back, within what a package may
         // change: its name, area or frames and assignee are the Lead's, and
         // only the states an annotator reaches come back.
-        let state = if matches!(their_task.state, TaskState::InProgress | TaskState::Submitted) { their_task.state } else { my_task.state };
-        let record = super::WorkTask { state, reworks: my_task.reworks.max(their_task.reworks), active_ms: my_task.active_ms.max(their_task.active_ms), touched: kept, ..my_task.clone() };
+        // States move only forward, as an annotator moves them; rework is
+        // counted here, not taken; time is at most the time since sending.
+        let rank = |s: TaskState| match s {
+            TaskState::ToDo | TaskState::Rework => 0,
+            TaskState::InProgress => 1,
+            _ => 2,
+        };
+        let state = if matches!(their_task.state, TaskState::InProgress | TaskState::Submitted) && rank(their_task.state) >= rank(my_task.state) { their_task.state } else { my_task.state };
+        let reworks = if my_task.state == TaskState::Rework && state != TaskState::Rework { my_task.reworks.saturating_add(1) } else { my_task.reworks };
+        let most = my_task.active_ms.saturating_add(self.wall_ms().saturating_sub(sent));
+        let active_ms = their_task.active_ms.clamp(my_task.active_ms, most.max(my_task.active_ms));
+        let record = super::WorkTask { state, reworks, active_ms, touched: kept, ..my_task.clone() };
         let record_changed = my_task != record;
         if let Some(slot) = self.work.tasks.iter_mut().find(|t| t.id == *task) {
             *slot = record;
@@ -233,8 +254,9 @@ impl Session {
         self.work.comments.retain(|c| c.task != *task);
         self.work.comments.extend(their_comments);
         let known: BTreeSet<String> = self.work.log.iter().map(|e| e.id.clone()).collect();
-        // Lines of this task only, and not the Lead's: the Lead works in the main file.
-        let fresh: Vec<_> = theirs.work.log.into_iter().filter(|e| e.task.as_ref() == Some(task) && e.role != Role::Lead && !known.contains(&e.id)).collect();
+        // Lines of this task only, made under the Annotator's hat: review and
+        // leading happen in the main file.
+        let fresh: Vec<_> = theirs.work.log.into_iter().filter(|e| e.task.as_ref() == Some(task) && e.role == Role::Annotator && !known.contains(&e.id)).collect();
         let logged = !fresh.is_empty();
         self.work.log.extend(fresh);
         let any = changed || record_changed || comments_changed || logged;

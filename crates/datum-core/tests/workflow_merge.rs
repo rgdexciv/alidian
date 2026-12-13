@@ -217,12 +217,25 @@ fn a_package_cannot_change_other_tasks_or_its_own_bounds() {
     t["touched"] = json!({ scan: [[0, 4_000_000_000u64], [theirs, 1]] });
     t["scope"] = json!({ "kind": "area", "ring": [[0.0, 0.0], [1e7, 0.0], [1e7, 1e7], [0.0, 1e7]] });
     t["assignee"] = json!("Ken");
+    t["state"] = json!("accepted");
+    t["active_ms"] = json!(9_000_000_000_000u64);
+    t["reworks"] = json!(40);
     v["work"]["log"].as_array_mut().unwrap().push(json!({ "id": "forged-1", "at": 1, "who": "Ken", "role": "lead", "task": tasks[1], "what": "Forged" }));
     let scope_before = work_scope(&lead, 0);
     lead.merge_packages(&[v.to_string()]).unwrap();
     assert_eq!(lead.painted_class(0, theirs).as_deref(), Some("ground"), "the other task's paint stays");
     assert_eq!(work_scope(&lead, 0), scope_before, "a task's area is the Lead's");
     assert!(!lead_log(&lead).iter().any(|e| e == "Forged"), "lines of other tasks are not taken");
+    let record = serde_json::from_str::<Value>(&lead.snapshot("work")).unwrap()["tasks"][0].clone();
+    assert_eq!(record["state"], "to_do", "a package does not accept its own task");
+    assert_eq!(record["reworks"], 0);
+    assert!(record["active_ms"].as_u64().unwrap() < 3_600_000, "time is at most the time since sending");
+    // A task under review here takes no package.
+    lead.run("task.open", &json!({ "id": tasks[0] })).unwrap();
+    for action in ["start", "submit", "review"] {
+        lead.run("task.act", &json!({ "action": action })).unwrap();
+    }
+    assert!(lead.merge_packages(&[annotator(&package, "Ken").project_json()]).unwrap_err().contains("In review"));
 }
 
 fn work_scope(s: &Session, task: usize) -> Value {
