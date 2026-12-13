@@ -87,6 +87,34 @@ static COMMANDS: &[Spec] = &[
     spec("measure.slope", "Measure a slope", "Measure", &[], true),
     spec("measure.point", "Read the coordinates of a point", "Measure", &[], true),
     spec("measure.finish", "Finish the measurement", "Measure", &[], false),
+    spec("draw.polyline", "Draw a line", "Draw", &["L"], true),
+    spec("draw.polygon", "Draw a polygon", "Draw", &["O"], true),
+    spec("draw.cuboid", "Draw a box", "Draw", &["B"], true),
+    spec("draw.arc", "Draw an arc", "Draw", &["R"], true),
+    spec("draw.spline", "Draw a curve", "Draw", &["Shift+R"], true),
+    spec("draw.edit", "Select and edit drawn objects", "Draw", &["V"], true),
+    spec("draw.cut", "Cut a line or polygon", "Draw", &["X"], true),
+    spec("draw.finish", "Finish the drawing", "Draw", &[], false),
+    spec("draw.delete", "Delete the selection", "Draw", &["Delete"], true),
+    spec("draw.select", "Select a drawn object", "Draw", &[], false),
+    spec("draw.select_none", "Select nothing", "Draw", &[], true),
+    spec("draw.rename", "Rename a drawn object", "Draw", &[], false),
+    spec("draw.update", "Change a box's size, heading or place", "Draw", &[], false),
+    spec("draw.merge", "Join the selected lines or polygons", "Draw", &["M"], true),
+    spec("draw.clone", "Copy the selection", "Draw", &["Ctrl+D"], true),
+    spec("draw.offset", "Offset the selection", "Draw", &["Shift+O"], true),
+    spec("draw.offset_distance", "Set the offset distance", "Draw", &[], false),
+    spec("draw.z_set", "Set the height of the selection", "Draw", &[], false),
+    spec("draw.z_ground", "Put the selection on the ground", "Draw", &["Shift+G"], true),
+    spec("draw.flatten", "Flatten the selection", "Draw", &[], false),
+    spec("draw.tolerance", "Set how closely curves are followed", "Draw", &[], false),
+    spec("snap.toggle", "Turn snapping on or off", "Draw", &["S"], true),
+    spec("snap.set", "Turn one kind of snapping on or off", "Draw", &[], false),
+    spec("snap.tolerance", "Set how far snapping reaches", "Draw", &[], false),
+    spec("snap.angle", "Set the angle step", "Draw", &[], false),
+    spec("edit.undo", "Undo", "Edit", &["Ctrl+Z"], true),
+    spec("edit.redo", "Redo", "Edit", &["Ctrl+Shift+Z", "Ctrl+Y"], true),
+    spec("edit.undo_to", "Go back or forward to a step", "Edit", &[], false),
     spec("measure.undo_point", "Take back the last point", "Measure", &[], false),
     spec("measure.delete", "Delete a measurement", "Measure", &[], false),
     spec("measure.rename", "Rename a measurement", "Measure", &[], false),
@@ -111,6 +139,8 @@ static COMMANDS: &[Spec] = &[
     spec("layout.show_keys", "Show the Keys panel", "Layout", &[], true),
     spec("layout.show_settings", "Show the Settings panel", "Layout", &[], true),
     spec("layout.show_frames", "Show the Frames panel", "Layout", &[], true),
+    spec("layout.show_draw", "Show the Draw panel", "Layout", &[], true),
+    spec("layout.show_history", "Show the History panel", "Layout", &[], true),
     spec("layout.move", "Move a panel", "Layout", &[], false),
     spec("layout.resize", "Resize a panel", "Layout", &[], false),
     spec("layout.close", "Close a panel", "Layout", &[], false),
@@ -360,7 +390,10 @@ impl Session {
                 self.theme = if self.theme == THEMES[0] { THEMES[1] } else { THEMES[0] }.to_string();
                 self.touch_all(&["look", "settings"]);
             }
-            "tool.select" => self.take_tool(None),
+            "tool.select" => {
+                self.take_tool(None);
+                self.take_draw_tool(None);
+            }
             "measure.point" | "measure.distance" | "measure.path" | "measure.area" | "measure.height" | "measure.angle" | "measure.slope" => {
                 self.take_tool(id.strip_prefix("measure.").and_then(Kind::parse));
             }
@@ -462,7 +495,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

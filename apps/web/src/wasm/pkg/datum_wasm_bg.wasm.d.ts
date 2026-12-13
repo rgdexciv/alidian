@@ -40,6 +40,7 @@ export const engine_run: (a: number, b: number, c: number, d: number, e: number)
 export const engine_say: (a: number, b: number, c: number) => void;
 export const engine_scene_close: (a: number, b: number) => void;
 export const engine_scene_open: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+export const engine_seed: (a: number, b: number, c: number) => void;
 export const engine_settings_load: (a: number, b: number, c: number) => [number, number];
 export const engine_snapshot: (a: number, b: number, c: number) => [number, number];
 export const engine_stats: (a: number) => [number, number];

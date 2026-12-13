@@ -12,14 +12,14 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 14] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames"];
+pub const TOPICS: [&str; 15] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw"];
 
 /// The topics the panels are drawn from: when any of these changes, so do
 /// the panels.
-const PANEL_SOURCES: [&str; 8] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames"];
+const PANEL_SOURCES: [&str; 9] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw"];
 
 /// The topics the toolbar is drawn from.
-const TOOLBAR_SOURCES: [&str; 4] = ["view", "measure", "commands", "palette"];
+const TOOLBAR_SOURCES: [&str; 5] = ["view", "measure", "commands", "palette", "draw"];
 
 /// The command list overlay.
 #[derive(Default)]
@@ -196,7 +196,7 @@ impl Session {
             return false;
         }
         // A tool in hand takes Escape, Enter and Backspace first.
-        if mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 && self.tool_key(&chord) {
+        if mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 && (self.draw_key(&chord) || self.tool_key(&chord)) {
             return true;
         }
         let Some(command) = self.keymap.resolve(&chord) else {
@@ -387,6 +387,7 @@ impl Session {
             "panels" => self.panels_snapshot(),
             "toolbar" => self.toolbar_snapshot(),
             "frames" => self.frames_snapshot(),
+            "draw" => self.draw_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures

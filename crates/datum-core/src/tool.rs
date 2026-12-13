@@ -32,6 +32,9 @@ impl Session {
     /// Pick up a measuring tool, or put the tool down. Any measurement in
     /// progress is dropped.
     pub(crate) fn take_tool(&mut self, kind: Option<Kind>) {
+        if kind.is_some() && self.drawing.tool.is_some() {
+            self.take_draw_tool(None);
+        }
         self.tool = kind;
         self.draft.clear();
         self.hover = None;

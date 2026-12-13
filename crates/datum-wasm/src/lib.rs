@@ -197,6 +197,9 @@ impl Engine {
                 let clips = session.clip_overlay(index);
                 over.lines.extend(clips.lines);
                 over.tris.extend(clips.tris);
+                let drawn = session.draw_overlay(index);
+                over.lines.extend(drawn.lines);
+                over.tris.extend(drawn.tris);
                 over
             })
             .collect();
@@ -471,6 +474,12 @@ impl Engine {
 
     pub fn frame_failed(&mut self, index: u32) {
         self.session.frame_failed(index as usize);
+    }
+
+    /// Ids of drawn objects start with these random numbers from the page,
+    /// so drawings from two sessions never clash.
+    pub fn seed(&mut self, hi: u32, lo: u32) {
+        self.session.seed(hi, lo);
     }
 
     /// How a text file's columns were read (JSON from `Importer.layout`).

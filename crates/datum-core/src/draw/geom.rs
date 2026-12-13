@@ -109,21 +109,20 @@ pub fn arc(a: DVec3, mid: DVec3, b: DVec3, tolerance: f64) -> Result<Vec<DVec3>,
     let mid_share = if sweep.abs() > 0.0 { (if sweep > 0.0 { turn(start, through) } else { std::f64::consts::TAU - turn(start, through) }) / sweep.abs() } else { 0.5 };
     let tolerance = tolerance.clamp(1e-6, radius);
     let step = 2.0 * (1.0 - tolerance / radius).clamp(-1.0, 1.0).acos();
-    let pieces = ((sweep.abs() / step.max(1e-9)).ceil() as usize).clamp(2, 10_000);
-    let height = |f: f64| if f <= mid_share { a.z + (mid.z - a.z) * f / mid_share.max(1e-12) } else { mid.z + (b.z - mid.z) * (f - mid_share) / (1.0 - mid_share).max(1e-12) };
-    let mut out = Vec::with_capacity(pieces + 1);
-    for i in 0..=pieces {
-        let f = i as f64 / pieces as f64;
-        let v = if i == 0 {
-            a
-        } else if i == pieces {
-            b
-        } else {
-            let t = start + sweep * f;
-            DVec3::new(centre.x + radius * t.cos(), centre.y + radius * t.sin(), height(f))
-        };
-        out.push(v);
-    }
+    // Two pieces, so the middle point the user clicked is a vertex, height and all.
+    let first = sweep * mid_share;
+    let mut out = vec![a];
+    let mut piece = |from: f64, by: f64, z0: f64, z1: f64, end: DVec3| {
+        let n = ((by.abs() / step.max(1e-9)).ceil() as usize).clamp(1, 5_000);
+        for i in 1..n {
+            let f = i as f64 / n as f64;
+            let t = from + by * f;
+            out.push(DVec3::new(centre.x + radius * t.cos(), centre.y + radius * t.sin(), z0 + (z1 - z0) * f));
+        }
+        out.push(end);
+    };
+    piece(start, first, a.z, mid.z, mid);
+    piece(start + first, sweep - first, mid.z, b.z, b);
     Ok(out)
 }
 

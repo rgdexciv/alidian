@@ -163,6 +163,8 @@ pub struct Session {
     closed: Vec<u32>,
     /// Text files to read again with chosen columns.
     pub(crate) rereads: Vec<(u32, Vec<String>)>,
+    /// Drawn objects, their history, and the drawing tool in hand.
+    pub(crate) drawing: crate::draw::Drawing,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -240,6 +242,7 @@ impl Session {
             failed_said: HashSet::new(),
             closed: Vec::new(),
             rereads: Vec::new(),
+            drawing: crate::draw::Drawing::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }
@@ -454,6 +457,7 @@ impl Session {
             dock: self.dock.clone(),
             docks: self.docks.clone(),
             keymap: self.keymap.clone(),
+            draw: self.drawing.settings,
         }
     }
 
@@ -477,7 +481,8 @@ impl Session {
         self.units = settings.units;
         self.dock = settings.dock;
         self.docks = settings.docks;
-        self.touch_all(&["commands", "view", "settings", "look", "measure", "layout"]);
+        self.drawing.settings = settings.draw;
+        self.touch_all(&["commands", "view", "settings", "look", "measure", "layout", "draw"]);
         if self.palette.open {
             self.touch("palette");
         }

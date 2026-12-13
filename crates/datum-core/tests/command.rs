@@ -50,8 +50,12 @@ fn every_listed_command_runs_without_arguments() {
     session.scene_open("a", tree(500));
     // Frame commands act on a recording.
     session.recording_open("drive", "KITTI drive", vec![0.0, 0.1, 0.2], vec![[0.0; 3]; 3], true);
+    // A listed command may refuse for what the session holds (nothing
+    // selected, nothing to undo), never for want of arguments.
     for spec in command::all().iter().filter(|s| s.listed) {
-        assert!(session.run(spec.id, &Value::Null).is_ok(), "{} should run with no arguments", spec.id);
+        if let Err(message) = session.run(spec.id, &Value::Null) {
+            assert!(!message.starts_with("This needs"), "{} should run with no arguments: {message}", spec.id);
+        }
     }
 }
 

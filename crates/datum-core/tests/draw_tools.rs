@@ -67,3 +67,135 @@ fn every_tool_says_what_to_do_next() {
     assert_eq!(ToolKind::Cuboid.takes(), Some(3));
     assert_eq!(ToolKind::Polyline.takes(), None);
 }
+
+// --- in the view -------------------------------------------------------------
+
+mod draw_common;
+use draw_common::*;
+
+#[test]
+fn clicks_make_a_polyline_and_enter_finishes() {
+    let mut s = open();
+    assert!(key(&mut s, "l"));
+    assert_eq!(draw(&s)["tool"], "Line");
+    for p in [at(2.0, 2.0, 0.0), at(10.0, 2.0, 0.0), at(10.0, 8.0, 0.0)] {
+        click(&mut s, p);
+    }
+    assert_eq!(draw(&s)["draft"], 3);
+    key(&mut s, "Enter");
+    let all = objects(&s);
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0]["kind"].as_str(), all[0]["corners"].as_u64()), (Some("line"), Some(3)));
+    assert!(near(corner(&all[0], 0), at(2.0, 2.0, 0.0), 1e-3));
+    assert!(near(corner(&all[0], 2), at(10.0, 8.0, 0.0), 1e-3));
+    assert_eq!(steps(&s), ["Draw line"]);
+    assert_eq!(draw(&s)["selected"][0], all[0]["id"]);
+    // The tool stays in hand for the next line.
+    assert_eq!((draw(&s)["tool"].as_str(), draw(&s)["draft"].as_u64()), (Some("Line"), Some(0)));
+}
+
+#[test]
+fn a_double_click_finishes_a_line() {
+    let mut s = open();
+    key(&mut s, "l");
+    click(&mut s, at(2.0, 2.0, 0.0));
+    double_click(&mut s, at(9.0, 3.0, 0.0));
+    let all = objects(&s);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0]["corners"], 2);
+}
+
+#[test]
+fn a_polygon_closes_on_its_first_vertex() {
+    let mut s = open();
+    key(&mut s, "o");
+    for p in [at(2.0, 2.0, 0.0), at(12.0, 2.0, 0.0), at(12.0, 9.0, 0.0), at(4.0, 11.0, 0.0), at(2.0, 2.0, 0.0)] {
+        click(&mut s, p);
+    }
+    let all = objects(&s);
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0]["kind"].as_str(), all[0]["corners"].as_u64()), (Some("polygon"), Some(4)));
+    assert!((all[0]["area"].as_f64().unwrap() - 73.0).abs() < 1e-3);
+    assert_eq!(steps(&s), ["Draw polygon"]);
+}
+
+#[test]
+fn corners_on_one_line_are_refused_in_the_view_with_a_reason() {
+    let mut s = open();
+    key(&mut s, "o");
+    for p in [at(2.0, 2.0, 0.0), at(6.0, 2.0, 0.0), at(10.0, 2.0, 0.0)] {
+        click(&mut s, p);
+    }
+    key(&mut s, "Enter");
+    assert!(objects(&s).is_empty());
+    assert!(message(&s).contains("line"), "{}", message(&s));
+    // The corners stay, so another can be added.
+    assert_eq!(draw(&s)["draft"], 3);
+}
+
+#[test]
+fn backspace_and_escape_behave_as_in_measuring() {
+    let mut s = open();
+    key(&mut s, "l");
+    click(&mut s, at(2.0, 2.0, 0.0));
+    click(&mut s, at(8.0, 2.0, 0.0));
+    key(&mut s, "Backspace");
+    assert_eq!(draw(&s)["draft"], 1);
+    key(&mut s, "Escape");
+    assert_eq!((draw(&s)["draft"].as_u64(), draw(&s)["tool"].as_str()), (Some(0), Some("Line")));
+    key(&mut s, "Escape");
+    assert!(draw(&s)["tool"].is_null());
+}
+
+#[test]
+fn dragging_still_turns_the_view_while_drawing() {
+    let mut s = open();
+    key(&mut s, "l");
+    let before = s.camera.yaw;
+    drag(&mut s, (W * 0.5, H * 0.5), (W * 0.5 + 200.0, H * 0.5));
+    assert!((s.camera.yaw - before).abs() > 0.1);
+    assert_eq!(draw(&s)["draft"], 0);
+}
+
+#[test]
+fn drawing_and_measuring_tools_put_each_other_down() {
+    let mut s = open();
+    key(&mut s, "l");
+    key(&mut s, "d");
+    let measure: serde_json::Value = serde_json::from_str(&s.snapshot("measure")).unwrap();
+    assert_eq!((draw(&s)["tool"].is_null(), measure["tool"].as_str()), (true, Some("measure.distance")));
+    key(&mut s, "o");
+    let measure: serde_json::Value = serde_json::from_str(&s.snapshot("measure")).unwrap();
+    assert_eq!((draw(&s)["tool"].as_str(), measure["tool"].as_str()), (Some("Polygon"), Some("select")));
+}
+
+#[test]
+fn the_toolbar_holds_the_drawing_tools_with_their_keys() {
+    let mut s = open();
+    key(&mut s, "o");
+    let bar = serde_json::to_value(s.toolbar()).unwrap();
+    let group = bar.as_array().unwrap().iter().find(|g| g["label"] == "Draw").cloned().expect("a Draw group");
+    let tools = group["tools"].as_array().unwrap();
+    let glyphs: Vec<&str> = tools.iter().map(|t| t["glyph"].as_str().unwrap()).collect();
+    assert_eq!(glyphs, ["polyline", "polygon", "cuboid", "arc", "spline", "vertex", "cut"]);
+    assert!(tools.iter().all(|t| !t["d"].as_str().unwrap().is_empty()));
+    let pressed: Vec<bool> = tools.iter().map(|t| t["pressed"].as_bool().unwrap()).collect();
+    assert_eq!(pressed, [false, true, false, false, false, false, false]);
+    assert_eq!(tools[0]["keys"][0], "L");
+}
+
+#[test]
+fn the_draw_panel_says_what_to_do_next_and_holds_the_snapping() {
+    let mut s = open();
+    key(&mut s, "l");
+    click(&mut s, at(2.0, 2.0, 0.0));
+    let p = panel(&s, "draw");
+    assert!(widget(&p, "Click the next point.").is_some());
+    let corners = widget(&p, "Corners").expect("a corner snapping switch");
+    assert_eq!(corners["on"], true);
+    press(&mut s, &corners, None).unwrap();
+    assert!(!s.settings().draw.vertex);
+    let reach = widget(&panel(&s, "draw"), "Snap reach").expect("a reach slider");
+    press(&mut s, &reach, Some(serde_json::json!(16))).unwrap();
+    assert_eq!(s.settings().draw.tolerance_px, 16.0);
+}

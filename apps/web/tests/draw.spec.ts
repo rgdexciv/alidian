@@ -1,0 +1,74 @@
+import { expect, test, type Page } from "@playwright/test";
+import { lasHills } from "./files";
+import { ready, stats, topic } from "./helpers";
+
+type Datum = { run(id: string, args: string): string };
+const run = (page: Page, id: string, args: unknown = null) =>
+  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+
+interface Drawn {
+  tool: string | null;
+  hint: string | null;
+  draft: number;
+  objects: Array<{ id: string; kind: string; name: string; corners: number; area: number }>;
+  selected: string[];
+  can_undo: boolean;
+  can_redo: boolean;
+  steps: Array<{ name: string; undone: boolean }>;
+}
+
+/** The hills seen from straight above: a square of points in the middle of the view. */
+async function hillsFromAbove(page: Page) {
+  await ready(page);
+  await run(page, "view.motion", { on: false });
+  await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(120_000) });
+  await expect
+    .poll(
+      async () => {
+        const a = await stats(page);
+        await page.waitForTimeout(200);
+        const b = await stats(page);
+        return a.total > 0 && a.points > 0 && a.points === b.points && a.loaded === b.loaded;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  await run(page, "view.top");
+  await page.waitForTimeout(300);
+  const box = (await page.getByTestId("stage").boundingBox())!;
+  return { cx: box.x + box.width / 2, cy: box.y + box.height / 2 };
+}
+
+test("a polygon drawn with clicks appears, undoes and redoes", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { cx, cy } = await hillsFromAbove(page);
+
+  await page.keyboard.press("o");
+  await expect(page.getByTestId("draw-hint")).toHaveText("Click the first corner.");
+  await page.mouse.click(cx - 100, cy - 80);
+  await page.mouse.click(cx + 100, cy - 80);
+  await page.mouse.click(cx + 60, cy + 90);
+  await expect(page.getByTestId("draw-hint")).toContainText("first corner closes it");
+  // A click on the first corner closes the polygon.
+  await page.mouse.click(cx - 100, cy - 80);
+
+  const drawn = await topic<Drawn>(page, "draw");
+  expect(drawn.objects).toHaveLength(1);
+  expect(drawn.objects[0]).toMatchObject({ kind: "polygon", corners: 3, name: "Polygon 1" });
+  expect(drawn.objects[0].area).toBeGreaterThan(10);
+  const panel = page.getByTestId("draw-panel");
+  await expect(panel.getByRole("button", { name: "Select Polygon 1" })).toBeVisible();
+
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.length).toBe(0);
+  await page.keyboard.press("Control+Shift+Z");
+  await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.length).toBe(1);
+
+  await page.getByTestId("tab-history").click();
+  const history = page.getByTestId("history-panel");
+  await expect(history.getByRole("button", { name: "Go back to just after “Draw polygon”" })).toBeVisible();
+  await history.getByRole("button", { name: /^Undo / }).click();
+  await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.length).toBe(0);
+  expect(errors).toEqual([]);
+});

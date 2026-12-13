@@ -467,6 +467,15 @@ export class Engine {
         return ret[0] >>> 0;
     }
     /**
+     * Ids of drawn objects start with these random numbers from the page,
+     * so drawings from two sessions never clash.
+     * @param {number} hi
+     * @param {number} lo
+     */
+    seed(hi, lo) {
+        wasm.engine_seed(this.__wbg_ptr, hi, lo);
+    }
+    /**
      * Take up settings saved on an earlier visit.
      * Take up saved settings. Returns the names of any that could not be
      * read and were set back; the page keeps the old text when there are.

@@ -387,6 +387,11 @@ impl<'a> Pen<'a> {
         }
     }
 
+    /// A filled triangle.
+    pub fn fill(&mut self, corners: [Vec3; 3], rgba: [u8; 4]) {
+        self.tri(corners, rgba);
+    }
+
     pub fn finish(self) -> Overlay {
         self.out
     }

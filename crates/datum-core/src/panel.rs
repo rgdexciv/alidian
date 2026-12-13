@@ -23,11 +23,11 @@ pub struct Run {
     pub arg: Option<&'static str>,
 }
 
-fn run(id: &'static str, args: Value) -> Run {
+pub(crate) fn run(id: &'static str, args: Value) -> Run {
     Run { id, args, arg: None }
 }
 
-fn with(id: &'static str, args: Value, arg: &'static str) -> Run {
+pub(crate) fn with(id: &'static str, args: Value, arg: &'static str) -> Run {
     Run { id, args, arg: Some(arg) }
 }
 
@@ -85,11 +85,11 @@ fn heading(text: &str) -> Widget {
     Widget::Heading { text: text.to_string() }
 }
 
-fn text(text: impl Into<String>, tone: &'static str) -> Widget {
+pub(crate) fn text(text: impl Into<String>, tone: &'static str) -> Widget {
     Widget::Text { text: text.into(), tone, testid: "" }
 }
 
-fn button(label: &str, title: &str, r: Run) -> Widget {
+pub(crate) fn button(label: &str, title: &str, r: Run) -> Widget {
     Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: false, run: r }
 }
 
@@ -98,7 +98,7 @@ fn pressed(label: &str, title: &str, on: bool, r: Run) -> Widget {
 }
 
 /// The same widget, greyed out when `off`.
-fn unless(widget: Widget, off: bool) -> Widget {
+pub(crate) fn unless(widget: Widget, off: bool) -> Widget {
     match widget {
         Widget::Button { label, title, pressed, primary, run, .. } => Widget::Button { label, title, pressed, disabled: off, primary, run },
         Widget::Action { label, title, what, args, primary, .. } => Widget::Action { label, title, what, args, disabled: off, primary },
@@ -106,7 +106,7 @@ fn unless(widget: Widget, off: bool) -> Widget {
     }
 }
 
-fn toggle(label: &str, on: bool, r: Run) -> Widget {
+pub(crate) fn toggle(label: &str, on: bool, r: Run) -> Widget {
     Widget::Toggle { label: label.to_string(), on, run: r }
 }
 
@@ -114,11 +114,11 @@ fn action(label: &str, what: &'static str, args: Value, primary: bool) -> Widget
     Widget::Action { label: label.to_string(), title: String::new(), what, args, disabled: false, primary }
 }
 
-fn row(label: &str, items: Vec<Widget>) -> Widget {
+pub(crate) fn row(label: &str, items: Vec<Widget>) -> Widget {
     Widget::Row { label: label.to_string(), items }
 }
 
-fn group(label: impl Into<String>, items: Vec<Widget>) -> Widget {
+pub(crate) fn group(label: impl Into<String>, items: Vec<Widget>) -> Widget {
     Widget::Group { label: label.into(), items }
 }
 
@@ -519,6 +519,8 @@ impl Session {
             Panel { id: "keys", title: "Keys", widgets: self.keys_panel() },
             Panel { id: "settings", title: "Settings", widgets: self.settings_panel() },
             Panel { id: "frames", title: "Frames", widgets: self.frames_panel() },
+            Panel { id: "draw", title: "Draw", widgets: self.draw_panel() },
+            Panel { id: "history", title: "History", widgets: self.history_panel() },
         ]
     }
 

@@ -98,3 +98,73 @@ fn a_step_that_changes_nothing_is_not_recorded() {
     assert!(!history.apply(&mut objects, "Delete nothing", 3, vec![(ObjectId("nobody".into()), None)]));
     assert_eq!(history.steps().len(), 1);
 }
+
+// --- in the session ----------------------------------------------------------
+
+mod draw_common;
+use datum_core::keymap::{CTRL, SHIFT};
+use draw_common::*;
+
+#[test]
+fn undo_and_redo_run_from_their_keys() {
+    let mut s = open();
+    draw_line(&mut s, &[at(2.0, 2.0, 0.0), at(9.0, 2.0, 0.0)]);
+    draw_line(&mut s, &[at(2.0, 5.0, 0.0), at(9.0, 5.0, 0.0)]);
+    assert_eq!(objects(&s).len(), 2);
+    assert!(ctrl(&mut s, "z"));
+    assert_eq!(objects(&s).len(), 1);
+    assert!(message(&s).contains("Draw line"), "{}", message(&s));
+    assert!(key_with(&mut s, "Z", CTRL | SHIFT));
+    assert_eq!(objects(&s).len(), 2);
+    ctrl(&mut s, "z");
+    assert!(ctrl(&mut s, "y"));
+    assert_eq!(objects(&s).len(), 2);
+    assert!(!steps(&s).iter().any(|n| n.contains("Undo")));
+}
+
+#[test]
+fn the_history_panel_lists_steps_newest_first_and_goes_back_to_one() {
+    let mut s = open();
+    draw_line(&mut s, &[at(2.0, 2.0, 0.0), at(9.0, 2.0, 0.0)]);
+    key(&mut s, "o");
+    for p in [at(2.0, 6.0, 0.0), at(9.0, 6.0, 0.0), at(9.0, 12.0, 0.0)] {
+        click(&mut s, p);
+    }
+    key(&mut s, "Enter");
+    key(&mut s, "Delete");
+    let p = panel(&s, "history");
+    assert_eq!(group_buttons(&p, "Done"), ["Delete", "Draw polygon", "Draw line"]);
+    // Going back to just after the line undoes two steps; they wait to be done again.
+    let line = widget(&p, "Draw line").unwrap();
+    press(&mut s, &line, None).unwrap();
+    assert_eq!(objects(&s).len(), 1);
+    let p = panel(&s, "history");
+    assert_eq!(group_buttons(&p, "Undone"), ["Draw polygon", "Delete"]);
+    let polygon = widget(&p, "Draw polygon").unwrap();
+    press(&mut s, &polygon, None).unwrap();
+    assert_eq!(objects(&s).len(), 2);
+    assert!(widget(&panel(&s, "history"), "Undo").is_some());
+}
+
+#[test]
+fn delete_removes_the_selected_object_in_one_step() {
+    let mut s = open();
+    draw_line(&mut s, &[at(2.0, 2.0, 0.0), at(9.0, 2.0, 0.0)]);
+    assert!(key(&mut s, "Delete"));
+    assert!(objects(&s).is_empty());
+    assert_eq!(steps(&s).last().map(String::as_str), Some("Delete"));
+    ctrl(&mut s, "z");
+    assert_eq!(objects(&s).len(), 1);
+    // Nothing selected: Delete says so.
+    s.run("draw.select_none", &serde_json::Value::Null).unwrap();
+    key(&mut s, "Delete");
+    assert_eq!(objects(&s).len(), 1);
+    assert!(message(&s).contains("selected"), "{}", message(&s));
+}
+
+#[test]
+fn ids_carry_the_pages_random_prefix() {
+    let mut s = open();
+    draw_line(&mut s, &[at(2.0, 2.0, 0.0), at(9.0, 2.0, 0.0)]);
+    assert!(objects(&s)[0]["id"].as_str().unwrap().starts_with("123456789abcdef0-"));
+}

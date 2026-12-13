@@ -50,6 +50,8 @@ pub struct Settings {
     pub dock: Dock,
     pub docks: std::collections::BTreeMap<String, Dock>,
     pub keymap: Keymap,
+    /// Snapping and how finely curves are drawn.
+    pub draw: crate::draw::DrawSettings,
 }
 
 impl Default for Settings {
@@ -70,6 +72,7 @@ impl Default for Settings {
             dock: Dock::default(),
             docks: std::collections::BTreeMap::new(),
             keymap: Keymap::default(),
+            draw: crate::draw::DrawSettings::default(),
         }
     }
 }
@@ -156,6 +159,7 @@ impl Settings {
             dock: self.dock.sanitized(),
             docks: self.docks.into_iter().filter(|(name, _)| !name.trim().is_empty()).take(32).map(|(name, dock)| (name.trim().to_string(), dock.sanitized())).collect(),
             keymap: self.keymap.sanitized(),
+            draw: self.draw.sanitized(),
         }
     }
 }

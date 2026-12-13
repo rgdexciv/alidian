@@ -76,6 +76,8 @@ pub(crate) struct Drag {
     button: Button,
     /// The cloud point that was under the pointer when turning began.
     pivot: Option<Vec3>,
+    /// The press took hold of a drawn corner: the drag moves it, not the view.
+    edit: bool,
 }
 
 /// A camera move in progress.
@@ -224,21 +226,36 @@ impl Session {
                 let Some(view) = views::hit(&self.rects(), ev.x, ev.y) else {
                     return;
                 };
+                // With the edit tool, a press on a selected object's corner or
+                // middle handle takes hold of it.
+                if ev.button == Button::Left && self.grab(view, ev.x, ev.y, ev.mods & SHIFT != 0) {
+                    self.drag = Some(Drag { view, mode: Mode::Orbit, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube: false, button: ev.button, pivot: None, edit: true });
+                    return;
+                }
                 let Some(mode) = self.mode_for(view, ev.button, ev.mods) else {
                     return;
                 };
                 let on_cube = view == 0 && self.cube_rect().is_some_and(|r| inside(r, ev.x, ev.y));
                 // Turning pivots on whatever part of the cloud was grabbed.
                 let pivot = if mode == Mode::Orbit && !on_cube { pick::pick(self, view, ev.x, ev.y, pick::RADIUS_PX).map(|hit| hit.local) } else { None };
-                self.drag = Some(Drag { view, mode, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube, button: ev.button, pivot });
+                self.drag = Some(Drag { view, mode, start: (ev.x, ev.y), last: (ev.x, ev.y), moved: false, on_cube, button: ev.button, pivot, edit: false });
             }
             PointerKind::Move => {
                 let Some(mut drag) = self.drag.take() else {
                     self.cube_hover = self.cube_face_at(ev.x, ev.y);
                     let view = views::hit(&self.rects(), ev.x, ev.y);
                     self.tool_hover(view, ev.x, ev.y);
+                    self.draw_hover(view, ev.x, ev.y);
                     return;
                 };
+                if drag.edit {
+                    drag.moved |= (ev.x - drag.start.0).abs() + (ev.y - drag.start.1).abs() > CLICK_SLOP;
+                    if drag.moved {
+                        self.grab_move(ev.x, ev.y);
+                    }
+                    self.drag = Some(drag);
+                    return;
+                }
                 let (dx, dy) = (ev.x - drag.last.0, ev.y - drag.last.1);
                 drag.last = (ev.x, ev.y);
                 drag.moved |= (ev.x - drag.start.0).abs() + (ev.y - drag.start.1).abs() > CLICK_SLOP;
@@ -263,6 +280,10 @@ impl Session {
                 let Some(drag) = self.drag.take() else {
                     return;
                 };
+                if drag.edit {
+                    self.grab_release();
+                    return;
+                }
                 if drag.moved {
                     return;
                 }
@@ -273,7 +294,7 @@ impl Session {
                         to.set_preset(preset);
                         self.go(to);
                     }
-                } else if drag.button == Button::Left {
+                } else if drag.button == Button::Left && !self.draw_click(drag.view, ev.x, ev.y, ev.mods & SHIFT != 0) {
                     self.click(drag.view, ev.x, ev.y);
                 }
             }

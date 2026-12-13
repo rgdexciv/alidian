@@ -128,6 +128,11 @@ export class Engine {
      */
     scene_open(name: string, tree: Uint8Array | number[]): number;
     /**
+     * Ids of drawn objects start with these random numbers from the page,
+     * so drawings from two sessions never clash.
+     */
+    seed(hi: number, lo: number): void;
+    /**
      * Take up settings saved on an earlier visit.
      * Take up saved settings. Returns the names of any that could not be
      * read and were set back; the page keeps the old text when there are.
@@ -291,6 +296,7 @@ export interface InitOutput {
     readonly engine_say: (a: number, b: number, c: number) => void;
     readonly engine_scene_close: (a: number, b: number) => void;
     readonly engine_scene_open: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly engine_seed: (a: number, b: number, c: number) => void;
     readonly engine_settings_load: (a: number, b: number, c: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
