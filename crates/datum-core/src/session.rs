@@ -3,12 +3,14 @@
 //! caller asks what to fetch, hands back what arrived, and is told what to
 //! upload, evict and draw.
 
-use crate::camera::Camera;
+use crate::camera::{Camera, Preset};
 use crate::cloud::Points;
 use crate::keymap::Keymap;
+use crate::nav::{Drag, Glide, Style};
 use crate::octree::{self, LodView, Octree};
 use crate::settings::Settings;
 use crate::ui::{Job, Palette, TOPICS};
+use crate::views::{self, Layout, ViewKind, Viewport};
 use glam::Vec3;
 use std::collections::{HashMap, HashSet};
 
@@ -78,6 +80,21 @@ pub struct Session {
     pub(crate) message: String,
     /// What the status topic last showed, to notice when it moves.
     shown: (u64, usize, usize),
+    /// How the canvas is split.
+    pub(crate) layout: Layout,
+    /// Canvas size in pixels.
+    pub(crate) canvas: (f32, f32),
+    /// The views as drawn in the latest frame.
+    pub(crate) ports: Vec<Viewport>,
+    pub(crate) style: Style,
+    pub(crate) drag: Option<Drag>,
+    pub(crate) glide: Option<Glide>,
+    /// Glide between views instead of jumping.
+    pub(crate) motion: bool,
+    pub(crate) grid: bool,
+    pub(crate) cube_hover: Option<Preset>,
+    /// What the view topic last showed of the main camera.
+    pub(crate) shown_view: (Option<Preset>, bool),
     /// World position of the session's own zero; the first scene sets it.
     origin: Option<[f64; 3]>,
     scenes: Vec<Option<Scene>>,
@@ -114,6 +131,16 @@ impl Session {
             revs: [1; TOPICS.len()],
             message: String::new(),
             shown: (0, 0, 0),
+            layout: Layout::default(),
+            canvas: (1.0, 1.0),
+            ports: Vec::new(),
+            style: Style::Orbit,
+            drag: None,
+            glide: None,
+            motion: true,
+            grid: true,
+            cube_hover: None,
+            shown_view: (None, false),
             origin: None,
             scenes: Vec::new(),
             cpu_limit: DEFAULT_CPU_LIMIT,
@@ -198,36 +225,69 @@ impl Session {
     // --- per frame ----------------------------------------------------------
 
     /// Work out what this frame draws and what is still missing. Call once
-    /// per frame, before drawing.
+    /// per frame, before drawing. The canvas is `aspect` times `viewport_h`
+    /// pixels wide and `viewport_h` tall.
     pub fn update(&mut self, aspect: f32, viewport_h: f32) {
         self.frame += 1;
         self.draw.clear();
         self.candidates.clear();
         self.drawn_points = 0;
-        let mut left = self.budget;
-        for (id, slot) in self.scenes.iter_mut().enumerate() {
-            let Some(scene) = slot else {
-                continue;
-            };
-            // The camera as this scene's own coordinates see it.
-            let mut camera = self.camera.clone();
-            camera.target -= Vec3::from(scene.shift);
-            let view = LodView::new(&camera, aspect, viewport_h);
-            octree::select(&scene.tree, &view, left, self.min_px, &mut scene.selected);
-            for &node in &scene.selected {
-                let count = u64::from(scene.tree.nodes[node as usize].count);
-                left = left.saturating_sub(count);
-                match scene.loaded.get_mut(&node) {
-                    Some(loaded) => {
-                        loaded.last_used = self.frame;
-                        self.draw.push(key_of(id as u32, node));
-                        self.drawn_points += count;
+        let h = if viewport_h.is_finite() && viewport_h > 0.0 { viewport_h } else { 1.0 };
+        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 1.0 };
+        self.canvas = (aspect * h, h);
+
+        let rects = views::rects(self.layout.count, self.canvas.0, self.canvas.1);
+        let kinds = ViewKind::for_count(self.layout.count);
+        // Each view gets an equal share of the points.
+        let share = self.budget / rects.len().max(1) as u64;
+        let mut ports = std::mem::take(&mut self.ports);
+        ports.resize_with(rects.len(), || Viewport { kind: ViewKind::Main, rect: [0.0; 4], camera: Camera::default(), draw: Vec::new() });
+        let mut asked: HashSet<(u32, u32)> = HashSet::new();
+        let mut shown: HashSet<u32> = HashSet::new();
+        for (index, (rect, kind)) in rects.iter().zip(kinds).enumerate() {
+            let camera = self.layout.camera(&self.camera, index);
+            let port = &mut ports[index];
+            port.kind = *kind;
+            port.rect = *rect;
+            port.draw.clear();
+            let mut left = share;
+            for (id, slot) in self.scenes.iter_mut().enumerate() {
+                let Some(scene) = slot else {
+                    continue;
+                };
+                // The camera as this scene's own coordinates see it.
+                let mut local = camera.clone();
+                local.target -= Vec3::from(scene.shift);
+                let view = LodView::new(&local, rect[2] / rect[3].max(1.0), rect[3]);
+                octree::select(&scene.tree, &view, left, self.min_px, &mut scene.selected);
+                for &node in &scene.selected {
+                    let count = u64::from(scene.tree.nodes[node as usize].count);
+                    left = left.saturating_sub(count);
+                    match scene.loaded.get_mut(&node) {
+                        Some(loaded) => {
+                            loaded.last_used = self.frame;
+                            let key = key_of(id as u32, node);
+                            port.draw.push(key);
+                            // A node shown in several views is still the same points.
+                            if shown.insert(key) {
+                                self.drawn_points += count;
+                            }
+                        }
+                        None if !scene.pending.contains(&node) => {
+                            if asked.insert((id as u32, node)) {
+                                self.candidates.push((id as u32, node));
+                            }
+                        }
+                        None => {}
                     }
-                    None if !scene.pending.contains(&node) => self.candidates.push((id as u32, node)),
-                    None => {}
                 }
             }
+            port.camera = camera;
         }
+        if let Some(main) = ports.first() {
+            self.draw.extend_from_slice(&main.draw);
+        }
+        self.ports = ports;
         let now = (self.drawn_points, self.loading(), self.cpu_bytes >> 20);
         if now != self.shown {
             self.shown = now;
@@ -263,7 +323,21 @@ impl Session {
         self.round_points
     }
 
-    /// Renderer keys to draw this frame, parents before children.
+    pub fn grid_on(&self) -> bool {
+        self.grid
+    }
+
+    /// Height of the lowest point of any scene, where the ground grid lies.
+    pub fn ground(&self) -> f32 {
+        self.scene_bounds().map_or(0.0, |(min, _)| min[2])
+    }
+
+    /// The views of the latest frame, main view first.
+    pub fn viewports(&self) -> &[Viewport] {
+        &self.ports
+    }
+
+    /// Renderer keys the main view draws this frame, parents before children.
     pub fn draw_keys(&self) -> &[u32] {
         &self.draw
     }

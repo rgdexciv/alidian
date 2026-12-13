@@ -53,12 +53,12 @@ test("zooming in brings finer points, zooming out lets them go", async ({ page }
   await settled(page, 200_000);
   const far = (await stats(page)).draws;
 
-  await page.evaluate(() => (window as unknown as { __datum: { zoom(f: number): void } }).__datum.zoom(0.2));
+  await page.evaluate(() => (window as unknown as { __datum: { run(i: string, a: string): string } }).__datum.run("view.zoom", JSON.stringify({ factor: 0.2 })));
   await settled(page, 200_000);
   const near = await stats(page);
   expect(near.points).toBeGreaterThan(0);
 
-  await page.evaluate(() => (window as unknown as { __datum: { zoom(f: number): void } }).__datum.zoom(40));
+  await page.evaluate(() => (window as unknown as { __datum: { run(i: string, a: string): string } }).__datum.run("view.zoom", JSON.stringify({ factor: 40 })));
   await settled(page, 200_000);
   expect((await stats(page)).draws).toBeLessThanOrEqual(far);
 });

@@ -4,11 +4,13 @@
 mod importer;
 mod jsfile;
 
+use datum_core::gizmo::{self, Overlay};
+use datum_core::nav::{Button, PointerEvent, PointerKind};
 use datum_core::scene;
 use datum_core::session::Session;
 use datum_core::settings::Settings;
 use datum_core::synth::{self, Tile};
-use datum_render::{DrawStats, FrameParams, Renderer};
+use datum_render::{DrawStats, FrameParams, Inset, Renderer, ViewDraw};
 use glam::Vec3;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
@@ -113,12 +115,14 @@ impl Engine {
         self.width = w;
         self.height = h;
         self.renderer.resize(w, h);
+        self.session.resize(w as f32, h as f32);
     }
 
     /// Draw one frame. `time_ms` is the animation-frame timestamp.
     pub fn frame(&mut self, time_ms: f64) {
         if self.last_time > 0.0 && time_ms > self.last_time {
             let interval = (time_ms - self.last_time) as f32;
+            self.session.advance(interval);
             if self.intervals.len() < INTERVALS {
                 self.intervals.push(interval);
             } else {
@@ -143,18 +147,40 @@ impl Engine {
     fn draw(&mut self) -> DrawStats {
         self.session.update(self.aspect(), self.height as f32);
         self.sync_gpu();
-        let camera = &self.session.camera;
-        let frame = FrameParams {
-            view_rot: camera.view_rot(),
-            proj: camera.proj(self.aspect()),
-            eye: camera.eye(),
-            point_px: self.session.point_px(),
-            atten: 0.0,
-            max_px: 64.0,
-            round: self.session.round_points(),
-        };
-        let keys = if self.bench_keys.is_empty() { self.session.draw_keys() } else { &self.bench_keys };
-        self.renderer.draw(&frame, keys)
+        let session = &self.session;
+        let bench = !self.bench_keys.is_empty();
+        let has_cloud = bench || session.scenes().next().is_some();
+        let ground = if bench { -8.0 } else { session.ground() };
+
+        // Build what goes over the points first, so the views can borrow it.
+        let grids: Vec<Option<Overlay>> = session.viewports().iter().map(|port| (has_cloud && session.grid_on()).then(|| gizmo::grid(&port.camera, ground))).collect();
+        // Nothing to find one's way around until a cloud is open.
+        let cube = session.cube_rect().filter(|_| has_cloud).map(|rect| (rect, gizmo::cube_camera(&session.camera), gizmo::view_cube(&session.camera, session.cube_hover())));
+
+        let views: Vec<ViewDraw<'_>> = session
+            .viewports()
+            .iter()
+            .enumerate()
+            .map(|(index, port)| {
+                let aspect = port.rect[2] / port.rect[3].max(1.0);
+                ViewDraw {
+                    rect: port.rect,
+                    frame: FrameParams {
+                        view_rot: port.camera.view_rot(),
+                        proj: port.camera.proj(aspect),
+                        eye: port.camera.eye(),
+                        point_px: session.point_px(),
+                        atten: 0.0,
+                        max_px: 64.0,
+                        round: session.round_points(),
+                    },
+                    keys: if bench { &self.bench_keys } else { &port.draw },
+                    under: grids[index].as_ref(),
+                    inset: cube.as_ref().filter(|_| index == 0).map(|(rect, camera, overlay)| Inset { rect: *rect, view_rot: camera.view_rot(), proj: camera.proj(1.0), overlay }),
+                }
+            })
+            .collect();
+        self.renderer.draw_views(&views)
     }
 
     /// Bring the GPU in step with what the session holds in memory.
@@ -192,20 +218,48 @@ impl Engine {
         .to_string()
     }
 
-    pub fn orbit(&mut self, dx: f32, dy: f32) {
-        self.session.camera.orbit(dx, dy);
+// --- pointer and wheel ----------------------------------------------------
+
+    /// The pointer did something over the canvas. `kind` is 0 for down, 1 for
+    /// move, 2 for up; `x`, `y` are canvas pixels from the top left;
+    /// `button` and `buttons` are the browser's own numbers.
+    pub fn pointer(&mut self, kind: u8, x: f32, y: f32, button: i32, buttons: u32, mods: u8) {
+        let kind = match kind {
+            0 => PointerKind::Down,
+            1 => PointerKind::Move,
+            _ => PointerKind::Up,
+        };
+        let button = if kind == PointerKind::Move {
+            // A move does not say which button; take it from those held.
+            match buttons {
+                b if b & 1 != 0 => Button::Left,
+                b if b & 2 != 0 => Button::Right,
+                b if b & 4 != 0 => Button::Middle,
+                _ => Button::None,
+            }
+        } else {
+            match button {
+                0 => Button::Left,
+                1 => Button::Middle,
+                2 => Button::Right,
+                _ => Button::None,
+            }
+        };
+        self.session.pointer(PointerEvent { kind, x, y, button, mods });
     }
 
-    pub fn pan(&mut self, dx: f32, dy: f32) {
-        let h = self.height as f32;
-        self.session.camera.pan(dx, dy, h);
+    /// The wheel turned. `delta_mode` is the browser's: 0 pixels, 1 lines,
+    /// 2 pages.
+    pub fn wheel(&mut self, x: f32, y: f32, delta_y: f32, delta_mode: u32, mods: u8) {
+        let pixels = match delta_mode {
+            1 => delta_y * 16.0,
+            2 => delta_y * 800.0,
+            _ => delta_y,
+        };
+        self.session.wheel(x, y, pixels, mods);
     }
 
-    pub fn zoom(&mut self, factor: f32) {
-        self.session.camera.zoom(factor);
-    }
-
-// --- commands, keys and panels -------------------------------------------
+    // --- commands, keys and panels -------------------------------------------
 
     /// Run a command by name with JSON arguments. Returns its result as JSON.
     pub fn run(&mut self, id: &str, args: &str) -> Result<String, JsValue> {

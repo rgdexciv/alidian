@@ -74,6 +74,7 @@ fn bad_arguments_are_errors_and_change_nothing() {
 #[test]
 fn commands_change_what_they_say() {
     let mut session = Session::new();
+    session.run("view.motion", &json!({ "on": false })).unwrap();
     session.run("look.point_size", &json!({ "px": 5 })).unwrap();
     assert_eq!(session.settings().point_px, 5.0);
     session.run("look.point_bigger", &Value::Null).unwrap();

@@ -5,6 +5,7 @@ import { useStore, useTopic } from "@/engine/store";
 import { CommandList } from "./CommandList";
 import { DropZone } from "./DropZone";
 import { Stage } from "./Stage";
+import { ViewBar } from "./ViewBar";
 
 function StatusLine() {
   const status = useTopic("status");
@@ -36,6 +37,7 @@ export function Shell() {
     <main className="fixed inset-0">
       <Stage />
       <DropZone />
+      <ViewBar />
       <StatusLine />
       <CommandList />
     </main>

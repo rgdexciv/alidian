@@ -43,8 +43,12 @@ export class Engine {
      * Each must be answered with `node_load` or `node_failed`.
      */
     node_wanted(): Uint32Array;
-    orbit(dx: number, dy: number): void;
-    pan(dx: number, dy: number): void;
+    /**
+     * The pointer did something over the canvas. `kind` is 0 for down, 1 for
+     * move, 2 for up; `x`, `y` are canvas pixels from the top left;
+     * `button` and `buttons` are the browser's own numbers.
+     */
+    pointer(kind: number, x: number, y: number, button: number, buttons: number, mods: number): void;
     /**
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
      */
@@ -80,7 +84,11 @@ export class Engine {
      */
     static topics(): string[];
     static version(): string;
-    zoom(factor: number): void;
+    /**
+     * The wheel turned. `delta_mode` is the browser's: 0 pixels, 1 lines,
+     * 2 pages.
+     */
+    wheel(x: number, y: number, delta_y: number, delta_mode: number, mods: number): void;
 }
 
 export class Importer {
@@ -127,8 +135,7 @@ export interface InitOutput {
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_node_wanted: (a: number) => [number, number];
-    readonly engine_orbit: (a: number, b: number, c: number) => void;
-    readonly engine_pan: (a: number, b: number, c: number) => void;
+    readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
     readonly engine_revision: (a: number, b: number, c: number) => number;
     readonly engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
@@ -139,7 +146,7 @@ export interface InitOutput {
     readonly engine_stats: (a: number) => [number, number];
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
-    readonly engine_zoom: (a: number, b: number) => void;
+    readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly importer_format: (a: number) => [number, number];
     readonly importer_new: (a: any) => number;
     readonly importer_node: (a: number, b: number) => [number, number, number];

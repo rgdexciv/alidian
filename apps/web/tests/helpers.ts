@@ -76,3 +76,46 @@ export async function pixel(page: Page, u: number, v: number): Promise<[number, 
 export async function topic<T = Record<string, unknown>>(page: Page, name: string): Promise<T> {
   return JSON.parse(await page.evaluate((n) => (window as unknown as { __datum: { snapshot(t: string): string } }).__datum.snapshot(n), name));
 }
+
+/**
+ * Share of pixels that are not background inside part of the 3D view. The
+ * rectangle is given as fractions of the canvas, from the top left.
+ */
+export async function coverageIn(page: Page, x: number, y: number, w: number, h: number): Promise<number> {
+  return page.evaluate(
+    ([fx, fy, fw, fh]) => {
+      const engine = (window as unknown as { __datum: { frame(t: number): void } }).__datum;
+      const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
+      engine.frame(performance.now());
+      const probe = document.createElement("canvas");
+      probe.width = stage.width;
+      probe.height = stage.height;
+      const ctx = probe.getContext("2d")!;
+      ctx.drawImage(stage, 0, 0);
+      const [px, py, pw, ph] = [Math.floor(fx * stage.width), Math.floor(fy * stage.height), Math.max(1, Math.floor(fw * stage.width)), Math.max(1, Math.floor(fh * stage.height))];
+      const data = ctx.getImageData(px, py, pw, ph).data;
+      let lit = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        // Brighter than the background, the grid and the divider between views.
+        if (data[i] + data[i + 1] + data[i + 2] > 150) lit++;
+      }
+      return lit / (data.length / 4);
+    },
+    [x, y, w, h] as const,
+  );
+}
+
+/** A small fingerprint of the picture, to tell whether it changed. */
+export async function picture(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const engine = (window as unknown as { __datum: { frame(t: number): void } }).__datum;
+    const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
+    engine.frame(performance.now());
+    const probe = document.createElement("canvas");
+    probe.width = 64;
+    probe.height = 40;
+    const ctx = probe.getContext("2d")!;
+    ctx.drawImage(stage, 0, 0, 64, 40);
+    return Array.from(ctx.getImageData(0, 0, 64, 40).data.filter((_, i) => i % 4 === 1), (v) => (v >> 4).toString(16)).join("");
+  });
+}

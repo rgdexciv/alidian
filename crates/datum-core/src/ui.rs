@@ -252,6 +252,12 @@ impl Session {
                 json!({ "scenes": scenes, "origin": self.origin(), "total": total })
             }
             "view" => json!({
+                "style": self.style.name(),
+                "preset": self.camera.preset().map(|p| p.name()),
+                "split": self.layout.count,
+                "linked": self.layout.linked,
+                "grid": self.grid,
+                "motion": self.motion,
                 "ortho": self.camera.ortho,
                 "budget": self.budget,
                 "min_px": self.min_px,

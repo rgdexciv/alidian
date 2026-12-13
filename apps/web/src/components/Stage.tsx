@@ -18,9 +18,16 @@ type Events = {
   webglcontextrestored: Event;
   pointerdown: PointerEvent;
   pointermove: PointerEvent;
+  pointerup: PointerEvent;
+  pointercancel: PointerEvent;
   wheel: WheelEvent;
   contextmenu: MouseEvent;
 };
+
+/** Which modifier keys are down, as the engine numbers them. */
+function modifiers(e: { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): number {
+  return (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+}
 
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -59,6 +66,8 @@ export function Stage() {
         const bridge = new Bridge(made);
         undo.push(() => bridge.dispose());
         attach(made, (files) => files.forEach((file) => bridge.open(file)));
+        // People who ask their system for less motion get jumps, not glides.
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) made.run("view.motion", JSON.stringify({ on: false }));
 
         const fit = () => made.resize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
         fit();
@@ -80,19 +89,30 @@ export function Stage() {
           }
         });
 
-        // Navigation: the page only reports what the pointer did.
-        listen("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
-        listen("pointermove", (e) => {
-          if (e.buttons === 0) return;
-          const dpr = window.devicePixelRatio || 1;
-          if (e.buttons & 2 || e.shiftKey) made.pan(e.movementX * dpr, -e.movementY * dpr);
-          else made.orbit(-e.movementX * 0.005, e.movementY * 0.005);
+        // The page only reports what the pointer did, in canvas pixels. What a
+        // drag or a turn of the wheel means is the engine's business.
+        const place = (e: MouseEvent): [number, number] => {
+          const box = canvas.getBoundingClientRect();
+          const scale = canvas.width / Math.max(1, box.width);
+          return [(e.clientX - box.left) * scale, (e.clientY - box.top) * scale];
+        };
+        const report = (kind: number) => (e: PointerEvent) => {
+          const [x, y] = place(e);
+          made.pointer(kind, x, y, e.button, e.buttons, modifiers(e));
+        };
+        listen("pointerdown", (e) => {
+          canvas.setPointerCapture(e.pointerId);
+          report(0)(e);
         });
+        listen("pointermove", report(1));
+        listen("pointerup", report(2));
+        listen("pointercancel", report(2));
         listen(
           "wheel",
           (e) => {
             e.preventDefault();
-            made.zoom(Math.exp(e.deltaY * 0.001));
+            const [x, y] = place(e);
+            made.wheel(x, y, e.deltaY, e.deltaMode, modifiers(e));
           },
           { passive: false },
         );
@@ -102,8 +122,7 @@ export function Stage() {
           // Keys pressed while composing text (Japanese input, for one) are
           // part of the text, not commands.
           if (e.isComposing || e.keyCode === 229) return;
-          const mods = (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
-          if (!made.key(e.key, e.code, mods, isTyping(e.target))) return;
+          if (!made.key(e.key, e.code, modifiers(e), isTyping(e.target))) return;
           e.preventDefault();
           // Show what the key did before the next key arrives: a panel the
           // engine just closed must not swallow it.

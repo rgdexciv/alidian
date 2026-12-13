@@ -34,7 +34,19 @@ export interface Job {
 export interface Topics {
   commands: CommandInfo[];
   scene: { scenes: SceneInfo[]; origin: [number, number, number]; total: number };
-  view: { ortho: boolean; budget: number; min_px: number; point_px: number; round_points: boolean };
+  view: {
+    style: "orbit" | "fly" | "topdown";
+    preset: string | null;
+    split: number;
+    linked: boolean;
+    grid: boolean;
+    motion: boolean;
+    ortho: boolean;
+    budget: number;
+    min_px: number;
+    point_px: number;
+    round_points: boolean;
+  };
   settings: Record<string, unknown>;
   status: { drawn: number; loading: number; held_mb: number; message: string };
   palette: { open: boolean; query: string; selected: number; items: CommandInfo[] };

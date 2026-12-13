@@ -2,6 +2,8 @@
 //! list and buttons all run commands through `Session::run`, so there is one
 //! place where an action is defined and checked.
 
+use crate::camera::Preset;
+use crate::nav::Style;
 use crate::session::Session;
 use crate::settings::{Settings, BUDGET_RANGE, POINT_PX_RANGE};
 use glam::Vec3;
@@ -26,6 +28,26 @@ static COMMANDS: &[Spec] = &[
     spec("view.fit", "Fit everything in view", "View", &["F"], true),
     spec("view.zoom_in", "Zoom in", "View", &["+", "="], true),
     spec("view.zoom_out", "Zoom out", "View", &["-"], true),
+    spec("view.zoom", "Zoom by a factor", "View", &[], false),
+    spec("view.top", "Look from the top", "View", &["Alt+7"], true),
+    spec("view.bottom", "Look from the bottom", "View", &["Ctrl+Alt+7"], true),
+    spec("view.front", "Look from the front", "View", &["Alt+1"], true),
+    spec("view.back", "Look from the back", "View", &["Ctrl+Alt+1"], true),
+    spec("view.right", "Look from the right", "View", &["Alt+3"], true),
+    spec("view.left", "Look from the left", "View", &["Ctrl+Alt+3"], true),
+    spec("view.iso", "Look from a corner", "View", &["Alt+0"], true),
+    spec("view.toggle_ortho", "Perspective or flat view", "View", &["Alt+5"], true),
+    spec("view.grid", "Show or hide the ground grid", "View", &["G"], true),
+    spec("view.split_1", "One view", "View", &[], true),
+    spec("view.split_2", "Two views side by side", "View", &[], true),
+    spec("view.split_3", "Three views", "View", &[], true),
+    spec("view.split_4", "Four views", "View", &[], true),
+    spec("view.split", "Split the canvas into views", "View", &[], false),
+    spec("view.link", "Link or unlink the side views", "View", &[], true),
+    spec("view.motion", "Glide or jump between views", "View", &[], false),
+    spec("nav.orbit", "Steer by turning around the target", "Navigate", &[], true),
+    spec("nav.fly", "Steer by flying", "Navigate", &[], true),
+    spec("nav.topdown", "Steer like a map", "Navigate", &[], true),
     spec("view.budget", "Set the point budget", "View", &[], false),
     spec("look.point_bigger", "Make points bigger", "Look", &["]"], true),
     spec("look.point_smaller", "Make points smaller", "Look", &["["], true),
@@ -76,11 +98,62 @@ impl Session {
         match id {
             "view.fit" => {
                 if let Some((min, max)) = self.scene_bounds() {
-                    self.camera.fit(Vec3::from(min), Vec3::from(max));
+                    let mut to = self.camera.clone();
+                    to.fit(Vec3::from(min), Vec3::from(max));
+                    self.go(to);
                 }
             }
             "view.zoom_in" => self.camera.zoom(0.8),
             "view.zoom_out" => self.camera.zoom(1.25),
+            "view.zoom" => {
+                let factor = number(args, "factor")? as f32;
+                if factor <= 0.0 {
+                    return Err("The zoom factor must be above zero.".into());
+                }
+                self.camera.zoom(factor);
+            }
+            "view.top" => self.look_from(Preset::Top),
+            "view.bottom" => self.look_from(Preset::Bottom),
+            "view.front" => self.look_from(Preset::Front),
+            "view.back" => self.look_from(Preset::Back),
+            "view.right" => self.look_from(Preset::Right),
+            "view.left" => self.look_from(Preset::Left),
+            "view.iso" => self.look_from(Preset::Iso),
+            "view.toggle_ortho" => {
+                self.camera.ortho = !self.camera.ortho;
+                self.view_moved();
+            }
+            "view.grid" => {
+                self.grid = args.get("on").and_then(Value::as_bool).unwrap_or(!self.grid);
+                self.touch("view");
+            }
+            "view.split_1" => self.split(1),
+            "view.split_2" => self.split(2),
+            "view.split_3" => self.split(3),
+            "view.split_4" => self.split(4),
+            "view.split" => {
+                let count = whole(args, "count")?;
+                if !(1..=4).contains(&count) {
+                    return Err("A canvas can be split into one to four views.".into());
+                }
+                self.split(count as u8);
+            }
+            "view.link" => {
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(!self.layout.linked);
+                if on {
+                    self.layout.linked = true;
+                } else {
+                    self.layout.unlink(&self.camera);
+                }
+                self.touch("view");
+            }
+            "view.motion" => {
+                self.motion = args.get("on").and_then(Value::as_bool).unwrap_or(!self.motion);
+                self.touch("view");
+            }
+            "nav.orbit" => self.steer(Style::Orbit),
+            "nav.fly" => self.steer(Style::Fly),
+            "nav.topdown" => self.steer(Style::TopDown),
             "view.budget" => {
                 self.budget = whole(args, "points")?.clamp(BUDGET_RANGE.0, BUDGET_RANGE.1);
                 self.touch_all(&["view", "settings"]);
@@ -153,6 +226,33 @@ impl Session {
             _ => return Err(format!("There is no command \"{id}\".")),
         }
         Ok(Value::Null)
+    }
+
+    fn look_from(&mut self, preset: Preset) {
+        let mut to = self.camera.clone();
+        to.set_preset(preset);
+        self.go(to);
+    }
+
+    fn split(&mut self, count: u8) {
+        self.layout.count = count.clamp(1, 4);
+        self.touch("view");
+    }
+
+    fn steer(&mut self, style: Style) {
+        self.style = style;
+        let mut to = self.camera.clone();
+        match style {
+            // A map is seen from straight above, without perspective.
+            Style::TopDown => {
+                to.set_preset(Preset::Top);
+                to.ortho = true;
+            }
+            Style::Fly => to.ortho = false,
+            Style::Orbit => {}
+        }
+        self.go(to);
+        self.touch("view");
     }
 
     fn set_point_px(&mut self, px: f32) {

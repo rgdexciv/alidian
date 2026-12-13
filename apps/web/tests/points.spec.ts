@@ -3,8 +3,6 @@ import { coverage, ready, stats } from "./helpers";
 
 type Datum = {
   bench_fill(n: number): void;
-  orbit(dx: number, dy: number): void;
-  zoom(f: number): void;
   run(id: string, args: string): string;
 };
 const datum = () => (window as unknown as { __datum: Datum }).__datum;
@@ -22,7 +20,7 @@ test("points are drawn and the camera moves them", async ({ page }) => {
   expect((await stats(page)).draws).toBe(64);
 
   // Moving far out shrinks the cloud on screen.
-  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.zoom(6));
+  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.run("view.zoom", JSON.stringify({ factor: 6 })));
   expect(await coverage(page)).toBeLessThan(filled * 0.5);
   expect(errors).toEqual([]);
   void datum;
@@ -33,6 +31,8 @@ test("bigger points cover more of the screen", async ({ page }) => {
   await page.evaluate(() => {
     const d = (window as unknown as { __datum: Datum }).__datum;
     d.bench_fill(20_000);
+    // Measure the points alone, without the ground grid.
+    d.run("view.grid", JSON.stringify({ on: false }));
     d.run("look.round_points", JSON.stringify({ on: false }));
     d.run("look.point_size", JSON.stringify({ px: 1 }));
   });

@@ -51,6 +51,7 @@ dependencies = [
 name = "datum-render"
 version = "0.1.0"
 dependencies = [
+ "datum-core",
  "glam",
  "glow",
 ]

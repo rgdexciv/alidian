@@ -187,18 +187,18 @@ export class Engine {
         return v1;
     }
     /**
-     * @param {number} dx
-     * @param {number} dy
+     * The pointer did something over the canvas. `kind` is 0 for down, 1 for
+     * move, 2 for up; `x`, `y` are canvas pixels from the top left;
+     * `button` and `buttons` are the browser's own numbers.
+     * @param {number} kind
+     * @param {number} x
+     * @param {number} y
+     * @param {number} button
+     * @param {number} buttons
+     * @param {number} mods
      */
-    orbit(dx, dy) {
-        wasm.engine_orbit(this.__wbg_ptr, dx, dy);
-    }
-    /**
-     * @param {number} dx
-     * @param {number} dy
-     */
-    pan(dx, dy) {
-        wasm.engine_pan(this.__wbg_ptr, dx, dy);
+    pointer(kind, x, y, button, buttons, mods) {
+        wasm.engine_pointer(this.__wbg_ptr, kind, x, y, button, buttons, mods);
     }
     /**
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
@@ -356,10 +356,16 @@ export class Engine {
         }
     }
     /**
-     * @param {number} factor
+     * The wheel turned. `delta_mode` is the browser's: 0 pixels, 1 lines,
+     * 2 pages.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} delta_y
+     * @param {number} delta_mode
+     * @param {number} mods
      */
-    zoom(factor) {
-        wasm.engine_zoom(this.__wbg_ptr, factor);
+    wheel(x, y, delta_y, delta_mode, mods) {
+        wasm.engine_wheel(this.__wbg_ptr, x, y, delta_y, delta_mode, mods);
     }
 }
 if (Symbol.dispose) Engine.prototype[Symbol.dispose] = Engine.prototype.free;
@@ -491,6 +497,12 @@ function __wbg_get_imports() {
         __wbg_bindVertexArray_cc64c48bf67ab8d4: function(arg0, arg1) {
             arg0.bindVertexArray(arg1);
         },
+        __wbg_blendFunc_378a3be8ab6cb7d0: function(arg0, arg1, arg2) {
+            arg0.blendFunc(arg1 >>> 0, arg2 >>> 0);
+        },
+        __wbg_blendFunc_68b4cfb9bd98a13f: function(arg0, arg1, arg2) {
+            arg0.blendFunc(arg1 >>> 0, arg2 >>> 0);
+        },
         __wbg_bufferData_2fb8740d60478bf0: function(arg0, arg1, arg2, arg3) {
             arg0.bufferData(arg1 >>> 0, arg2, arg3 >>> 0);
         },
@@ -581,11 +593,23 @@ function __wbg_get_imports() {
         __wbg_depthFunc_584bfa0174e7628a: function(arg0, arg1) {
             arg0.depthFunc(arg1 >>> 0);
         },
+        __wbg_depthMask_276856a569045897: function(arg0, arg1) {
+            arg0.depthMask(arg1 !== 0);
+        },
+        __wbg_depthMask_2ba7e83178c3cec3: function(arg0, arg1) {
+            arg0.depthMask(arg1 !== 0);
+        },
         __wbg_detachShader_c85365fd7844e9b3: function(arg0, arg1, arg2) {
             arg0.detachShader(arg1, arg2);
         },
         __wbg_detachShader_f1bbf36cb414e038: function(arg0, arg1, arg2) {
             arg0.detachShader(arg1, arg2);
+        },
+        __wbg_disable_2ead6c11cefd0322: function(arg0, arg1) {
+            arg0.disable(arg1 >>> 0);
+        },
+        __wbg_disable_8a9e81e6d64d046b: function(arg0, arg1) {
+            arg0.disable(arg1 >>> 0);
         },
         __wbg_drawArrays_a9c18db2e94f4a82: function(arg0, arg1, arg2, arg3) {
             arg0.drawArrays(arg1 >>> 0, arg2, arg3);
@@ -767,6 +791,12 @@ function __wbg_get_imports() {
         __wbg_readPixels_7c7b54a733248182: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
             arg0.readPixels(arg1, arg2, arg3, arg4, arg5 >>> 0, arg6 >>> 0, arg7);
         }, arguments); },
+        __wbg_scissor_17956d9d23dfe025: function(arg0, arg1, arg2, arg3, arg4) {
+            arg0.scissor(arg1, arg2, arg3, arg4);
+        },
+        __wbg_scissor_bb7201f050f220ac: function(arg0, arg1, arg2, arg3, arg4) {
+            arg0.scissor(arg1, arg2, arg3, arg4);
+        },
         __wbg_set_2793479888329cb6: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = Reflect.set(arg0, arg1, arg2);
             return ret;
