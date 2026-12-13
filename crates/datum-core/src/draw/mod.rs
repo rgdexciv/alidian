@@ -117,3 +117,5 @@ pub mod geom;
 pub mod export;
 
 pub mod ops;
+
+pub mod snap;
