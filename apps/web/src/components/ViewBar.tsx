@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { run, useTopic } from "@/engine/store";
+import { ExportDialog } from "./ExportDialog";
 
 function Button({ label, title, pressed, onClick }: { label: string; title: string; pressed?: boolean; onClick: () => void }) {
   return (
@@ -31,6 +33,7 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
 export function ViewBar() {
   const view = useTopic("view");
   const scenes = useTopic("scene")?.scenes.length ?? 0;
+  const [exporting, setExporting] = useState(false);
   if (!view || scenes === 0) return null;
 
   const looks: Array<[string, string, string]> = [
@@ -68,6 +71,10 @@ export function ViewBar() {
         ))}
         <Button label="Link" title="Link or unlink the side views" pressed={view.linked} onClick={() => run("view.link")} />
       </Group>
+      <Group label="Files">
+        <Button label="Export" title="Export points, a picture or measurements" pressed={exporting} onClick={() => setExporting(!exporting)} />
+      </Group>
+      {exporting ? <ExportDialog onClose={() => setExporting(false)} /> : null}
     </div>
   );
 }

@@ -17,6 +17,10 @@ export class Engine {
      * Turn the camera a little every frame.
      */
     bench_spin(on: boolean): void;
+    /**
+     * The clips as JSON, to hand to `Importer.export`.
+     */
+    clips_json(): string;
     context_lost(): void;
     context_restored(): void;
     /**
@@ -24,6 +28,10 @@ export class Engine {
      */
     frame(time_ms: number): void;
     job_begin(name: string): number;
+    /**
+     * A job that made no scene, such as an export, finished.
+     */
+    job_done(job: number, note: string): void;
     job_fail(job: number, message: string): void;
     job_progress(job: number, value: number): void;
     /**
@@ -44,6 +52,10 @@ export class Engine {
      * The text of each label.
      */
     label_texts(): string[];
+    /**
+     * Every measurement as a comma-separated table.
+     */
+    measures_csv(): string;
     constructor(canvas: HTMLCanvasElement);
     node_failed(scene: number, node: number): void;
     node_load(scene: number, node: number, bytes: Uint8Array | number[]): void;
@@ -103,6 +115,12 @@ export class Engine {
 export class Importer {
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Write every point that passes the clips as a file of the given kind
+     * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
+     * `Engine.clips_json`.
+     */
+    export(format: string, clips: string, on_progress: Function): Uint8Array;
     format(): string;
     constructor(file: File);
     /**
@@ -132,16 +150,19 @@ export interface InitOutput {
     readonly engine_bench_draw: (a: number, b: number) => void;
     readonly engine_bench_fill: (a: number, b: number) => [number, number];
     readonly engine_bench_spin: (a: number, b: number) => void;
+    readonly engine_clips_json: (a: number) => [number, number];
     readonly engine_context_lost: (a: number) => void;
     readonly engine_context_restored: (a: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
     readonly engine_job_begin: (a: number, b: number, c: number) => number;
+    readonly engine_job_done: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_fail: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_progress: (a: number, b: number, c: number) => void;
     readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_label_places: (a: number) => [number, number];
     readonly engine_label_texts: (a: number) => [number, number];
+    readonly engine_measures_csv: (a: number) => [number, number];
     readonly engine_new: (a: any) => [number, number, number];
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
@@ -158,6 +179,7 @@ export interface InitOutput {
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
     readonly importer_format: (a: number) => [number, number];
     readonly importer_new: (a: any) => number;
     readonly importer_node: (a: number, b: number) => [number, number, number];

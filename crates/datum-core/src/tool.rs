@@ -13,6 +13,16 @@ impl Session {
         &self.measures
     }
 
+    /// Every measurement as a comma-separated table.
+    pub fn measures_csv(&self) -> String {
+        crate::export::measures_csv(&self.measures, &self.units)
+    }
+
+    /// The clips as JSON, for the worker that writes an export.
+    pub fn clips_json(&self) -> String {
+        crate::export::clips_to_json(&self.clips)
+    }
+
     /// A world position in the session's own coordinates.
     pub(crate) fn to_local(&self, world: [f64; 3]) -> Vec3 {
         let o = self.origin();

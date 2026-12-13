@@ -104,17 +104,19 @@ interface Store {
   topics: Partial<Topics>;
   /** Hand files to the importer. */
   openFiles: (files: File[]) => void;
+  /** Write a scene's points to a file of the given kind. */
+  exportScene: (scene: number, name: string, format: string) => void;
 }
 
 const SETTINGS_KEY = "datum-settings";
 
-export const useStore = create<Store>(() => ({ engine: null, topics: {}, openFiles: () => {} }));
+export const useStore = create<Store>(() => ({ engine: null, topics: {}, openFiles: () => {}, exportScene: () => {} }));
 
 let names: string[] = [];
 const seen = new Map<string, number>();
 
 /** Take up a new engine: restore saved settings and start from a clean slate. */
-export function attach(engine: Engine, openFiles: (files: File[]) => void) {
+export function attach(engine: Engine, openFiles: Store["openFiles"], exportScene: Store["exportScene"]) {
   names = Engine.topics();
   seen.clear();
   try {
@@ -123,12 +125,12 @@ export function attach(engine: Engine, openFiles: (files: File[]) => void) {
   } catch {
     // Storage can be blocked; the defaults are fine.
   }
-  useStore.setState({ engine, topics: {}, openFiles });
+  useStore.setState({ engine, topics: {}, openFiles, exportScene });
   sync(engine);
 }
 
 export function detach(engine: Engine) {
-  if (useStore.getState().engine === engine) useStore.setState({ engine: null, topics: {}, openFiles: () => {} });
+  if (useStore.getState().engine === engine) useStore.setState({ engine: null, topics: {}, openFiles: () => {}, exportScene: () => {} });
 }
 
 /** Fetch the topics whose content changed. Called once per frame. */

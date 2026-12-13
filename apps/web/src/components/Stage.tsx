@@ -65,7 +65,11 @@ export function Stage() {
         window.__datum = made;
         const bridge = new Bridge(made);
         undo.push(() => bridge.dispose());
-        attach(made, (files) => files.forEach((file) => bridge.open(file)));
+        attach(
+          made,
+          (files) => files.forEach((file) => bridge.open(file)),
+          (scene, name, format) => bridge.export(scene, name, format),
+        );
         // People who ask their system for less motion get jumps, not glides.
         if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) made.run("view.motion", JSON.stringify({ on: false }));
 

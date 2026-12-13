@@ -408,6 +408,21 @@ impl Engine {
         }
     }
 
+    /// A job that made no scene, such as an export, finished.
+    pub fn job_done(&mut self, job: u32, note: &str) {
+        self.session.job_done(job, 0, note);
+    }
+
+    /// The clips as JSON, to hand to `Importer.export`.
+    pub fn clips_json(&self) -> String {
+        self.session.clips_json()
+    }
+
+    /// Every measurement as a comma-separated table.
+    pub fn measures_csv(&self) -> String {
+        self.session.measures_csv()
+    }
+
     pub fn job_fail(&mut self, job: u32, message: &str) {
         self.session.job_fail(job, message);
     }

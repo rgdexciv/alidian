@@ -50,6 +50,18 @@ export class Bridge {
             console.warn(`Datum: node ${message.id} of ${file.name} could not be used:`, reason);
           }
           break;
+        case "export-progress":
+          engine.job_progress(message.job, message.value);
+          break;
+        case "exported": {
+          const base = file.name.replace(/\.[^.]+$/, "");
+          save(new Blob([message.bytes as BlobPart]), `${base}-export.${message.format}`);
+          engine.job_done(message.job, "saved");
+          break;
+        }
+        case "export-error":
+          engine.job_fail(message.job, message.message);
+          break;
         case "node-error":
           engine.node_failed(scene, message.id);
           console.warn(`Datum: node ${message.id} of ${file.name} could not be read: ${message.message}`);
@@ -70,6 +82,17 @@ export class Bridge {
     worker.postMessage({ type: "open", file } satisfies ToWorker);
   }
 
+  /** Write a scene's points, with the clips that are on, as a file of the given kind. */
+  export(scene: number, name: string, format: string) {
+    const worker = this.workers.get(scene);
+    const job = this.engine.job_begin(`${name} as ${format.toUpperCase()}`);
+    if (!worker) {
+      this.engine.job_fail(job, "That scene is no longer open.");
+      return;
+    }
+    worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json() } satisfies ToWorker);
+  }
+
   /** Ask the workers for the nodes the engine wants. Call once per frame. */
   pump() {
     const wanted = this.engine.node_wanted();
@@ -86,4 +109,15 @@ export class Bridge {
     this.workers.clear();
     this.reading.clear();
   }
+}
+
+/** Hand a file to the browser to save. */
+export function save(blob: Blob, name: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }

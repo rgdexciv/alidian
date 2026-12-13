@@ -3,6 +3,7 @@
 //! view.
 
 use crate::jsfile::JsFile;
+use datum_core::export::{self, Job};
 use datum_core::io::{self, OpenOpts};
 use datum_core::octree::{self, BuildOpts, Built};
 use datum_core::scene;
@@ -67,6 +68,25 @@ impl Importer {
     pub fn node(&self, id: u32) -> Result<js_sys::Uint8Array, JsValue> {
         let chunk = self.built.as_ref().and_then(|b| b.chunks.get(id as usize)).ok_or_else(|| fail(format!("There is no node {id}.")))?;
         Ok(js_sys::Uint8Array::from(&scene::encode_node(chunk)[..]))
+    }
+
+    /// Write every point that passes the clips as a file of the given kind
+    /// ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
+    /// `Engine.clips_json`.
+    pub fn export(&self, format: &str, clips: &str, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+        let built = self.built.as_ref().ok_or_else(|| fail("No file is open."))?;
+        let format = export::format_named(format).ok_or_else(|| fail(format!("There is no export format \"{format}\".")))?;
+        let clips = export::clips_from_json(clips);
+        let job = Job { chunks: &built.chunks, origin: built.tree.origin, attrs: built.tree.attrs, clips: &clips };
+        let mut last = -1.0_f32;
+        let mut report = |value: f32| {
+            if value - last >= 0.01 || value >= 1.0 {
+                last = value;
+                let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
+            }
+        };
+        let bytes = export::export(&job, format, &mut report).map_err(fail)?;
+        Ok(js_sys::Uint8Array::from(&bytes[..]))
     }
 
     /// What the reader had to say about the file.

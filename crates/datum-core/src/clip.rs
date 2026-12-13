@@ -6,6 +6,7 @@ use crate::gizmo::{Overlay, Vertex};
 use crate::measure::Kind;
 use crate::session::Session;
 use glam::{DVec3, Vec3};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Clips of each kind the point shader can apply itself. The rest are
@@ -13,13 +14,13 @@ use serde_json::{json, Value};
 pub const GPU_BOXES: usize = 4;
 pub const GPU_SLABS: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Keep {
     Inside,
     Outside,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Shape {
     /// A box turned about the vertical by `yaw` radians.
     Box { center: [f64; 3], half: [f64; 3], yaw: f64 },
@@ -96,7 +97,7 @@ impl Shape {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     pub id: u64,
     pub name: String,

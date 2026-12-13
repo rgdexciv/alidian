@@ -216,6 +216,18 @@ impl Session {
         }
     }
 
+    /// A job that made no scene, such as an export, finished. `note` says
+    /// what came of it.
+    pub fn job_done(&mut self, id: u32, points: u64, note: &str) {
+        if let Some(job) = self.job_mut(id) {
+            job.state = JobState::Ready;
+            job.progress = 1.0;
+            job.points = points;
+            job.format = note.to_string();
+            self.touch("jobs");
+        }
+    }
+
     pub(crate) fn job_dismiss(&mut self, id: u32) {
         let before = self.jobs.len();
         self.jobs.retain(|job| job.id != id);

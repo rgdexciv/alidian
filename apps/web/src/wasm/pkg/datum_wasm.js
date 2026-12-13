@@ -36,6 +36,22 @@ export class Engine {
     bench_spin(on) {
         wasm.engine_bench_spin(this.__wbg_ptr, on);
     }
+    /**
+     * The clips as JSON, to hand to `Importer.export`.
+     * @returns {string}
+     */
+    clips_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_clips_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
     context_lost() {
         wasm.engine_context_lost(this.__wbg_ptr);
     }
@@ -61,6 +77,17 @@ export class Engine {
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.engine_job_begin(this.__wbg_ptr, ptr0, len0);
         return ret >>> 0;
+    }
+    /**
+     * A job that made no scene, such as an export, finished.
+     * @param {number} job
+     * @param {string} note
+     */
+    job_done(job, note) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(note, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_job_done(this.__wbg_ptr, val2, ptr0, len0);
     }
     /**
      * @param {number} job
@@ -161,6 +188,22 @@ export class Engine {
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * Every measurement as a comma-separated table.
+     * @returns {string}
+     */
+    measures_csv() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_measures_csv(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
     /**
      * @param {HTMLCanvasElement} canvas
@@ -401,6 +444,33 @@ export class Importer {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_importer_free(ptr, 0);
+    }
+    /**
+     * Write every point that passes the clips as a file of the given kind
+     * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
+     * `Engine.clips_json`.
+     * @param {string} format
+     * @param {string} clips
+     * @param {Function} on_progress
+     * @returns {Uint8Array}
+     */
+    export(format, clips, on_progress) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(clips, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.importer_export(this.__wbg_ptr, ptr0, len0, ptr1, len1, on_progress);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * @returns {string}
