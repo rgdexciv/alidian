@@ -114,6 +114,11 @@ pub struct Session {
     /// Where the panels sit, and layouts saved by name.
     pub(crate) dock: Dock,
     pub(crate) docks: std::collections::BTreeMap<String, Dock>,
+    /// What the export controls are set to.
+    pub(crate) export_scene: u32,
+    pub(crate) export_format: String,
+    /// Bumped by changes that only the panels show.
+    pub(crate) panels_rev: u32,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -185,6 +190,9 @@ impl Session {
             next_clip: 0,
             dock: Dock::default(),
             docks: std::collections::BTreeMap::new(),
+            export_scene: 0,
+            export_format: "las".to_string(),
+            panels_rev: 0,
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),

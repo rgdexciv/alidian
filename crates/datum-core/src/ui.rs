@@ -12,7 +12,11 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 11] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout"];
+pub const TOPICS: [&str; 12] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels"];
+
+/// The topics the panels are drawn from: when any of these changes, so do
+/// the panels.
+const PANEL_SOURCES: [&str; 7] = ["scene", "view", "jobs", "look", "measure", "clip", "settings"];
 
 /// The command list overlay.
 #[derive(Default)]
@@ -82,6 +86,10 @@ impl Session {
     /// A number that changes whenever the topic's snapshot would. 0 for a
     /// topic that does not exist.
     pub fn revision(&self, topic: &str) -> u32 {
+        if topic == "panels" {
+            // The panels show a bit of everything, so they change with it.
+            return PANEL_SOURCES.iter().fold(self.panels_rev, |sum, t| sum.wrapping_add(self.revision(t))).max(1);
+        }
         TOPICS.iter().position(|t| *t == topic).map_or(0, |i| self.revs[i])
     }
 
@@ -286,6 +294,7 @@ impl Session {
             "settings" => serde_json::to_value(self.settings()).unwrap_or(Value::Null),
             "clip" => self.clip_snapshot(),
             "layout" => self.layout_snapshot(),
+            "panels" => self.panels_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures

@@ -103,6 +103,8 @@ static COMMANDS: &[Spec] = &[
     spec("layout.save", "Save the layout", "Layout", &[], false),
     spec("layout.load", "Use a saved layout", "Layout", &[], false),
     spec("layout.delete", "Delete a saved layout", "Layout", &[], false),
+    spec("export.format", "Choose the export format", "Export", &[], false),
+    spec("export.scene", "Choose the scene to export", "Export", &[], false),
     spec("scene.close", "Close a scene", "Scene", &[], false),
     spec("palette.open", "Open the command list", "App", &["Ctrl+K"], true),
     spec("palette.close", "Close the command list", "App", &[], false),
@@ -418,7 +420,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

@@ -14,6 +14,7 @@ pub mod math;
 pub mod measure;
 pub mod nav;
 pub mod octree;
+pub mod panel;
 pub mod pick;
 pub mod ramp;
 pub mod scene;
