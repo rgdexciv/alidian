@@ -1,0 +1,13 @@
+target/
+node_modules/
+.next/
+out/
+*.log
+.env*
+.vercel
+test-results/
+playwright-report/
+*.tsbuildinfo
+next-env.d.ts
+.superpowers/
+samples/
