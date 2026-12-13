@@ -516,6 +516,20 @@ impl Engine {
         self.session.seed(hi, lo);
     }
 
+    /// One task as a package file for its annotator (the Lead's).
+    pub fn package_json(&mut self, task: &str) -> Result<String, JsValue> {
+        self.session.package_json(task).map_err(fail)
+    }
+
+    /// Merge returned packages (a JSON list of their texts) into the main
+    /// file; what happened is said on the status line, a refusal too.
+    pub fn merge_packages(&mut self, texts: &str) {
+        let texts: Vec<String> = serde_json::from_str(texts).unwrap_or_default();
+        if let Err(why) = self.session.merge_packages(&texts) {
+            self.session.say(&why);
+        }
+    }
+
     /// The wall-clock time now, in milliseconds since 1970, so the log can
     /// say when each change was made.
     pub fn set_epoch(&mut self, ms: f64) {

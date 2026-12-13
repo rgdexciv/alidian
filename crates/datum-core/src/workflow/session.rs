@@ -25,6 +25,10 @@ pub struct Work {
     pub epoch_ms: f64,
     /// When someone last did something, on the session clock.
     pub last_input_ms: f64,
+    /// Set when this file is a package of one task, sent from a main file.
+    pub package: Option<super::Package>,
+    /// Tasks that came back in more than one copy, waiting for the Lead.
+    pub conflicts: Vec<super::Conflict>,
 }
 
 impl Session {
@@ -222,10 +226,12 @@ impl Session {
             "status": self.work_status(),
             "log": self.work.log.get(from..).unwrap_or_default(),
             "log_count": self.work.log.len(),
+            "package": self.work.package,
+            "conflicts": self.work.conflicts.iter().map(|c| json!({ "task": c.task, "copies": c.copies.iter().map(|t| super::merge::summary(t, &c.task)).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         })
     }
 
-    fn lead_only(&self, what: &str) -> Result<(), String> {
+    pub(crate) fn lead_only(&self, what: &str) -> Result<(), String> {
         if self.work.person.role == Role::Lead {
             Ok(())
         } else {
@@ -253,6 +259,11 @@ impl Session {
     }
 
     fn new_task(&mut self, name: String, scope: Scope) -> WorkTask {
+        // A main file takes an id of its own with its first tasks, so packages
+        // can tell it from any other project, even one made in this session.
+        if self.work.project.is_empty() {
+            self.work.project = format!("p{}", self.drawing.ids.next().0);
+        }
         WorkTask::new(TaskId(self.drawing.ids.next().0), name, scope)
     }
 
@@ -402,6 +413,11 @@ impl Session {
                 }
                 Ok(())
             })(),
+            "task.merge_pick" => (|| {
+                let task = args.get("task").and_then(Value::as_str).map(|t| TaskId(t.to_string())).ok_or("This needs the \"task\" whose copy to use.")?;
+                let copy = args.get("copy").and_then(Value::as_u64).ok_or("This needs the \"copy\" to use, counting from 0.")? as usize;
+                self.merge_pick(&task, copy)
+            })(),
             "task.delete" => (|| {
                 self.lead_only("Deleting tasks")?;
                 let tid = Self::task_id(args)?;
@@ -455,10 +471,24 @@ impl Session {
             items.push(button("Close task", "Close the task: what you make then belongs to the main file", run("task.close", Value::Null)));
             if p.role == Role::Lead {
                 items.push(labelled(Widget::Field { label: "Assigned to".into(), value: t.assignee.clone().unwrap_or_default(), placeholder: String::new(), live: false, run: with("task.assign", json!({ "id": t.id }), "name") }));
+                if w.package.is_none() {
+                    items.push(crate::panel::action("Send as a package", "save-package", json!({ "task": t.id, "file": format!("{}.datum", t.name) }), false));
+                }
             }
             out.push(group(t.name.clone(), items));
         }
-        if p.role == Role::Lead {
+        if let Some(pkg) = &w.package {
+            let name = self.task(&pkg.task).map_or("its task", |t| t.name.as_str());
+            out.push(text(format!("This file is a package of {name}: work in it, then save the project and send the file back to the Lead."), "dim"));
+        } else if p.role == Role::Lead && !w.tasks.is_empty() {
+            out.push(crate::panel::action("Merge returned packages", "merge-packages", Value::Null, false));
+        }
+        for c in &w.conflicts {
+            let name = self.task(&c.task).map_or("A task", |t| t.name.as_str());
+            let items = c.copies.iter().enumerate().map(|(i, copy)| row(&format!("Copy {}: {}", i + 1, super::merge::summary(copy, &c.task)), vec![button("Use this one", &format!("Merge copy {} of {name}", i + 1), run("task.merge_pick", json!({ "task": c.task, "copy": i })))])).collect();
+            out.push(group(format!("{name} came back twice"), items));
+        }
+        if p.role == Role::Lead && w.package.is_none() {
             let frames = self.recording.is_some();
             let one_polygon = self.drawing.selected.len() == 1 && self.drawing.objects.iter().any(|o| self.drawing.selected.contains(&o.id) && matches!(o.shape, crate::draw::Shape::Polygon { .. }));
             out.push(group(

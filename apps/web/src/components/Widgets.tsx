@@ -2,7 +2,7 @@
 
 import { save } from "@/engine/bridge";
 import { run, useStore, useTopic } from "@/engine/store";
-import { chooseFiles, chooseFolder, chooseLabels, chooseProject } from "./FileDrop";
+import { chooseFiles, chooseFolder, chooseLabels, choosePackages, chooseProject } from "./FileDrop";
 import { Plot, type PlotWidget } from "./Plot";
 import { PhotoView, type PhotoWidget } from "./PhotoView";
 
@@ -109,6 +109,14 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "open-project") chooseProject();
   else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "datum-labels.json");
   else if (what === "labels-import") chooseLabels();
+  else if (what === "merge-packages") choosePackages();
+  else if (what === "save-package" && engine && args) {
+    try {
+      save(new Blob([engine.package_json(String(args.task))], { type: "application/json" }), String(args.file ?? "task.datum"));
+    } catch (reason) {
+      engine.say(reason instanceof Error ? reason.message : String(reason));
+    }
+  }
   else if (what === "label-files" && engine && args) {
     const kind = String(args.kind);
     try {

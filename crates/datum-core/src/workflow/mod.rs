@@ -362,6 +362,8 @@ pub fn task_metrics(task: &WorkTask, objects: usize, edits: usize, findings: usi
     TaskMetrics { active_ms: task.active_ms, objects, per_hour, edits, findings, rejects: task.rejects, reworks: task.reworks }
 }
 
+pub mod merge;
 pub mod session;
 
+pub use merge::{Conflict, Package};
 pub use session::Work;

@@ -104,6 +104,11 @@ export class Engine {
      * Every measurement as a comma-separated table.
      */
     measures_csv(): string;
+    /**
+     * Merge returned packages (a JSON list of their texts) into the main
+     * file; what happened is said on the status line, a refusal too.
+     */
+    merge_packages(texts: string): void;
     constructor(canvas: HTMLCanvasElement);
     node_failed(scene: number, node: number): void;
     node_load(scene: number, node: number, bytes: Uint8Array | number[]): void;
@@ -112,6 +117,10 @@ export class Engine {
      * Each must be answered with `node_load` or `node_failed`.
      */
     node_wanted(): Uint32Array;
+    /**
+     * One task as a package file for its annotator (the Lead's).
+     */
+    package_json(task: string): string;
     /**
      * The painted classes of a scene's points as a point export in
      * `format` writes them; empty when nothing is painted there.
@@ -332,10 +341,12 @@ export interface InitOutput {
     readonly engine_labels_open: (a: number, b: number, c: number) => number;
     readonly engine_large_above: (a: number) => number;
     readonly engine_measures_csv: (a: number) => [number, number];
+    readonly engine_merge_packages: (a: number, b: number, c: number) => void;
     readonly engine_new: (a: any) => [number, number, number];
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_node_wanted: (a: number) => [number, number];
+    readonly engine_package_json: (a: number, b: number, c: number) => [number, number, number, number];
     readonly engine_painted_codes: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_project_json: (a: number) => [number, number];

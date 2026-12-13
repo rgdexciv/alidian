@@ -16,6 +16,10 @@ export function chooseLabels() {
 }
 
 /** Open the file picker for a saved project (.datum). */
+export function choosePackages() {
+  document.querySelector<HTMLInputElement>('[data-testid="packages-input"]')?.click();
+}
+
 export function chooseProject() {
   document.querySelector<HTMLInputElement>('[data-testid="project-input"]')?.click();
 }
@@ -139,6 +143,22 @@ export function FileDrop() {
               () => useStore.getState().engine?.say(`${file.name} could not be read.`),
             );
           }
+          e.target.value = "";
+        }}
+      />
+      <input
+        type="file"
+        accept=".datum"
+        multiple
+        className="hidden"
+        data-testid="packages-input"
+        onChange={(e) => {
+          // Returned task packages, merged together.
+          const files = [...(e.target.files ?? [])];
+          Promise.all(files.map((file) => file.text())).then(
+            (texts) => useStore.getState().engine?.merge_packages(JSON.stringify(texts)),
+            () => useStore.getState().engine?.say("A package could not be read."),
+          );
           e.target.value = "";
         }}
       />

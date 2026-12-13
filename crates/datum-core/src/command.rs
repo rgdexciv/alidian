@@ -169,6 +169,7 @@ static COMMANDS: &[Spec] = &[
     spec("task.assign", "Give a task to someone", "Work", &[], false),
     spec("task.rename", "Rename a task", "Work", &[], false),
     spec("task.delete", "Delete a task nobody has worked in", "Work", &[], false),
+    spec("task.merge_pick", "Merge one copy of a task that came back twice", "Work", &[], false),
     spec("link.stop", "Stop linking", "Labels", &[], true),
     spec("link.add", "Link the selection to an object", "Labels", &[], false),
     spec("link.remove", "Remove a link", "Labels", &[], false),

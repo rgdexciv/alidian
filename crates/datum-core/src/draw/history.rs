@@ -3,6 +3,7 @@
 //! before and after, so undoing never needs to know what the step did.
 
 use super::{Object, ObjectId, Objects};
+use std::collections::BTreeSet;
 
 /// A step as the History panel shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +19,8 @@ enum Change {
     Object { id: ObjectId, before: Option<Object>, after: Option<Object> },
     /// Points of a scan given a code: each point with the code it had.
     Points { scan: String, before: Vec<(u32, u8)>, code: u8 },
+    /// Points of a scan each given its own code (a merged task).
+    Codes { scan: String, before: Vec<(u32, u8)>, after: Vec<(u32, u8)> },
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +94,36 @@ impl History {
         changed
     }
 
+    /// Objects and painted points changed together as one named step (a
+    /// merged task): `points` holds each scan's key, its point count and
+    /// each point's new code. A step that changes nothing is not recorded.
+    pub fn apply_mixed(&mut self, objects: &mut Objects, name: &str, at: u64, tag: Option<String>, changes: Vec<(ObjectId, Option<Object>)>, points: Vec<(String, usize, Vec<(u32, u8)>)>) -> bool {
+        let mut recorded = Vec::new();
+        for (id, after) in changes {
+            let before = objects.get(&id).cloned();
+            if before == after {
+                continue;
+            }
+            objects.set(&id, after.clone());
+            recorded.push(Change::Object { id, before, after });
+        }
+        for (scan, total, codes) in points {
+            let before = objects.painted.set_each(&scan, total, &codes);
+            if !before.is_empty() {
+                let changed: BTreeSet<u32> = before.iter().map(|(i, _)| *i).collect();
+                let after = codes.into_iter().filter(|(i, _)| changed.contains(i)).collect();
+                recorded.push(Change::Codes { scan, before, after });
+            }
+        }
+        if recorded.is_empty() {
+            return false;
+        }
+        self.steps.truncate(self.done);
+        self.steps.push(Step { name: name.to_string(), at, changes: recorded, tag });
+        self.done = self.steps.len();
+        true
+    }
+
     /// A step that only names something the session undoes itself (opening
     /// a project): it changes no object here.
     pub fn mark(&mut self, name: &str, at: u64) {
@@ -126,7 +159,7 @@ impl History {
         for change in step.changes.iter().rev() {
             match change {
                 Change::Object { id, before, .. } => objects.set(id, before.clone()),
-                Change::Points { scan, before, .. } => objects.painted.restore(scan, before),
+                Change::Points { scan, before, .. } | Change::Codes { scan, before, .. } => objects.painted.restore(scan, before),
             }
         }
         self.done -= 1;
@@ -143,6 +176,7 @@ impl History {
                     let indices: Vec<u32> = before.iter().map(|(i, _)| *i).collect();
                     objects.painted.set(scan, 0, &indices, *code);
                 }
+                Change::Codes { scan, after, .. } => objects.painted.restore(scan, after),
             }
         }
         self.done += 1;

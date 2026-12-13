@@ -65,6 +65,9 @@ impl Session {
         out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked, "rules": self.labels.rules, "template": self.labels.template }));
         let w = &self.work;
         out.insert("work".into(), json!({ "project": self.project_id(), "tasks": w.tasks, "comments": w.comments, "log": w.log }));
+        if let Some(p) = &w.package {
+            out.insert("package".into(), json!(p));
+        }
         Value::Object(out).to_string()
     }
 
@@ -162,6 +165,10 @@ impl Session {
                 Some((project, tasks, comments, log))
             }
         };
+        let package: Option<crate::workflow::Package> = match file.remove("package") {
+            None => None,
+            Some(p) => Some(serde_json::from_value(p).map_err(|e| format!("The package mark could not be read: {e}"))?),
+        };
         let earlier: Vec<String> = list(&mut file, "history", "history")?.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         file.remove("datum");
         file.remove("version");
@@ -206,6 +213,14 @@ impl Session {
         self.work.comments = comments;
         self.work.log = log;
         self.work.open = None;
+        self.work.conflicts.clear();
+        // A package opens on its task.
+        if let Some(p) = &package {
+            if self.work.tasks.iter().any(|t| t.id == p.task) {
+                self.work.open = Some(p.task.clone());
+            }
+        }
+        self.work.package = package;
         if let Some((taxonomy, picked, rules, template)) = labels {
             self.labels.taxonomy = taxonomy;
             self.labels.picked = picked;

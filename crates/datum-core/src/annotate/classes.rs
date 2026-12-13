@@ -86,6 +86,28 @@ impl PointClasses {
         before
     }
 
+    /// Give each point its own code. Returns each point that changed with the
+    /// code it had. Points beyond the scan's `total` are left out.
+    pub fn set_each(&mut self, scan: &str, total: usize, codes: &[(u32, u8)]) -> Vec<(u32, u8)> {
+        let list = self.scans.entry(scan.to_string()).or_insert_with(|| vec![0; total]);
+        if list.len() < total {
+            list.resize(total, 0);
+        }
+        let mut before = Vec::new();
+        for &(i, code) in codes {
+            if let Some(slot) = list.get_mut(i as usize) {
+                if *slot != code {
+                    before.push((i, *slot));
+                    *slot = code;
+                }
+            }
+        }
+        if !before.is_empty() {
+            self.rev += 1;
+        }
+        before
+    }
+
     /// Put points back to the codes they had.
     pub fn restore(&mut self, scan: &str, before: &[(u32, u8)]) {
         if let Some(list) = self.scans.get_mut(scan) {
