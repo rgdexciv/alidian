@@ -3,7 +3,7 @@
 
 use super::{parse_colour, AttrKind, AttrSpec, Geometry, LabelClass, LineStyle, Taxonomy};
 use crate::draw::tools::ToolKind;
-use crate::draw::{Object, ObjectId, Shape};
+use crate::draw::{Link, Object, ObjectId, Shape};
 use crate::panel::{button, group, heading, option, row, run, text, unless, with, Widget};
 use crate::session::Session;
 use serde_json::{json, Value};
@@ -17,11 +17,13 @@ pub struct Labels {
     pub picked: BTreeMap<Geometry, String>,
     /// The label whose details the Labels panel shows.
     pub editing: Option<String>,
+    /// A link of this kind waits for a click on the object to link to.
+    pub linking: Option<String>,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None }
     }
 }
 
@@ -109,6 +111,22 @@ impl Session {
                     None => Err("This needs the \"key\" of a field.".into()),
                 },
                 "attr.spec_add" => self.spec_add(text_arg("kind")),
+                "link.start" => match text_arg("kind") {
+                    Some(kind) => self.link_start(kind),
+                    None => Err("This needs the \"kind\" of link.".into()),
+                },
+                "link.stop" => {
+                    self.labels.linking = None;
+                    Ok(())
+                }
+                "link.add" => match (text_arg("kind"), text_arg("to")) {
+                    (Some(kind), Some(to)) => self.link_add(&kind, ObjectId(to)),
+                    _ => Err("This needs the \"kind\" of link and the \"to\" object.".into()),
+                },
+                "link.remove" => match (text_arg("kind"), text_arg("to")) {
+                    (Some(kind), Some(to)) => self.link_remove(&kind, &ObjectId(to)),
+                    _ => Err("This needs the \"kind\" of link and the \"to\" object.".into()),
+                },
                 "attr.spec_set" => match (text_arg("key"), text_arg("field")) {
                     (Some(key), Some(field)) => self.spec_set(&key, &field, args.get("value").unwrap_or(&Value::Null)),
                     _ => Err("This needs the \"key\" of a field and the \"field\" to change.".into()),
@@ -286,6 +304,121 @@ impl Session {
         self.touch_all(&["labels", "draw"]);
         self.say("Opened the label list.");
         Ok(())
+    }
+
+    /// The one selected object, for linking from.
+    fn link_source(&self) -> Result<Object, String> {
+        let mut chosen = self.drawing.objects.iter().filter(|o| self.drawing.selected.contains(&o.id));
+        match (chosen.next(), chosen.next()) {
+            (Some(o), None) => Ok(o.clone()),
+            _ => Err("Select one object to link from.".into()),
+        }
+    }
+
+    fn link_start(&mut self, kind: String) -> Result<(), String> {
+        let source = self.link_source()?;
+        let class = self.class_of(&source).ok_or_else(|| format!("{} has no label, so no links.", source.name))?;
+        if !class.links.iter().any(|r| r.kind == kind) {
+            return Err(format!("A {} has no {kind} links.", class.name));
+        }
+        self.say(&format!("Click the {kind} to link {} to. Escape stops.", source.name));
+        self.labels.linking = Some(kind);
+        Ok(())
+    }
+
+    /// A click while a link waits: the object under the pointer is linked to.
+    pub(crate) fn link_click(&mut self, target: Option<ObjectId>) {
+        let Some(kind) = self.labels.linking.take() else {
+            return;
+        };
+        match target {
+            Some(to) => {
+                if let Err(message) = self.link_add(&kind, to) {
+                    self.say(&message);
+                }
+            }
+            None => {
+                self.labels.linking = Some(kind);
+                self.say("No object there: click one, or press Escape to stop linking.");
+            }
+        }
+        self.touch_all(&["labels", "draw"]);
+    }
+
+    /// Link the selected object to another, as its label's rules allow, as one step.
+    fn link_add(&mut self, kind: &str, to: ObjectId) -> Result<(), String> {
+        let mut source = self.link_source()?;
+        let class = self.class_of(&source).ok_or_else(|| format!("{} has no label, so no links.", source.name))?;
+        let rule = class.links.iter().find(|r| r.kind == kind).ok_or_else(|| format!("A {} has no {kind} links.", class.name))?;
+        if to == source.id {
+            return Err("An object cannot link to itself.".into());
+        }
+        let target = self.drawing.objects.get(&to).ok_or("There is no such object.")?;
+        if !target.label.as_ref().is_some_and(|l| rule.to.contains(l)) {
+            let allowed: Vec<&str> = rule.to.iter().filter_map(|id| self.labels.taxonomy.find(id)).map(|c| c.name.as_str()).collect();
+            return Err(format!("A {} links its {kind} to a {}; {} is not one.", class.name, allowed.join(" or "), target.name));
+        }
+        if source.links.iter().any(|l| l.kind == kind && l.to == to) {
+            return Err(format!("{} is already linked to {}.", source.name, target.name));
+        }
+        if let Some(max) = rule.max {
+            if source.links.iter().filter(|l| l.kind == kind).count() >= max {
+                return Err(format!("A {} has at most {max} {kind} links.", class.name));
+            }
+        }
+        source.links.push(Link { kind: kind.to_string(), to });
+        let at = self.now();
+        let d = &mut self.drawing;
+        d.history.apply(&mut d.objects, &format!("Link {kind}"), at, vec![(source.id.clone(), Some(source))]);
+        Ok(())
+    }
+
+    fn link_remove(&mut self, kind: &str, to: &ObjectId) -> Result<(), String> {
+        let mut source = self.link_source()?;
+        let before = source.links.len();
+        source.links.retain(|l| !(l.kind == kind && &l.to == to));
+        if source.links.len() == before {
+            return Err("There is no such link.".into());
+        }
+        let at = self.now();
+        let d = &mut self.drawing;
+        d.history.apply(&mut d.objects, "Remove link", at, vec![(source.id.clone(), Some(source))]);
+        Ok(())
+    }
+
+    /// Changes taking out links to objects that go, or pointing them at
+    /// another (`to`), added to a step that removes those objects.
+    pub(crate) fn mend_links(&self, changes: &mut Vec<(ObjectId, Option<Object>)>, to: Option<&ObjectId>) {
+        let gone: BTreeSet<ObjectId> = changes.iter().filter(|(_, o)| o.is_none()).map(|(id, _)| id.clone()).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let mend = |o: &mut Object| {
+            let mut links: Vec<Link> = Vec::with_capacity(o.links.len());
+            for mut l in o.links.drain(..) {
+                if gone.contains(&l.to) {
+                    match to {
+                        Some(keep) if keep != &o.id => l.to = keep.clone(),
+                        _ => continue,
+                    }
+                }
+                if !links.contains(&l) {
+                    links.push(l);
+                }
+            }
+            o.links = links;
+        };
+        let touched: BTreeSet<ObjectId> = changes.iter().map(|(id, _)| id.clone()).collect();
+        for (_, o) in changes.iter_mut() {
+            if let Some(o) = o {
+                mend(o);
+            }
+        }
+        for o in self.drawing.objects.iter().filter(|o| !touched.contains(&o.id) && o.links.iter().any(|l| gone.contains(&l.to))) {
+            let mut o = o.clone();
+            mend(&mut o);
+            changes.push((o.id.clone(), Some(o)));
+        }
     }
 
     /// The frame per-frame fields are filled in for: the current one, in a recording.
@@ -498,6 +631,31 @@ impl Session {
         }
         if class.attrs.is_empty() {
             out.push(text(format!("The {} form has no fields; add them in the Labels panel.", class.name), "dim"));
+        }
+        if let ([one], false) = (&chosen[..], class.links.is_empty()) {
+            for rule in &class.links {
+                let mine: Vec<&Link> = one.links.iter().filter(|l| l.kind == rule.kind).collect();
+                let count = match rule.max {
+                    Some(m) => format!("{} of {m}", mine.len()),
+                    None => mine.len().to_string(),
+                };
+                let mut items = Vec::new();
+                for l in &mine {
+                    let name = self.drawing.objects.get(&l.to).map_or_else(|| "a deleted object".to_string(), |o| o.name.clone());
+                    items.push(row(&name, vec![button("Select", &format!("Select {name}"), run("draw.select", json!({ "id": l.to.0 }))), button("Remove", &format!("Remove the {} link to {name}", rule.kind), run("link.remove", json!({ "kind": rule.kind, "to": l.to.0 })))]));
+                }
+                if rule.max.is_none_or(|m| mine.len() < m) {
+                    items.push(button("Link to\u{2026}", &format!("Then click the {} to link to", rule.kind), run("link.start", json!({ "kind": rule.kind }))));
+                }
+                let mut title = rule.kind.clone();
+                if let Some(first) = title.get(..1) {
+                    title = format!("{}{}", first.to_uppercase(), title.get(1..).unwrap_or(""));
+                }
+                out.push(group(format!("{title} ({count})"), items));
+            }
+            if let Some(kind) = &self.labels.linking {
+                out.push(Widget::Text { text: format!("Click the {kind} to link to. Escape stops."), tone: "plain", testid: "link-hint" });
+            }
         }
         let kept: BTreeMap<&String, &Value> = chosen.iter().flat_map(|o| o.attrs.iter()).filter(|(k, _)| !class.attrs.iter().any(|a| &&a.key == k)).collect();
         if !kept.is_empty() {

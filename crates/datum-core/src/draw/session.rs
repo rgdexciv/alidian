@@ -151,6 +151,7 @@ const HANDLE: [u8; 4] = [255, 255, 255, 230];
 const MIDDLE: [u8; 4] = [255, 255, 255, 120];
 const DRAFT: [u8; 4] = [255, 214, 120, 200];
 const SNAP_MARK: [u8; 4] = [255, 92, 92, 255];
+const LINK: [u8; 4] = [235, 235, 235, 170];
 
 /// The corners of a shape, a box's eight among them.
 pub(crate) fn corners(shape: &Shape) -> Vec<DVec3> {
@@ -520,6 +521,12 @@ impl Session {
     /// A click in a view with a drawing tool in hand. False when no drawing
     /// tool is in hand, so the click is someone else's.
     pub(crate) fn draw_click(&mut self, view: usize, x: f32, y: f32, add: bool) -> bool {
+        // A link waiting for its object takes the click, whatever the tool.
+        if self.labels.linking.is_some() {
+            let target = self.object_at(view, x, y);
+            self.link_click(target);
+            return true;
+        }
         let Some(kind) = self.drawing.tool else {
             return false;
         };
@@ -607,6 +614,11 @@ impl Session {
 
     /// Escape, Enter and Backspace with a drawing tool in hand. True when used.
     pub(crate) fn draw_key(&mut self, chord: &str) -> bool {
+        if chord == "Escape" && self.labels.linking.take().is_some() {
+            self.say("Linking stopped.");
+            self.touch_all(&["labels", "draw"]);
+            return true;
+        }
         let Some(kind) = self.drawing.tool else {
             return false;
         };
@@ -1162,6 +1174,7 @@ impl Session {
         } else {
             return Err("Nothing is selected to delete.".into());
         };
+        self.mend_links(&mut changes, None);
         let at = self.now();
         let d = &mut self.drawing;
         d.history.apply(&mut d.objects, name, at, changes);
@@ -1229,6 +1242,8 @@ impl Session {
         let mut changes = vec![(keep.id.clone(), Some(Object { shape, ..keep.clone() }))];
         changes.extend(gone.into_iter().map(|id| (id, None)));
         let keep_id = keep.id.clone();
+        // Links to what was joined in now go to what it was joined to.
+        self.mend_links(&mut changes, Some(&keep_id));
         let at = self.now();
         let d = &mut self.drawing;
         d.history.apply(&mut d.objects, step, at, changes);
@@ -1389,6 +1404,17 @@ impl Session {
                 }
             }
         }
+        // The links of the selection, as dashed lines between middles.
+        for o in d.objects.iter().filter(|o| d.selected.contains(&o.id) && self.shown(o)) {
+            let from = corners(&o.shape).iter().fold(DVec3::ZERO, |a, p| a + *p) / corners(&o.shape).len().max(1) as f64;
+            for l in &o.links {
+                if let Some(t) = d.objects.get(&l.to).filter(|t| self.shown(t)) {
+                    let c = corners(&t.shape);
+                    let to = c.iter().fold(DVec3::ZERO, |a, p| a + *p) / c.len().max(1) as f64;
+                    dashed(&mut pen, &port.camera, port.rect[3], self.local(from), self.local(to), LINK);
+                }
+            }
+        }
         if let Some(kind) = d.tool.filter(|k| *k != ToolKind::Edit) {
             let mut points: Vec<Vec3> = d.draft.iter().map(|p| self.local(*p)).collect();
             if let Some(h) = d.hover {
@@ -1433,6 +1459,8 @@ impl Session {
                     "label": o.label,
                     "attrs": o.attrs,
                     "frame_attrs": o.frame_attrs,
+                    "links": o.links,
+                    "track": o.track,
                     "points": o.shape.points(),
                     "shape": o.shape,
                 })
