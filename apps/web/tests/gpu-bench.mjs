@@ -42,7 +42,8 @@ for (const look of looks) {
     await page.evaluate(
       ([count, px, round]) => {
         window.__datum.bench_fill(count);
-        window.__datum.set_look(px, round);
+        window.__datum.run("look.point_size", JSON.stringify({ px }));
+        window.__datum.run("look.round_points", JSON.stringify({ on: round }));
         window.__datum.bench_spin(true);
       },
       [n, look.px, look.round],

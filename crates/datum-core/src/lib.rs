@@ -2,12 +2,16 @@
 
 pub mod camera;
 pub mod cloud;
+pub mod command;
 pub mod io;
+pub mod keymap;
 pub mod math;
 pub mod octree;
 pub mod scene;
 pub mod session;
+pub mod settings;
 pub mod synth;
+pub mod ui;
 
 /// Version of the engine, shown in the page corner.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

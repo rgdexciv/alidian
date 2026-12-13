@@ -1,52 +1,27 @@
 // Carries files to import workers and node data back to the engine. It makes
-// no decisions: the engine says which nodes it wants, the worker supplies them.
+// no decisions and keeps no list: the engine says which nodes it wants and
+// keeps track of every file being read.
 
 import type { Engine } from "./load";
 import type { FromWorker, ToWorker } from "./import.worker";
 
-export interface Job {
-  id: number;
-  name: string;
-  state: "reading" | "ready" | "failed";
-  /** 0 to 1 while reading. */
-  progress: number;
-  points: number;
-  format: string;
-  warnings: string[];
-  /** Why it failed. */
-  message: string;
-}
-
 export class Bridge {
   private workers = new Map<number, Worker>();
   private reading = new Set<Worker>();
-  private jobs: Job[] = [];
-  private nextId = 1;
   private disposed = false;
 
-  constructor(
-    private engine: Engine,
-    private onJobs: (jobs: Job[]) => void,
-  ) {}
-
-  private update(id: number, change: Partial<Job>) {
-    if (this.disposed) return;
-    this.jobs = this.jobs.map((job) => (job.id === id ? { ...job, ...change } : job));
-    this.onJobs(this.jobs);
-  }
+  constructor(private engine: Engine) {}
 
   open(file: File) {
-    const id = this.nextId++;
-    this.jobs = [...this.jobs, { id, name: file.name, state: "reading", progress: 0, points: 0, format: "", warnings: [], message: "" }];
-    this.onJobs(this.jobs);
-
+    const engine = this.engine;
+    const job = engine.job_begin(file.name);
     const worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
     this.reading.add(worker);
     let scene = -1;
     const stop = (message: string) => {
       this.reading.delete(worker);
       worker.terminate();
-      this.update(id, { state: "failed", message });
+      engine.job_fail(job, message);
     };
 
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
@@ -54,28 +29,29 @@ export class Bridge {
       const message = event.data;
       switch (message.type) {
         case "progress":
-          this.update(id, { progress: message.value });
+          engine.job_progress(job, message.value);
           break;
         case "ready":
           try {
-            scene = this.engine.scene_open(file.name, message.tree);
-          } catch (reason) {
-            stop(reason instanceof Error ? reason.message : String(reason));
+            scene = engine.job_ready(job, file.name, message.tree, message.points, message.format, message.warnings);
+          } catch {
+            // The engine recorded why on the job.
+            this.reading.delete(worker);
+            worker.terminate();
             return;
           }
           this.reading.delete(worker);
           this.workers.set(scene, worker);
-          this.update(id, { state: "ready", progress: 1, points: message.points, format: message.format, warnings: message.warnings });
           break;
         case "node":
           try {
-            this.engine.node_load(scene, message.id, message.bytes);
+            engine.node_load(scene, message.id, message.bytes);
           } catch (reason) {
             console.warn(`Datum: node ${message.id} of ${file.name} could not be used:`, reason);
           }
           break;
         case "node-error":
-          this.engine.node_failed(scene, message.id);
+          engine.node_failed(scene, message.id);
           console.warn(`Datum: node ${message.id} of ${file.name} could not be read: ${message.message}`);
           break;
         case "error":
@@ -84,9 +60,10 @@ export class Bridge {
       }
     };
     worker.onerror = () => {
+      if (this.disposed) return;
       if (scene >= 0) {
         this.workers.delete(scene);
-        this.engine.scene_close(scene);
+        engine.scene_close(scene);
       }
       stop("Reading stopped unexpectedly. The file may be too large for this device's memory.");
     };
@@ -101,12 +78,6 @@ export class Bridge {
       if (worker) worker.postMessage({ type: "node", id: wanted[i + 1] } satisfies ToWorker);
       else this.engine.node_failed(wanted[i], wanted[i + 1]);
     }
-  }
-
-  /** Forget a finished or failed job in the list. The scene, if any, stays open. */
-  dismiss(id: number) {
-    this.jobs = this.jobs.filter((job) => job.id !== id);
-    this.onJobs(this.jobs);
   }
 
   dispose() {

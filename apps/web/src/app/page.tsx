@@ -1,5 +1,5 @@
-import { Stage } from "@/components/Stage";
+import { Shell } from "@/components/Shell";
 
 export default function Page() {
-  return <Stage />;
+  return <Shell />;
 }

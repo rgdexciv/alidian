@@ -53,6 +53,95 @@ export class Engine {
         wasm.engine_frame(this.__wbg_ptr, time_ms);
     }
     /**
+     * @param {string} name
+     * @returns {number}
+     */
+    job_begin(name) {
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_job_begin(this.__wbg_ptr, ptr0, len0);
+        return ret >>> 0;
+    }
+    /**
+     * @param {number} job
+     * @param {string} message
+     */
+    job_fail(job, message) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_job_fail(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
+     * @param {number} job
+     * @param {number} value
+     */
+    job_progress(job, value) {
+        wasm.engine_job_progress(this.__wbg_ptr, job, value);
+    }
+    /**
+     * The file was read: open it as a scene. Returns the scene's id.
+     * @param {number} job
+     * @param {string} name
+     * @param {Uint8Array | number[]} tree
+     * @param {number} points
+     * @param {string} format
+     * @param {string[]} warnings
+     * @returns {number}
+     */
+    job_ready(job, name, tree, points, format, warnings) {
+        const val5 = +job;
+        const val6 = +points;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
+        try {
+            ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(tree, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArrayJsValueToWasm0(warnings, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr3) { wasm.__externref_drop_slice(ptr3, len3); wasm.__wbindgen_free(ptr3, len3 * 4, 4); }
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.engine_job_ready(this.__wbg_ptr, val5, ptr0, len0, ptr1, len1, val6, ptr2, len2, ptr3, len3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] >>> 0;
+    }
+    /**
+     * A key went down. `mods` is Ctrl 1, Alt 2, Shift 4, Meta 8; `typing`
+     * says a text field has the focus. True when the key was used.
+     * @param {string} key
+     * @param {string} code
+     * @param {number} mods
+     * @param {boolean} typing
+     * @returns {boolean}
+     */
+    key(key, code, mods, typing) {
+        const val3 = +mods;
+        const val4 = +typing;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(key, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(code, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.engine_key(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4);
+        return ret !== 0;
+    }
+    /**
      * @param {HTMLCanvasElement} canvas
      */
     constructor(canvas) {
@@ -121,6 +210,52 @@ export class Engine {
         wasm.engine_resize(this.__wbg_ptr, css_w, css_h, dpr);
     }
     /**
+     * Changes whenever the topic's snapshot would.
+     * @param {string} topic
+     * @returns {number}
+     */
+    revision(topic) {
+        const ptr0 = passStringToWasm0(topic, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_revision(this.__wbg_ptr, ptr0, len0);
+        return ret >>> 0;
+    }
+    /**
+     * Run a command by name with JSON arguments. Returns its result as JSON.
+     * @param {string} id
+     * @param {string} args
+     * @returns {string}
+     */
+    run(id, args) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(args, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.engine_run(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
      * @param {number} id
      */
     scene_close(id) {
@@ -151,12 +286,32 @@ export class Engine {
         return ret[0] >>> 0;
     }
     /**
-     * Point size in device pixels and whether points are drawn round.
-     * @param {number} point_px
-     * @param {boolean} round
+     * Take up settings saved on an earlier visit.
+     * @param {string} json
      */
-    set_look(point_px, round) {
-        wasm.engine_set_look(this.__wbg_ptr, point_px, round);
+    settings_load(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_settings_load(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * The content of a panel topic as JSON.
+     * @param {string} topic
+     * @returns {string}
+     */
+    snapshot(topic) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passStringToWasm0(topic, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.engine_snapshot(this.__wbg_ptr, ptr0, len0);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
     }
     /**
      * What the last frame drew, the median time between the last 60 frames,
@@ -174,6 +329,16 @@ export class Engine {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * The names of every panel topic.
+     * @returns {string[]}
+     */
+    static topics() {
+        const ret = wasm.engine_topics();
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * @returns {string}
@@ -550,6 +715,10 @@ function __wbg_get_imports() {
         },
         __wbg_linkProgram_dee7cda98bacb12f: function(arg0, arg1) {
             arg0.linkProgram(arg1);
+        },
+        __wbg_message_43d8c8f1d543a349: function(arg0) {
+            const ret = arg0.message;
+            return ret;
         },
         __wbg_name_f721590be23206c9: function(arg0, arg1) {
             const ret = arg1.name;
@@ -935,6 +1104,16 @@ function passArray8ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 1, 1) >>> 0;
     getUint8ArrayMemory0().set(arg, ptr / 1);
     WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayJsValueToWasm0(array, malloc) {
+    const ptr = malloc(array.length * 4, 4) >>> 0;
+    for (let i = 0; i < array.length; i++) {
+        const add = addToExternrefTable0(array[i]);
+        getDataViewMemory0().setUint32(ptr + 4 * i, add, true);
+    }
+    WASM_VECTOR_LEN = array.length;
     return ptr;
 }
 

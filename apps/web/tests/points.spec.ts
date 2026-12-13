@@ -5,7 +5,7 @@ type Datum = {
   bench_fill(n: number): void;
   orbit(dx: number, dy: number): void;
   zoom(f: number): void;
-  set_look(px: number, round: boolean): void;
+  run(id: string, args: string): string;
 };
 const datum = () => (window as unknown as { __datum: Datum }).__datum;
 
@@ -33,10 +33,11 @@ test("bigger points cover more of the screen", async ({ page }) => {
   await page.evaluate(() => {
     const d = (window as unknown as { __datum: Datum }).__datum;
     d.bench_fill(20_000);
-    d.set_look(1, false);
+    d.run("look.round_points", JSON.stringify({ on: false }));
+    d.run("look.point_size", JSON.stringify({ px: 1 }));
   });
   const small = await coverage(page);
-  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.set_look(6, false));
+  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.run("look.point_size", JSON.stringify({ px: 6 })));
   expect(await coverage(page)).toBeGreaterThan(small * 3);
 });
 

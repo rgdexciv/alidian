@@ -5,7 +5,10 @@
 
 use crate::camera::Camera;
 use crate::cloud::Points;
+use crate::keymap::Keymap;
 use crate::octree::{self, LodView, Octree};
+use crate::settings::Settings;
+use crate::ui::{Job, Palette, TOPICS};
 use glam::Vec3;
 use std::collections::{HashMap, HashSet};
 
@@ -62,6 +65,19 @@ pub struct Session {
     pub budget: u64,
     /// Nodes smaller than this on screen are not drawn.
     pub min_px: f32,
+    /// Point size in device pixels.
+    pub(crate) point_px: f32,
+    pub(crate) round_points: bool,
+    pub(crate) keymap: Keymap,
+    pub(crate) palette: Palette,
+    pub(crate) jobs: Vec<Job>,
+    pub(crate) next_job: u32,
+    /// One revision per topic in `ui::TOPICS`.
+    pub(crate) revs: [u32; TOPICS.len()],
+    /// The latest thing to tell the user.
+    pub(crate) message: String,
+    /// What the status topic last showed, to notice when it moves.
+    shown: (u64, usize, usize),
     /// World position of the session's own zero; the first scene sets it.
     origin: Option<[f64; 3]>,
     scenes: Vec<Option<Scene>>,
@@ -84,10 +100,20 @@ impl Default for Session {
 
 impl Session {
     pub fn new() -> Session {
+        let defaults = Settings::default();
         Session {
             camera: Camera::default(),
-            budget: DEFAULT_BUDGET,
-            min_px: 40.0,
+            budget: defaults.budget,
+            min_px: defaults.min_px,
+            point_px: defaults.point_px,
+            round_points: defaults.round_points,
+            keymap: defaults.keymap,
+            palette: Palette::default(),
+            jobs: Vec::new(),
+            next_job: 0,
+            revs: [1; TOPICS.len()],
+            message: String::new(),
+            shown: (0, 0, 0),
             origin: None,
             scenes: Vec::new(),
             cpu_limit: DEFAULT_CPU_LIMIT,
@@ -120,6 +146,7 @@ impl Session {
             self.camera.fit(Vec3::from(tree.min) + Vec3::from(shift), Vec3::from(tree.max) + Vec3::from(shift));
         }
         self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new() });
+        self.touch("scene");
         slot as u32
     }
 
@@ -135,6 +162,7 @@ impl Session {
         if self.scenes.iter().all(Option::is_none) {
             self.origin = None;
         }
+        self.touch("scene");
     }
 
     pub fn scene(&self, id: u32) -> Option<&Scene> {
@@ -200,6 +228,39 @@ impl Session {
                 }
             }
         }
+        let now = (self.drawn_points, self.loading(), self.cpu_bytes >> 20);
+        if now != self.shown {
+            self.shown = now;
+            self.touch("status");
+        }
+    }
+
+    // --- settings -----------------------------------------------------------
+
+    /// What should be remembered between visits.
+    pub fn settings(&self) -> Settings {
+        Settings { point_px: self.point_px, round_points: self.round_points, budget: self.budget, min_px: self.min_px, keymap: self.keymap.clone() }
+    }
+
+    pub fn apply_settings(&mut self, settings: Settings) {
+        let settings = settings.sanitized();
+        self.point_px = settings.point_px;
+        self.round_points = settings.round_points;
+        self.budget = settings.budget;
+        self.min_px = settings.min_px;
+        self.keymap = settings.keymap;
+        self.touch_all(&["commands", "view", "settings"]);
+        if self.palette.open {
+            self.touch("palette");
+        }
+    }
+
+    pub fn point_px(&self) -> f32 {
+        self.point_px
+    }
+
+    pub fn round_points(&self) -> bool {
+        self.round_points
     }
 
     /// Renderer keys to draw this frame, parents before children.
@@ -213,14 +274,15 @@ impl Session {
 
     // --- fetching nodes -----------------------------------------------------
 
-    fn in_flight(&self) -> usize {
+    /// Nodes asked for and not yet answered.
+    pub fn loading(&self) -> usize {
         self.scenes.iter().flatten().map(|s| s.pending.len()).sum()
     }
 
     /// `(scene, node)` pairs to fetch now, most important first. They count
     /// as on their way until `node_load` or `node_failed` answers each.
     pub fn node_wanted(&mut self) -> Vec<(u32, u32)> {
-        let room = MAX_IN_FLIGHT.saturating_sub(self.in_flight()).min(self.candidates.len());
+        let room = MAX_IN_FLIGHT.saturating_sub(self.loading()).min(self.candidates.len());
         let wanted: Vec<(u32, u32)> = self.candidates.drain(..room).collect();
         for &(scene, node) in &wanted {
             if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {

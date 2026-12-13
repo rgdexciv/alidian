@@ -11,9 +11,13 @@ export interface Stats {
   held_mb: number;
 }
 
-/** Wait until the Rust engine is up. */
-export async function ready(page: Page): Promise<void> {
+/** Wait until the Rust engine is up. Saved settings from an earlier test are cleared first. */
+export async function ready(page: Page, keepSettings = false): Promise<void> {
   await page.goto("/");
+  if (!keepSettings) {
+    await page.evaluate(() => window.localStorage.clear());
+    await page.reload();
+  }
   await page.waitForFunction(() => Boolean((window as unknown as { __datum?: unknown }).__datum), null, { timeout: 60_000 });
 }
 
@@ -66,4 +70,9 @@ export async function pixel(page: Page, u: number, v: number): Promise<[number, 
     },
     [u, v] as const,
   );
+}
+
+/** A panel topic as the page would read it. */
+export async function topic<T = Record<string, unknown>>(page: Page, name: string): Promise<T> {
+  return JSON.parse(await page.evaluate((n) => (window as unknown as { __datum: { snapshot(t: string): string } }).__datum.snapshot(n), name));
 }

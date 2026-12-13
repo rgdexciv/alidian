@@ -1,0 +1,43 @@
+"use client";
+
+import { Engine } from "@/engine/load";
+import { useStore, useTopic } from "@/engine/store";
+import { CommandList } from "./CommandList";
+import { DropZone } from "./DropZone";
+import { Stage } from "./Stage";
+
+function StatusLine() {
+  const status = useTopic("status");
+  const scene = useTopic("scene");
+  const ready = useStore((state) => state.engine !== null);
+  if (!ready) return null;
+  const drawn = status?.drawn ?? 0;
+  const total = scene?.total ?? 0;
+  return (
+    <div className="pointer-events-none absolute bottom-2 right-3 flex items-center gap-3 text-[11px] tabular-nums text-[var(--ink-dim)]">
+      {status?.message ? (
+        <span className="text-[var(--warn)]" role="status" data-testid="message">
+          {status.message}
+        </span>
+      ) : null}
+      {total > 0 ? (
+        <span data-testid="drawn">
+          {drawn.toLocaleString("en-US")} of {total.toLocaleString("en-US")} points{status?.loading ? ", loading" : ""}
+        </span>
+      ) : null}
+      <span data-testid="version">Datum {Engine.version()}</span>
+    </div>
+  );
+}
+
+/** The whole window: the 3D view with everything that floats over it. */
+export function Shell() {
+  return (
+    <main className="fixed inset-0">
+      <Stage />
+      <DropZone />
+      <StatusLine />
+      <CommandList />
+    </main>
+  );
+}

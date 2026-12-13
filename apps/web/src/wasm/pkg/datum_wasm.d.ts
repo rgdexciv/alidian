@@ -23,6 +23,18 @@ export class Engine {
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
     frame(time_ms: number): void;
+    job_begin(name: string): number;
+    job_fail(job: number, message: string): void;
+    job_progress(job: number, value: number): void;
+    /**
+     * The file was read: open it as a scene. Returns the scene's id.
+     */
+    job_ready(job: number, name: string, tree: Uint8Array | number[], points: number, format: string, warnings: string[]): number;
+    /**
+     * A key went down. `mods` is Ctrl 1, Alt 2, Shift 4, Meta 8; `typing`
+     * says a text field has the focus. True when the key was used.
+     */
+    key(key: string, code: string, mods: number, typing: boolean): boolean;
     constructor(canvas: HTMLCanvasElement);
     node_failed(scene: number, node: number): void;
     node_load(scene: number, node: number, bytes: Uint8Array | number[]): void;
@@ -37,20 +49,36 @@ export class Engine {
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
      */
     resize(css_w: number, css_h: number, dpr: number): void;
+    /**
+     * Changes whenever the topic's snapshot would.
+     */
+    revision(topic: string): number;
+    /**
+     * Run a command by name with JSON arguments. Returns its result as JSON.
+     */
+    run(id: string, args: string): string;
     scene_close(id: number): void;
     /**
      * Add a scene from the tree bytes an `Importer` produced. Returns its id.
      */
     scene_open(name: string, tree: Uint8Array | number[]): number;
     /**
-     * Point size in device pixels and whether points are drawn round.
+     * Take up settings saved on an earlier visit.
      */
-    set_look(point_px: number, round: boolean): void;
+    settings_load(json: string): void;
+    /**
+     * The content of a panel topic as JSON.
+     */
+    snapshot(topic: string): string;
     /**
      * What the last frame drew, the median time between the last 60 frames,
      * and what is held.
      */
     stats(): string;
+    /**
+     * The names of every panel topic.
+     */
+    static topics(): string[];
     static version(): string;
     zoom(factor: number): void;
 }
@@ -90,6 +118,11 @@ export interface InitOutput {
     readonly engine_context_lost: (a: number) => void;
     readonly engine_context_restored: (a: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
+    readonly engine_job_begin: (a: number, b: number, c: number) => number;
+    readonly engine_job_fail: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_job_progress: (a: number, b: number, c: number) => void;
+    readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
+    readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_new: (a: any) => [number, number, number];
     readonly engine_node_failed: (a: number, b: number, c: number) => void;
     readonly engine_node_load: (a: number, b: number, c: number, d: number, e: number) => [number, number];
@@ -97,10 +130,14 @@ export interface InitOutput {
     readonly engine_orbit: (a: number, b: number, c: number) => void;
     readonly engine_pan: (a: number, b: number, c: number) => void;
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_revision: (a: number, b: number, c: number) => number;
+    readonly engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly engine_scene_close: (a: number, b: number) => void;
     readonly engine_scene_open: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
-    readonly engine_set_look: (a: number, b: number, c: number) => void;
+    readonly engine_settings_load: (a: number, b: number, c: number) => void;
+    readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
+    readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_zoom: (a: number, b: number) => void;
     readonly importer_format: (a: number) => [number, number];

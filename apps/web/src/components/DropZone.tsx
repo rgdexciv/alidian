@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Job } from "@/engine/bridge";
+import { run, useStore, useTopic } from "@/engine/store";
 
 const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc";
 
@@ -13,10 +13,15 @@ function count(n: number): string {
  * Lets files in: drop anywhere on the window, or pick with the button. Shows
  * what is being read and anything the reader had to say about a file.
  */
-export function DropZone({ jobs, onFiles, onDismiss }: { jobs: Job[]; onFiles: (files: File[]) => void; onDismiss: (id: number) => void }) {
+export function DropZone() {
+  const jobs = useTopic("jobs") ?? [];
+  const scenes = useTopic("scene")?.scenes.length ?? 0;
+  const ready = useStore((state) => state.engine !== null);
+  const onFiles = useStore((state) => state.openFiles);
+  const onDismiss = (id: number) => run("job.dismiss", { id });
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const empty = jobs.length === 0;
+  const empty = jobs.length === 0 && scenes === 0;
   const latest = useRef(onFiles);
   latest.current = onFiles;
 
@@ -75,7 +80,7 @@ export function DropZone({ jobs, onFiles, onDismiss }: { jobs: Job[]; onFiles: (
 
       {over ? <div className="absolute inset-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-white/[0.03]" /> : null}
 
-      {empty ? (
+      {!ready ? null : empty ? (
         <div className="pointer-events-auto absolute left-1/2 top-1/2 w-[22rem] -translate-x-1/2 -translate-y-1/2 text-center">
           <p className="text-[15px] text-[var(--ink)]">Drop a point cloud here</p>
           <p className="mt-1.5 text-[12px] text-[var(--ink-dim)]">LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS)</p>

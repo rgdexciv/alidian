@@ -6,6 +6,7 @@ mod jsfile;
 
 use datum_core::scene;
 use datum_core::session::Session;
+use datum_core::settings::Settings;
 use datum_core::synth::{self, Tile};
 use datum_render::{DrawStats, FrameParams, Renderer};
 use glam::Vec3;
@@ -32,9 +33,6 @@ pub struct Engine {
     lost: bool,
     width: u32,
     height: u32,
-
-    point_px: f32,
-    round: bool,
 
     last_time: f64,
     intervals: Vec<f32>,
@@ -87,8 +85,6 @@ impl Engine {
             lost: false,
             width: 1,
             height: 1,
-            point_px: 2.0,
-            round: true,
             last_time: 0.0,
             intervals: Vec::with_capacity(INTERVALS),
             cursor: 0,
@@ -152,10 +148,10 @@ impl Engine {
             view_rot: camera.view_rot(),
             proj: camera.proj(self.aspect()),
             eye: camera.eye(),
-            point_px: self.point_px,
+            point_px: self.session.point_px(),
             atten: 0.0,
             max_px: 64.0,
-            round: self.round,
+            round: self.session.round_points(),
         };
         let keys = if self.bench_keys.is_empty() { self.session.draw_keys() } else { &self.bench_keys };
         self.renderer.draw(&frame, keys)
@@ -209,12 +205,74 @@ impl Engine {
         self.session.camera.zoom(factor);
     }
 
-    /// Point size in device pixels and whether points are drawn round.
-    pub fn set_look(&mut self, point_px: f32, round: bool) {
-        if point_px.is_finite() {
-            self.point_px = point_px.clamp(1.0, 64.0);
+// --- commands, keys and panels -------------------------------------------
+
+    /// Run a command by name with JSON arguments. Returns its result as JSON.
+    pub fn run(&mut self, id: &str, args: &str) -> Result<String, JsValue> {
+        let args = if args.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(args).map_err(|_| fail("The command's arguments are not valid JSON."))? };
+        match self.session.run(id, &args) {
+            Ok(value) => Ok(value.to_string()),
+            Err(message) => {
+                // Also put it where the user can see it.
+                self.session.say(&message);
+                Err(fail(message))
+            }
         }
-        self.round = round;
+    }
+
+    /// A key went down. `mods` is Ctrl 1, Alt 2, Shift 4, Meta 8; `typing`
+    /// says a text field has the focus. True when the key was used.
+    pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
+        self.session.key(key, code, mods, typing)
+    }
+
+    /// The content of a panel topic as JSON.
+    pub fn snapshot(&self, topic: &str) -> String {
+        self.session.snapshot(topic)
+    }
+
+    /// Changes whenever the topic's snapshot would.
+    pub fn revision(&self, topic: &str) -> u32 {
+        self.session.revision(topic)
+    }
+
+    /// The names of every panel topic.
+    pub fn topics() -> Vec<String> {
+        datum_core::ui::TOPICS.iter().map(|t| t.to_string()).collect()
+    }
+
+    /// Take up settings saved on an earlier visit.
+    pub fn settings_load(&mut self, json: &str) {
+        self.session.apply_settings(Settings::from_json(json));
+    }
+
+    // --- files being read -----------------------------------------------------
+
+    pub fn job_begin(&mut self, name: &str) -> u32 {
+        self.session.job_begin(name)
+    }
+
+    pub fn job_progress(&mut self, job: u32, value: f32) {
+        self.session.job_progress(job, value);
+    }
+
+    /// The file was read: open it as a scene. Returns the scene's id.
+    pub fn job_ready(&mut self, job: u32, name: &str, tree: &[u8], points: f64, format: &str, warnings: Vec<String>) -> Result<u32, JsValue> {
+        match self.scene_open(name, tree) {
+            Ok(scene) => {
+                self.session.job_ready(job, scene, points.max(0.0) as u64, format, warnings);
+                Ok(scene)
+            }
+            Err(e) => {
+                let message = e.as_string().or_else(|| js_sys::Error::from(e.clone()).message().as_string()).unwrap_or_default();
+                self.session.job_fail(job, &message);
+                Err(e)
+            }
+        }
+    }
+
+    pub fn job_fail(&mut self, job: u32, message: &str) {
+        self.session.job_fail(job, message);
     }
 
     // --- scenes -------------------------------------------------------------

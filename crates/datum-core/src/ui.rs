@@ -1,0 +1,291 @@
+//! What the panels show. The page asks for a topic and gets JSON; each topic
+//! has a revision number that changes when its content does, so the page only
+//! fetches what moved. The page holds no state of its own beyond this.
+
+use crate::cloud::Attrs;
+use crate::command;
+use crate::keymap;
+use crate::session::Session;
+use serde_json::{json, Value};
+
+/// Every topic, in a fixed order.
+pub const TOPICS: [&str; 7] = ["commands", "scene", "view", "settings", "status", "palette", "jobs"];
+
+/// The command list overlay.
+#[derive(Default)]
+pub struct Palette {
+    pub open: bool,
+    pub query: String,
+    pub selected: usize,
+    /// Matching command ids, best first.
+    pub items: Vec<&'static str>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum JobState {
+    Reading,
+    Ready,
+    Failed,
+}
+
+/// A file being brought in.
+pub struct Job {
+    pub id: u32,
+    pub name: String,
+    pub state: JobState,
+    pub progress: f32,
+    pub points: u64,
+    pub format: String,
+    pub warnings: Vec<String>,
+    pub message: String,
+}
+
+/// How well a command matches a search, or `None` when it does not. Every
+/// word of the search must appear somewhere; words that start a word of the
+/// title count most.
+fn score(spec: &command::Spec, query: &str) -> Option<u32> {
+    let title = spec.title.to_lowercase();
+    let rest = format!("{} {}", spec.group.to_lowercase(), spec.id);
+    let mut total = if title.starts_with(query) { 10 } else { 0 };
+    for word in query.split_whitespace() {
+        total += if title.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word)) {
+            3
+        } else if title.contains(word) {
+            2
+        } else if rest.contains(word) {
+            1
+        } else {
+            return None;
+        };
+    }
+    Some(total)
+}
+
+impl Session {
+    // --- revisions ----------------------------------------------------------
+
+    pub(crate) fn touch(&mut self, topic: &str) {
+        if let Some(i) = TOPICS.iter().position(|t| *t == topic) {
+            self.revs[i] = self.revs[i].wrapping_add(1).max(1);
+        }
+    }
+
+    pub(crate) fn touch_all(&mut self, topics: &[&str]) {
+        for topic in topics {
+            self.touch(topic);
+        }
+    }
+
+    /// A number that changes whenever the topic's snapshot would. 0 for a
+    /// topic that does not exist.
+    pub fn revision(&self, topic: &str) -> u32 {
+        TOPICS.iter().position(|t| *t == topic).map_or(0, |i| self.revs[i])
+    }
+
+    // --- the command list ---------------------------------------------------
+
+    pub(crate) fn palette_set(&mut self, open: bool, query: &str) {
+        self.palette.open = open;
+        self.palette.query = query.to_string();
+        self.palette.selected = 0;
+        let needle = query.trim().to_lowercase();
+        let mut ranked: Vec<(u32, usize, &'static str)> = command::all()
+            .iter()
+            .enumerate()
+            .filter(|(_, spec)| spec.listed)
+            .filter_map(|(at, spec)| Some((score(spec, &needle)?, at, spec.id)))
+            .collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        self.palette.items = if open { ranked.into_iter().map(|r| r.2).collect() } else { Vec::new() };
+        self.touch("palette");
+    }
+
+    pub(crate) fn palette_move(&mut self, delta: i64) {
+        let last = self.palette.items.len().saturating_sub(1) as i64;
+        self.palette.selected = (self.palette.selected as i64).saturating_add(delta).clamp(0, last) as usize;
+        self.touch("palette");
+    }
+
+    // --- keys ---------------------------------------------------------------
+
+    /// A key went down. `typing` is true when a text field has the focus.
+    /// Returns true when the key was used, so the browser should not also
+    /// act on it.
+    pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
+        let Some(chord) = keymap::chord(key, code, mods) else {
+            return false;
+        };
+        if self.palette.open {
+            let handled = match chord.as_str() {
+                "Escape" => self.run("palette.close", &Value::Null),
+                "ArrowDown" => self.run("palette.move", &json!({ "delta": 1 })),
+                "ArrowUp" => self.run("palette.move", &json!({ "delta": -1 })),
+                "Enter" => self.run("palette.run", &Value::Null),
+                _ => Err(String::new()),
+            };
+            match handled {
+                Ok(_) => return true,
+                Err(message) if !message.is_empty() => {
+                    self.say(&message);
+                    return true;
+                }
+                Err(_) => {}
+            }
+            // The list is open but the page has not given its text field the
+            // focus yet. Plain keys are still meant for the search, never for
+            // a command.
+            if !typing && mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 {
+                let mut query = self.palette.query.clone();
+                let mut chars = key.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => query.push(c),
+                    _ if key == "Backspace" => {
+                        query.pop();
+                    }
+                    _ => return false,
+                }
+                self.palette_set(true, &query);
+                return true;
+            }
+        }
+        // Plain keys belong to the text being typed.
+        if typing && mods & (keymap::CTRL | keymap::ALT | keymap::META) == 0 {
+            return false;
+        }
+        let Some(command) = self.keymap.resolve(&chord) else {
+            return false;
+        };
+        if let Err(message) = self.run(command, &Value::Null) {
+            self.say(&message);
+        }
+        true
+    }
+
+    /// Put a message on the status line.
+    pub fn say(&mut self, message: &str) {
+        self.message = message.to_string();
+        self.touch("status");
+    }
+
+    // --- jobs ---------------------------------------------------------------
+
+    /// A file has started to be read. Returns the job's id.
+    pub fn job_begin(&mut self, name: &str) -> u32 {
+        self.next_job += 1;
+        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new() });
+        self.touch("jobs");
+        self.next_job
+    }
+
+    fn job_mut(&mut self, id: u32) -> Option<&mut Job> {
+        self.jobs.iter_mut().find(|job| job.id == id)
+    }
+
+    pub fn job_progress(&mut self, id: u32, value: f32) {
+        let value = if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 };
+        if let Some(job) = self.job_mut(id) {
+            job.progress = value;
+            self.touch("jobs");
+        }
+    }
+
+    /// The file became scene `scene`.
+    pub fn job_ready(&mut self, id: u32, _scene: u32, points: u64, format: &str, warnings: Vec<String>) {
+        if let Some(job) = self.job_mut(id) {
+            job.state = JobState::Ready;
+            job.progress = 1.0;
+            job.points = points;
+            job.format = format.to_string();
+            job.warnings = warnings;
+            self.touch("jobs");
+        }
+    }
+
+    pub fn job_fail(&mut self, id: u32, message: &str) {
+        if let Some(job) = self.job_mut(id) {
+            job.state = JobState::Failed;
+            job.message = message.to_string();
+            self.touch("jobs");
+        }
+    }
+
+    pub(crate) fn job_dismiss(&mut self, id: u32) {
+        let before = self.jobs.len();
+        self.jobs.retain(|job| job.id != id);
+        if self.jobs.len() != before {
+            self.touch("jobs");
+        }
+    }
+
+    // --- snapshots ----------------------------------------------------------
+
+    fn command_json(&self, spec: &command::Spec) -> Value {
+        json!({ "id": spec.id, "title": spec.title, "group": spec.group, "keys": self.keymap.keys_of(spec.id), "listed": spec.listed })
+    }
+
+    /// The content of a topic as JSON text; `null` for a topic that does not
+    /// exist.
+    pub fn snapshot(&self, topic: &str) -> String {
+        let value = match topic {
+            "commands" => Value::Array(command::all().iter().map(|spec| self.command_json(spec)).collect()),
+            "scene" => {
+                let scenes: Vec<Value> = self
+                    .scenes()
+                    .map(|(id, scene)| {
+                        let attrs = scene.tree.attrs;
+                        let size = [0, 1, 2].map(|k| scene.tree.max[k] - scene.tree.min[k]);
+                        json!({
+                            "id": id,
+                            "name": scene.name,
+                            "points": scene.tree.total,
+                            "size": size,
+                            "attrs": {
+                                "rgb": attrs.contains(Attrs::RGB),
+                                "intensity": attrs.contains(Attrs::INTENSITY),
+                                "class": attrs.contains(Attrs::CLASS),
+                                "returns": attrs.contains(Attrs::RETURNS),
+                            },
+                        })
+                    })
+                    .collect();
+                let total: u64 = self.scenes().map(|(_, s)| s.tree.total).sum();
+                json!({ "scenes": scenes, "origin": self.origin(), "total": total })
+            }
+            "view" => json!({
+                "ortho": self.camera.ortho,
+                "budget": self.budget,
+                "min_px": self.min_px,
+                "point_px": self.point_px,
+                "round_points": self.round_points,
+            }),
+            "settings" => serde_json::to_value(self.settings()).unwrap_or(Value::Null),
+            "status" => json!({
+                "drawn": self.drawn_points(),
+                "loading": self.loading(),
+                "held_mb": (self.cpu_bytes() >> 20),
+                "message": self.message,
+            }),
+            "palette" => json!({
+                "open": self.palette.open,
+                "query": self.palette.query,
+                "selected": self.palette.selected,
+                "items": self.palette.items.iter().filter_map(|id| command::find(id)).map(|spec| self.command_json(spec)).collect::<Vec<_>>(),
+            }),
+            "jobs" => Value::Array(
+                self.jobs
+                    .iter()
+                    .map(|job| {
+                        let state = match job.state {
+                            JobState::Reading => "reading",
+                            JobState::Ready => "ready",
+                            JobState::Failed => "failed",
+                        };
+                        json!({ "id": job.id, "name": job.name, "state": state, "progress": job.progress, "points": job.points, "format": job.format, "warnings": job.warnings, "message": job.message })
+                    })
+                    .collect(),
+            ),
+            _ => Value::Null,
+        };
+        value.to_string()
+    }
+}
