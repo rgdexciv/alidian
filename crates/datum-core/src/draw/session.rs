@@ -229,7 +229,7 @@ impl Session {
     }
 
     /// Whether an object shows now: one that belongs to a frame shows on that frame only.
-    fn shown(&self, o: &Object) -> bool {
+    pub(crate) fn shown(&self, o: &Object) -> bool {
         match (o.frame, &self.recording) {
             (Some(frame), Some(rec)) => rec.current == frame,
             _ => true,
@@ -1448,6 +1448,10 @@ impl Session {
         }
         if let Some(h) = d.hover.filter(|h| h.kind != SnapKind::Plane) {
             pen.handle(self.local(h.point), SNAP_MARK);
+        }
+        // The place marked in the photos.
+        if let Some(m) = self.labels.marked {
+            pen.handle(self.local(m), SNAP_MARK);
         }
         pen.finish()
     }

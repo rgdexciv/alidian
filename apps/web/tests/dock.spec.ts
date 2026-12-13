@@ -92,7 +92,7 @@ test("a tab dropped on a panel's middle joins its tabs; dropped on the view's ed
   await open(page);
   // Clip onto the middle of Look (Labels shares its stack): one stack, Clip in front.
   await dragTab(page, "clip", ...(await centre(page.getByTestId("look-panel"))));
-  await expect.poll(async () => stacks((await topic<Layout>(page, "layout")).dock.root)).toContainEqual(["look", "labels", "clip"]);
+  await expect.poll(async () => stacks((await topic<Layout>(page, "layout")).dock.root)).toContainEqual(["look", "labels", "photo", "clip"]);
   await expect(page.getByTestId("clip-panel")).toBeVisible();
   await expect(page.getByTestId("look-panel")).toHaveCount(0);
   await page.getByTestId("tab-look").click();

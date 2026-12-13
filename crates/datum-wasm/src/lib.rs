@@ -466,6 +466,22 @@ impl Engine {
         let (name, kind) = (v["name"].as_str().unwrap_or("Recording"), v["kind"].as_str().unwrap_or("Recording"));
         let count = times.len();
         self.session.recording_open(name, kind, times, positions, has_poses);
+        // The cameras and photos, read leniently: a camera that cannot be read is left out.
+        let matrix = |v: &serde_json::Value| -> Option<glam::DMat4> {
+            let a: Vec<f64> = serde_json::from_value(v.clone()).ok()?;
+            (a.len() == 16 && a.iter().all(|x| x.is_finite())).then(|| glam::DMat4::from_cols_slice(&a))
+        };
+        let cameras: Vec<datum_core::sequence::Camera> = v["camera_data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| Some(datum_core::sequence::Camera { name: c["name"].as_str()?.to_string(), intrinsic: serde_json::from_value(c["intrinsic"].clone()).ok()?, from_lidar: matrix(&c["from_lidar"])?, to_reference: matrix(&c["to_reference"])? }))
+            .collect();
+        let poses: Vec<Option<glam::DMat4>> = v["poses"].as_array().into_iter().flatten().map(matrix).collect();
+        let images: Vec<Vec<(usize, String)>> = v["images"].as_array().into_iter().flatten().map(|shots| shots.as_array().into_iter().flatten().filter_map(|i| Some((i["camera"].as_u64()? as usize, i["path"].as_str()?.to_string()))).collect()).collect();
+        if !cameras.is_empty() {
+            self.session.recording_cameras(cameras, poses, images);
+        }
         self.session.job_ready(job, u32::MAX, 0, kind, Vec::new());
         self.session.job_note(job, &format!("{count} frames{}", if has_poses { ", positions known" } else { "" }));
         Ok(())

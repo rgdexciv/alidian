@@ -49,6 +49,11 @@ impl Session {
         };
         match pick::pick(self, view, x, y, pick::RADIUS_PX) {
             Some(hit) => {
+                // A point read is also marked in the photos.
+                if kind == Kind::Point {
+                    self.labels.marked = Some(glam::DVec3::from(hit.world));
+                    self.touch("labels");
+                }
                 self.draft.push(hit.world);
                 if kind.takes() == Some(self.draft.len()) {
                     // Cannot fail: the draft has exactly what the kind takes.

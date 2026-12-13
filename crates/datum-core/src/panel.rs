@@ -82,6 +82,9 @@ pub enum Widget {
     /// A line chart of `series` (x, y pairs in order of x), with the points
     /// at `marks` drawn as dots.
     Plot { label: String, series: Vec<[f64; 2]>, marks: Vec<usize>, x_label: &'static str, y_label: &'static str, x_unit: &'static str, y_unit: &'static str, decimals: u8 },
+    /// A photo from the folder by its path, with lines over it in its pixels
+    /// (`outlines`: points, rgb, selected) and a place marked.
+    Photo { path: Option<String>, camera: String, outlines: Vec<Value>, mark: Option<[f64; 2]> },
 }
 
 pub(crate) fn heading(text: &str) -> Widget {
@@ -541,6 +544,7 @@ impl Session {
             Panel { id: "labels", title: "Labels".into(), widgets: self.labels_panel() },
             Panel { id: "attributes", title: "Attributes".into(), widgets: self.attributes_panel() },
             Panel { id: "validation", title: self.validation_title(), widgets: self.validation_panel() },
+            Panel { id: "photo", title: "Photo".into(), widgets: self.photo_panel() },
         ]
     }
 

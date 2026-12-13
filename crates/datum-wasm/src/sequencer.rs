@@ -72,6 +72,9 @@ impl Sequencer {
             "times": self.seq.frames.iter().map(|f| f.time).collect::<Vec<_>>(),
             "positions": positions,
             "cameras": self.seq.cameras.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+            "camera_data": self.seq.cameras.iter().map(|c| json!({ "name": c.name, "intrinsic": c.intrinsic, "from_lidar": c.from_lidar.to_cols_array(), "to_reference": c.to_reference.to_cols_array() })).collect::<Vec<_>>(),
+            "poses": self.seq.frames.iter().map(|f| f.pose.map(|p| p.to_cols_array().to_vec())).collect::<Vec<_>>(),
+            "images": self.seq.frames.iter().map(|f| f.images.iter().map(|i| json!({ "camera": i.camera, "path": i.path })).collect::<Vec<_>>()).collect::<Vec<_>>(),
         })
         .to_string()
     }

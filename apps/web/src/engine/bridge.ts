@@ -5,6 +5,21 @@
 import type { Engine } from "./load";
 import type { FromWorker, ToWorker } from "./import.worker";
 
+/** The open recording folder's files by path, for its photos. */
+let folderFiles = new Map<string, File>();
+const photoUrls = new Map<string, string>();
+
+/** A photo of the open recording, by its path in the folder, as a URL the page can show. */
+export function photoUrl(path: string): string | null {
+  const cached = photoUrls.get(path);
+  if (cached) return cached;
+  const file = folderFiles.get(path);
+  if (!file) return null;
+  const url = URL.createObjectURL(file);
+  photoUrls.set(path, url);
+  return url;
+}
+
 export class Bridge {
   private workers = new Map<number, Worker>();
   private reading = new Set<Worker>();
@@ -126,6 +141,9 @@ export class Bridge {
   /** Open a recording folder (KITTI, nuScenes): `paths` are the files' places in it. */
   openFolder(files: File[], paths: string[]) {
     const engine = this.engine;
+    for (const url of photoUrls.values()) URL.revokeObjectURL(url);
+    photoUrls.clear();
+    folderFiles = new Map(paths.map((p, i) => [p, files[i]]));
     const job = engine.job_begin(paths.find(Boolean)?.split("/")[0] || "folder");
     this.recording?.terminate();
     this.recordingShown = false;

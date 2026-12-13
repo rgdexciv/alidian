@@ -27,11 +27,15 @@ pub struct Labels {
     pub brush_px: f32,
     /// Which points a stroke may take.
     pub ground_mode: super::GroundMode,
+    /// The camera whose photos the Photo panel shows.
+    pub photo_camera: usize,
+    /// A place in the cloud marked in the photos and the view.
+    pub marked: Option<glam::DVec3>,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None }
     }
 }
 
@@ -120,6 +124,21 @@ impl Session {
                     None => Err("This needs the \"key\" of a field.".into()),
                 },
                 "attr.spec_add" => self.spec_add(text_arg("kind")),
+                "photo.camera" => match args.get("index").and_then(Value::as_u64) {
+                    Some(i) if self.recording.as_ref().is_some_and(|r| (i as usize) < r.cameras.len()) => {
+                        self.labels.photo_camera = i as usize;
+                        Ok(())
+                    }
+                    _ => Err("There is no such camera.".into()),
+                },
+                "photo.click" => match (args.get("u").and_then(Value::as_f64), args.get("v").and_then(Value::as_f64)) {
+                    (Some(u), Some(v)) if u.is_finite() && v.is_finite() => self.photo_click(u, v),
+                    _ => Err("This needs the pixel \"u\" and \"v\" clicked.".into()),
+                },
+                "photo.unmark" => {
+                    self.labels.marked = None;
+                    Ok(())
+                }
                 "seg.radius" => match args.get("px").and_then(Value::as_f64).filter(|v| v.is_finite()) {
                     Some(px) => {
                         self.labels.brush_px = (px as f32).clamp(2.0, 200.0);

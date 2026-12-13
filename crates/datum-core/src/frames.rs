@@ -39,6 +39,12 @@ pub struct Recording {
     pub asked: BTreeSet<usize>,
     /// Frames that could not be read: how often, and when to try again.
     failures: BTreeMap<usize, (u32, f64)>,
+    /// The cameras that took photos with the frames.
+    pub cameras: Vec<crate::sequence::Camera>,
+    /// Each frame's sensor in the first frame's coordinates, when known.
+    pub poses: Vec<Option<glam::DMat4>>,
+    /// Each frame's photos: camera and path in the folder.
+    pub images: Vec<Vec<(usize, String)>>,
 }
 
 impl Recording {
@@ -91,6 +97,9 @@ impl Session {
             open: BTreeMap::new(),
             asked: BTreeSet::new(),
             failures: BTreeMap::new(),
+            cameras: Vec::new(),
+            poses: Vec::new(),
+            images: Vec::new(),
         });
         self.dock.show("frames");
         self.touch_all(&["frames", "layout"]);

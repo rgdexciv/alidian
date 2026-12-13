@@ -327,3 +327,5 @@ pub mod validate;
 pub mod paint;
 
 pub use paint::GroundMode;
+
+mod photo;

@@ -83,3 +83,94 @@ fn a_pixel_ray_passes_through_the_place_that_made_it() {
         assert!(t > 0.0 && (o + d * t - p).length() < 1e-6, "{}", (o + d * t - p).length());
     }
 }
+
+// --- photos in the session --------------------------------------------------------
+
+use datum_core::io::MemSource;
+use datum_core::octree::{self, BuildOpts};
+use datum_core::session::Session;
+use serde_json::{json, Value};
+
+const W: f32 = 1200.0;
+const H: f32 = 800.0;
+
+/// A wall of points 10 m ahead of the sensor: y from -2 to 2, z from -1.5 to 0.5, every 20 cm.
+fn wall() -> Vec<[f64; 3]> {
+    (0..21).flat_map(|j| (0..11).map(move |k| [10.0, -2.0 + f64::from(j) * 0.2, -1.5 + f64::from(k) * 0.2])).collect()
+}
+
+/// A recording of two frames without positions, each the wall, with camera 2's photos.
+fn recording(cameras: bool) -> Session {
+    let mut s = Session::new();
+    s.run("view.motion", &json!({ "on": false })).unwrap();
+    s.resize(W, H);
+    s.recording_open("drive", "KITTI raw", vec![0.0, 0.1], Vec::new(), false);
+    if cameras {
+        let images = (0..2).map(|f| vec![(0, format!("drive/image_02/data/{f:010}.png"))]).collect();
+        s.recording_cameras(vec![camera()], Vec::new(), images);
+    }
+    let built = octree::build(&mut MemSource::new(wall()), &BuildOpts::default(), &mut |_| {}).unwrap();
+    for _ in 0..10 {
+        s.update(W / H, H);
+        for i in s.frames_wanted() {
+            s.frame_ready(i as usize, built.tree.clone());
+        }
+        for (scene, node) in s.node_wanted() {
+            s.node_load(scene, node, built.chunks[node as usize].clone());
+        }
+    }
+    s.update(W / H, H);
+    s
+}
+
+fn photo(s: &Session) -> Value {
+    serde_json::from_str(&s.snapshot("photo")).unwrap()
+}
+
+#[test]
+fn a_pixel_ray_finds_the_cloud_point_it_passes() {
+    let mut s = recording(true);
+    let p = DVec3::new(10.0, 0.4, -0.3);
+    let px = to_pixel(&camera(), DMat4::IDENTITY, p).unwrap();
+    s.run("photo.click", &json!({ "u": px.x, "v": px.y })).unwrap();
+    let marked = &photo(&s)["marked"];
+    let got = DVec3::new(marked[0].as_f64().unwrap(), marked[1].as_f64().unwrap(), marked[2].as_f64().unwrap());
+    assert!((got - p).length() < 1e-3, "{got}");
+    // And the mark is shown in the photo where it was clicked.
+    let mark = &photo(&s)["mark"];
+    assert!((mark[0].as_f64().unwrap() - px.x).abs() < 0.5 && (mark[1].as_f64().unwrap() - px.y).abs() < 0.5);
+    // Clicking the sky finds nothing, and says so.
+    assert!(s.run("photo.click", &json!({ "u": 600.0, "v": 2.0 })).is_err());
+}
+
+#[test]
+fn boxes_project_as_twelve_edges() {
+    let mut s = recording(true);
+    let objects = json!([{ "id": "c", "name": "Car 1", "frame": 0, "shape": { "kind": "cuboid", "center": [12.0, 0.0, -1.0], "size": [4.0, 1.8, 1.5], "yaw": 0.0 } }]);
+    s.project_load(&json!({ "datum": "project", "version": 1, "objects": objects }).to_string(), false).unwrap();
+    let outlines = photo(&s)["outlines"].as_array().cloned().unwrap();
+    assert_eq!(outlines.len(), 12);
+    assert!(outlines.iter().all(|o| o["points"].as_array().unwrap().iter().flat_map(|p| p.as_array().unwrap()).all(|v| v.as_f64().is_some_and(f64::is_finite))));
+    // On frame 1 the box (of frame 0) is not there.
+    s.run("frame.next", &Value::Null).unwrap();
+    s.update(W / H, H);
+    assert!(photo(&s)["outlines"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn the_photo_follows_the_frame() {
+    let mut s = recording(true);
+    assert_eq!(photo(&s)["path"], "drive/image_02/data/0000000000.png");
+    s.run("frame.next", &Value::Null).unwrap();
+    s.update(W / H, H);
+    assert_eq!(photo(&s)["path"], "drive/image_02/data/0000000001.png");
+}
+
+#[test]
+fn a_recording_without_calibration_says_so_in_the_photo_panel() {
+    let s = recording(false);
+    let panel = serde_json::to_value(s.panels()).unwrap();
+    let photo = panel.as_array().unwrap().iter().find(|p| p["id"] == "photo").unwrap();
+    let said = photo["widgets"].to_string();
+    assert!(said.contains("no camera calibration"), "{said}");
+}
