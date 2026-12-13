@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+:root {
+  --stage: #0b0d10;
+  --ink: #e6e9ee;
+  --ink-dim: #8a93a0;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--stage);
+  color: var(--ink);
+}
