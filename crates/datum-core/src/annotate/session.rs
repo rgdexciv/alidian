@@ -1,10 +1,10 @@
 //! Labels in the session: the label list, the label each kind of drawing
 //! is given, the commands that change them, and the Labels panel.
 
-use super::{parse_colour, AttrSpec, Geometry, LabelClass, LineStyle, Taxonomy};
+use super::{parse_colour, AttrKind, AttrSpec, Geometry, LabelClass, LineStyle, Taxonomy};
 use crate::draw::tools::ToolKind;
 use crate::draw::{Object, ObjectId, Shape};
-use crate::panel::{button, group, option, run, text, unless, with, Widget};
+use crate::panel::{button, group, heading, option, row, run, text, unless, with, Widget};
 use crate::session::Session;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +103,19 @@ impl Session {
                 "label.class_delete" => match text_arg("id") {
                     Some(c) => self.label_delete(&c),
                     None => Err("This needs the \"id\" of a label.".into()),
+                },
+                "attr.set" => match text_arg("key") {
+                    Some(key) => self.attr_set(&key, args.get("value").unwrap_or(&Value::Null)),
+                    None => Err("This needs the \"key\" of a field.".into()),
+                },
+                "attr.spec_add" => self.spec_add(text_arg("kind")),
+                "attr.spec_set" => match (text_arg("key"), text_arg("field")) {
+                    (Some(key), Some(field)) => self.spec_set(&key, &field, args.get("value").unwrap_or(&Value::Null)),
+                    _ => Err("This needs the \"key\" of a field and the \"field\" to change.".into()),
+                },
+                "attr.spec_delete" => match text_arg("key") {
+                    Some(key) => self.spec_delete(&key),
+                    None => Err("This needs the \"key\" of a field.".into()),
                 },
                 _ => return None,
             }
@@ -275,6 +288,225 @@ impl Session {
         Ok(())
     }
 
+    /// The frame per-frame fields are filled in for: the current one, in a recording.
+    fn form_frame(&self) -> Option<usize> {
+        self.recording.as_ref().map(|r| r.current)
+    }
+
+    /// An object's value for a field, on the current frame for per-frame fields.
+    fn attr_value(&self, o: &Object, spec: &AttrSpec) -> Option<Value> {
+        let own = o.attrs.get(&spec.key).cloned();
+        match (spec.per_frame, self.form_frame()) {
+            (true, Some(f)) => o.frame_attrs.get(&f).and_then(|m| m.get(&spec.key)).cloned().or(own),
+            _ => own,
+        }
+    }
+
+    /// Set a field on every selected object, checked against its form, as one step.
+    fn attr_set(&mut self, key: &str, value: &Value) -> Result<(), String> {
+        let chosen: Vec<Object> = self.drawing.objects.iter().filter(|o| self.drawing.selected.contains(&o.id)).cloned().collect();
+        if chosen.is_empty() {
+            return Err("Select the objects to fill in first.".into());
+        }
+        let frame = self.form_frame();
+        let mut field = String::new();
+        let mut changes = Vec::with_capacity(chosen.len());
+        for mut o in chosen {
+            let class = self.class_of(&o).ok_or_else(|| format!("{} has no label, so no form to fill in.", o.name))?;
+            let spec = class.attrs.iter().find(|a| a.key == key).ok_or_else(|| format!("The {} form has no field \"{key}\".", class.name))?;
+            let v = spec.check(value)?;
+            if field.is_empty() {
+                field = spec.name.clone();
+            }
+            match (spec.per_frame, frame) {
+                (true, Some(f)) => {
+                    let values = o.frame_attrs.entry(f).or_default();
+                    if v.is_null() {
+                        values.remove(key);
+                    } else {
+                        values.insert(key.to_string(), v);
+                    }
+                    if values.is_empty() {
+                        o.frame_attrs.remove(&f);
+                    }
+                }
+                _ => {
+                    if v.is_null() {
+                        o.attrs.remove(key);
+                    } else {
+                        o.attrs.insert(key.to_string(), v);
+                    }
+                }
+            }
+            changes.push((o.id.clone(), Some(o)));
+        }
+        let at = self.now();
+        let d = &mut self.drawing;
+        d.history.apply(&mut d.objects, &format!("Set {field}"), at, changes);
+        Ok(())
+    }
+
+    /// The label whose form is being edited.
+    fn editing_mut(list: &mut Taxonomy, editing: &Option<String>) -> Result<usize, String> {
+        let id = editing.as_deref().ok_or("Pick a label in the Labels panel to edit its form.")?;
+        list.classes.iter().position(|c| c.id == id).ok_or_else(|| "That label is no longer in the list.".to_string())
+    }
+
+    fn spec_add(&mut self, kind: Option<String>) -> Result<(), String> {
+        let mut list = self.labels.taxonomy.clone();
+        let at = Self::editing_mut(&mut list, &self.labels.editing)?;
+        let class = &mut list.classes[at];
+        let n = (1..).find(|n| !class.attrs.iter().any(|a| a.key == format!("field_{n}"))).unwrap_or(1);
+        let kind = match kind.as_deref().unwrap_or("text") {
+            "choice" => AttrKind::Choice { options: vec!["Yes".into(), "No".into()] },
+            "number" => AttrKind::Number { min: None, max: None, unit: String::new() },
+            "flag" => AttrKind::Flag,
+            "text" => AttrKind::Text,
+            other => return Err(format!("A field is a choice, number, text or flag, not \"{other}\".")),
+        };
+        class.attrs.push(AttrSpec { key: format!("field_{n}"), name: format!("Field {n}"), kind, required: false, default: None, per_frame: false });
+        list.check()?;
+        self.labels.taxonomy = list;
+        Ok(())
+    }
+
+    fn spec_set(&mut self, key: &str, field: &str, value: &Value) -> Result<(), String> {
+        let mut list = self.labels.taxonomy.clone();
+        let at = Self::editing_mut(&mut list, &self.labels.editing)?;
+        let spec = list.classes[at].attrs.iter_mut().find(|a| a.key == key).ok_or("That field is not in the form.")?;
+        let flag = || value.as_bool().ok_or("This is yes or no.");
+        let number = || -> Result<Option<f64>, String> {
+            match value {
+                Value::Null => Ok(None),
+                v => v.as_f64().filter(|v| v.is_finite()).map(Some).ok_or_else(|| "This is a number.".to_string()),
+            }
+        };
+        match field {
+            "name" => {
+                let name: String = value.as_str().map(str::trim).unwrap_or("").chars().take(80).collect();
+                if name.is_empty() {
+                    return Err("A field needs a name.".into());
+                }
+                spec.name = name;
+            }
+            "required" => spec.required = flag()?,
+            "per_frame" => spec.per_frame = flag()?,
+            "default" => spec.default = Some(spec.check(value)?).filter(|v| !v.is_null()),
+            "options" => {
+                let AttrKind::Choice { options } = &mut spec.kind else {
+                    return Err("Only a choice has options.".into());
+                };
+                let given: Vec<String> = match value {
+                    Value::String(text) => text.split(',').map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect(),
+                    Value::Array(items) => items.iter().filter_map(|o| o.as_str().map(|o| o.trim().to_string())).filter(|o| !o.is_empty()).collect(),
+                    _ => Vec::new(),
+                };
+                if given.is_empty() {
+                    return Err("A choice needs something to choose, written with commas between.".into());
+                }
+                *options = given;
+            }
+            "min" | "max" | "unit" => {
+                let AttrKind::Number { min, max, unit } = &mut spec.kind else {
+                    return Err("Only a number has a least, a most and a unit.".into());
+                };
+                match field {
+                    "min" => *min = number()?,
+                    "max" => *max = number()?,
+                    _ => *unit = value.as_str().map(str::trim).unwrap_or("").chars().take(16).collect(),
+                }
+            }
+            other => return Err(format!("A field has no \"{other}\".")),
+        }
+        // A default that no longer fits the field is dropped.
+        if let Some(d) = spec.default.clone() {
+            if spec.check(&d).is_err() {
+                spec.default = None;
+            }
+        }
+        list.check()?;
+        self.labels.taxonomy = list;
+        Ok(())
+    }
+
+    /// Take a field out of the form. Values objects have for it stay with them.
+    fn spec_delete(&mut self, key: &str) -> Result<(), String> {
+        let mut list = self.labels.taxonomy.clone();
+        let at = Self::editing_mut(&mut list, &self.labels.editing)?;
+        let before = list.classes[at].attrs.len();
+        list.classes[at].attrs.retain(|a| a.key != key);
+        if list.classes[at].attrs.len() == before {
+            return Err("That field is not in the form.".into());
+        }
+        self.labels.taxonomy = list;
+        Ok(())
+    }
+
+    /// The form of the selection: one widget per field, required ones
+    /// marked, values that differ across the selection shown as several.
+    pub(crate) fn attributes_panel(&self) -> Vec<Widget> {
+        let chosen: Vec<&Object> = self.drawing.objects.iter().filter(|o| self.drawing.selected.contains(&o.id)).collect();
+        let Some(first) = chosen.first() else {
+            return vec![text("Select a labelled object to fill in its form.", "dim")];
+        };
+        let labels: BTreeSet<Option<&str>> = chosen.iter().map(|o| o.label.as_deref()).collect();
+        if labels.len() > 1 {
+            return vec![text("The selection has different labels: select one kind to fill in its form.", "dim")];
+        }
+        let Some(class) = self.class_of(first) else {
+            return vec![text("Give the selection a label (Labels panel) to fill in its form.", "dim")];
+        };
+        let who = if chosen.len() == 1 { first.name.clone() } else { format!("{} {}s", chosen.len(), class.name.to_lowercase()) };
+        let mut out = vec![heading(&who)];
+        let frame = self.form_frame();
+        for spec in &class.attrs {
+            let values: Vec<Option<Value>> = chosen.iter().map(|o| self.attr_value(o, spec)).collect();
+            let mixed = values.iter().any(|v| *v != values[0]);
+            let common = if mixed { None } else { values[0].clone() };
+            let mut label = spec.name.clone();
+            if let AttrKind::Number { unit, .. } = &spec.kind {
+                if !unit.is_empty() {
+                    label = format!("{label} ({unit})");
+                }
+            }
+            if spec.required {
+                label.push_str(" *");
+            }
+            if spec.per_frame && frame.is_some() {
+                label.push_str(" (this frame)");
+            }
+            let set = with("attr.set", json!({ "key": spec.key }), "value");
+            out.push(match &spec.kind {
+                AttrKind::Choice { options } => {
+                    let value = common.as_ref().and_then(Value::as_str).unwrap_or("").to_string();
+                    let mut shown = Vec::with_capacity(options.len() + 1);
+                    if mixed {
+                        shown.push("(several)".to_string());
+                    } else if value.is_empty() {
+                        shown.push("\u{2014}".to_string());
+                    }
+                    shown.extend(options.iter().cloned());
+                    Widget::Select { label, value, options: shown, run: set }
+                }
+                AttrKind::Number { .. } => Widget::Number { label: if mixed { format!("{label} (several)") } else { label }, value: common.as_ref().and_then(Value::as_f64).unwrap_or(0.0), run: set },
+                AttrKind::Text => Widget::Field { label, value: common.as_ref().and_then(Value::as_str).unwrap_or("").to_string(), placeholder: if mixed { "(several)".into() } else { String::new() }, live: false, run: set },
+                AttrKind::Flag => {
+                    let on = common.as_ref().and_then(Value::as_bool).unwrap_or(false);
+                    Widget::Check { label: if mixed { format!("{label} (several)") } else { label }, on, run: run("attr.set", json!({ "key": spec.key, "value": !on })) }
+                }
+            });
+        }
+        if class.attrs.is_empty() {
+            out.push(text(format!("The {} form has no fields; add them in the Labels panel.", class.name), "dim"));
+        }
+        let kept: BTreeMap<&String, &Value> = chosen.iter().flat_map(|o| o.attrs.iter()).filter(|(k, _)| !class.attrs.iter().any(|a| &&a.key == k)).collect();
+        if !kept.is_empty() {
+            let rows = kept.into_iter().map(|(k, v)| [k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string)]).collect();
+            out.push(group("Kept from an earlier form", vec![Widget::Pairs { rows }]));
+        }
+        out
+    }
+
     pub(crate) fn labels_snapshot(&self) -> Value {
         let picked: BTreeMap<String, &String> = self.labels.picked.iter().map(|(g, id)| (serde_json::to_value(g).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), id)).collect();
         json!({ "classes": self.labels.taxonomy.classes, "picked": picked, "editing": self.labels.editing })
@@ -320,6 +552,34 @@ impl Session {
             }
             let used = self.count_labelled(&c.id);
             items.push(unless(button("Delete label", &format!("Delete {} from the list", c.name), run("label.class_delete", json!({ "id": c.id }))), used > 0));
+            for spec in &c.attrs {
+                let at = |field: &str| json!({ "key": spec.key, "field": field });
+                let mut form = vec![
+                    Widget::Field { label: "Field name".into(), value: spec.name.clone(), placeholder: String::new(), live: false, run: with("attr.spec_set", at("name"), "value") },
+                    Widget::Check { label: "Required".into(), on: spec.required, run: run("attr.spec_set", json!({ "key": spec.key, "field": "required", "value": !spec.required })) },
+                    Widget::Check { label: "Per frame".into(), on: spec.per_frame, run: run("attr.spec_set", json!({ "key": spec.key, "field": "per_frame", "value": !spec.per_frame })) },
+                ];
+                match &spec.kind {
+                    AttrKind::Choice { options } => form.push(Widget::Field { label: "Choices".into(), value: options.join(", "), placeholder: "One, two, three".into(), live: false, run: with("attr.spec_set", at("options"), "value") }),
+                    AttrKind::Number { min, max, unit } => {
+                        form.push(Widget::Number { label: "Least".into(), value: min.unwrap_or(0.0), run: with("attr.spec_set", at("min"), "value") });
+                        form.push(Widget::Number { label: "Most".into(), value: max.unwrap_or(0.0), run: with("attr.spec_set", at("max"), "value") });
+                        form.push(Widget::Field { label: "Unit".into(), value: unit.clone(), placeholder: "m/s".into(), live: false, run: with("attr.spec_set", at("unit"), "value") });
+                    }
+                    AttrKind::Text | AttrKind::Flag => {}
+                }
+                form.push(button("Delete field", &format!("Take {} out of the form; values already given stay", spec.name), run("attr.spec_delete", json!({ "key": spec.key }))));
+                items.push(group(format!("Field: {}", spec.name), form));
+            }
+            items.push(row(
+                "Add a field",
+                vec![
+                    button("Choice", "Add a field with set choices", run("attr.spec_add", json!({ "kind": "choice" }))),
+                    button("Number", "Add a number field", run("attr.spec_add", json!({ "kind": "number" }))),
+                    button("Text", "Add a text field", run("attr.spec_add", json!({ "kind": "text" }))),
+                    button("Yes or no", "Add a yes-or-no field", run("attr.spec_add", json!({ "kind": "flag" }))),
+                ],
+            ));
             out.push(group(format!("{} ({used} drawn)", c.name), items));
         }
         out.push(group(

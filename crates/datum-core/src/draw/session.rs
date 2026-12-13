@@ -1432,6 +1432,7 @@ impl Session {
                     "frame": o.frame,
                     "label": o.label,
                     "attrs": o.attrs,
+                    "frame_attrs": o.frame_attrs,
                     "points": o.shape.points(),
                     "shape": o.shape,
                 })

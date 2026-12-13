@@ -84,7 +84,7 @@ pub enum Widget {
     Plot { label: String, series: Vec<[f64; 2]>, marks: Vec<usize>, x_label: &'static str, y_label: &'static str, x_unit: &'static str, y_unit: &'static str, decimals: u8 },
 }
 
-fn heading(text: &str) -> Widget {
+pub(crate) fn heading(text: &str) -> Widget {
     Widget::Heading { text: text.to_string() }
 }
 
@@ -539,6 +539,7 @@ impl Session {
             Panel { id: "draw", title: "Draw", widgets: self.draw_panel() },
             Panel { id: "history", title: "History", widgets: self.history_panel() },
             Panel { id: "labels", title: "Labels", widgets: self.labels_panel() },
+            Panel { id: "attributes", title: "Attributes", widgets: self.attributes_panel() },
         ]
     }
 
