@@ -9,6 +9,7 @@ pub mod export;
 pub mod gizmo;
 pub mod io;
 pub mod keymap;
+pub mod layout;
 pub mod math;
 pub mod measure;
 pub mod nav;

@@ -12,7 +12,7 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 10] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip"];
+pub const TOPICS: [&str; 11] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout"];
 
 /// The command list overlay.
 #[derive(Default)]
@@ -285,6 +285,7 @@ impl Session {
             }),
             "settings" => serde_json::to_value(self.settings()).unwrap_or(Value::Null),
             "clip" => self.clip_snapshot(),
+            "layout" => self.layout_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures

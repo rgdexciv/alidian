@@ -94,6 +94,15 @@ static COMMANDS: &[Spec] = &[
     spec("clip.invert", "Keep the other side of a clip", "Clip", &[], false),
     spec("clip.delete", "Delete a clip", "Clip", &[], false),
     spec("clip.clear", "Delete every clip", "Clip", &[], true),
+    spec("layout.reset", "Put the panels back where they started", "Layout", &[], true),
+    spec("layout.move", "Move a panel", "Layout", &[], false),
+    spec("layout.resize", "Resize a panel", "Layout", &[], false),
+    spec("layout.close", "Close a panel", "Layout", &[], false),
+    spec("layout.open", "Open a panel", "Layout", &[], false),
+    spec("layout.activate", "Bring a panel to the front", "Layout", &[], false),
+    spec("layout.save", "Save the layout", "Layout", &[], false),
+    spec("layout.load", "Use a saved layout", "Layout", &[], false),
+    spec("layout.delete", "Delete a saved layout", "Layout", &[], false),
     spec("scene.close", "Close a scene", "Scene", &[], false),
     spec("palette.open", "Open the command list", "App", &["Ctrl+K"], true),
     spec("palette.close", "Close the command list", "App", &[], false),
@@ -409,7 +418,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

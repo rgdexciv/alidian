@@ -8,6 +8,7 @@ use crate::clip::Clip;
 use crate::cloud::{Attrs, Points};
 use crate::color::{self, Mode, Paint};
 use crate::keymap::Keymap;
+use crate::layout::Dock;
 use crate::measure::{Kind, Measure, Units};
 use crate::nav::{Drag, Glide, Style};
 use crate::octree::{self, LodView, Octree, NONE};
@@ -110,6 +111,9 @@ pub struct Session {
     pub(crate) units: Units,
     pub(crate) clips: Vec<Clip>,
     pub(crate) next_clip: u64,
+    /// Where the panels sit, and layouts saved by name.
+    pub(crate) dock: Dock,
+    pub(crate) docks: std::collections::BTreeMap<String, Dock>,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -179,6 +183,8 @@ impl Session {
             units: defaults.units,
             clips: Vec::new(),
             next_clip: 0,
+            dock: Dock::default(),
+            docks: std::collections::BTreeMap::new(),
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),
@@ -373,6 +379,8 @@ impl Session {
             ramps: self.ramps.clone(),
             single: self.single,
             units: self.units,
+            dock: self.dock.clone(),
+            docks: self.docks.clone(),
             keymap: self.keymap.clone(),
         }
     }
@@ -394,7 +402,9 @@ impl Session {
         self.ramps = settings.ramps;
         self.single = settings.single;
         self.units = settings.units;
-        self.touch_all(&["commands", "view", "settings", "look", "measure"]);
+        self.dock = settings.dock;
+        self.docks = settings.docks;
+        self.touch_all(&["commands", "view", "settings", "look", "measure", "layout"]);
         if self.palette.open {
             self.touch("palette");
         }

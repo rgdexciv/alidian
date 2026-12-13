@@ -1,6 +1,7 @@
 //! What the user has set and wants kept between visits.
 
 use crate::keymap::Keymap;
+use crate::layout::Dock;
 use crate::measure::Units;
 use crate::ramp::{self, Ramp};
 use crate::session::DEFAULT_BUDGET;
@@ -38,6 +39,9 @@ pub struct Settings {
     pub single: [u8; 3],
     /// How lengths are written.
     pub units: Units,
+    /// Where the panels sit, and layouts saved by name.
+    pub dock: Dock,
+    pub docks: std::collections::BTreeMap<String, Dock>,
     pub keymap: Keymap,
 }
 
@@ -55,6 +59,8 @@ impl Default for Settings {
             ramps: Vec::new(),
             single: [222, 226, 232],
             units: Units::default(),
+            dock: Dock::default(),
+            docks: std::collections::BTreeMap::new(),
             keymap: Keymap::default(),
         }
     }
@@ -102,6 +108,8 @@ impl Settings {
             ramps,
             single: self.single,
             units: self.units.sanitized(),
+            dock: self.dock.sanitized(),
+            docks: self.docks.into_iter().filter(|(name, _)| !name.trim().is_empty()).take(32).map(|(name, dock)| (name.trim().to_string(), dock.sanitized())).collect(),
             keymap: self.keymap.sanitized(),
         }
     }
