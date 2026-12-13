@@ -12,6 +12,28 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
+     * An analysis came back from its worker; a reply that cannot be read is said.
+     * @param {number} job
+     * @param {string} outcome
+     */
+    analysis_done(job, outcome) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(outcome, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_analysis_done(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
+     * An analysis could not be done in its worker.
+     * @param {number} job
+     * @param {string} why
+     */
+    analysis_failed(job, why) {
+        const val2 = +job;
+        const ptr0 = passStringToWasm0(why, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_analysis_failed(this.__wbg_ptr, val2, ptr0, len0);
+    }
+    /**
      * Draw `frames` frames back to back, waiting for the GPU after each.
      * The caller times this to get the raw cost of a frame, free of vsync.
      * @param {number} frames
@@ -724,6 +746,23 @@ export class Engine {
         }
     }
     /**
+     * Analyses for the page to hand to the clouds' workers, as JSON: a list
+     * of [job number, scene, the job as JSON]. Each is given once.
+     * @returns {string}
+     */
+    take_analyses() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_take_analyses(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Scenes closed since the last call; the page lets their readers go.
      * @returns {Uint32Array}
      */
@@ -799,6 +838,34 @@ export class Importer {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_importer_free(ptr, 0);
+    }
+    /**
+     * Run an analysis (a `Job` as JSON) over every point of the cloud and
+     * write the point changes it makes into the cloud, keeping what they
+     * replace for undoing. The outcome comes back as JSON.
+     * @param {string} spec
+     * @param {Function} on_progress
+     * @returns {string}
+     */
+    analyse(spec, on_progress) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(spec, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.importer_analyse(this.__wbg_ptr, ptr0, len0, on_progress);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
     }
     /**
      * The name this file's index is kept under: its name, size and when it

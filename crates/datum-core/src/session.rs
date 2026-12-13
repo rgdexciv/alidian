@@ -169,6 +169,8 @@ pub struct Session {
     pub(crate) labels: crate::annotate::Labels,
     /// The hat, the tasks, review comments and the permanent log.
     pub(crate) work: crate::workflow::Work,
+    /// Analyses waiting, running and done.
+    pub(crate) analyses: crate::analysis::session::Analyses,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -249,6 +251,7 @@ impl Session {
             drawing: crate::draw::Drawing::default(),
             labels: crate::annotate::Labels::default(),
             work: crate::workflow::Work::default(),
+            analyses: crate::analysis::session::Analyses::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }
@@ -639,6 +642,35 @@ impl Session {
 
     /// `(scene, node)` pairs to fetch now, most important first. They count
     /// as on their way until `node_load` or `node_failed` answers each.
+    /// A scene's points gained a kind of value (classes, colours).
+    pub(crate) fn scene_attrs_add(&mut self, scene: u32, attrs: crate::cloud::Attrs) {
+        if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
+            s.tree.attrs.insert(attrs);
+            self.touch_all(&["scene", "look"]);
+        }
+    }
+
+    /// Parts of a scene whose points changed are dropped, so they are read again.
+    pub(crate) fn drop_parts(&mut self, scene: u32, nodes: &[u32]) {
+        let Some(Some(s)) = self.scenes.get_mut(scene as usize) else {
+            return;
+        };
+        let mut freed = 0;
+        let mut keys = Vec::new();
+        for &node in nodes {
+            if let Some(held) = s.loaded.remove(&node) {
+                freed += held.bytes;
+                keys.push(key_of(scene, node));
+            }
+        }
+        self.cpu_bytes = self.cpu_bytes.saturating_sub(freed);
+        for key in keys {
+            self.uploads.retain(|&k| k != key);
+            self.evictions.push(key);
+        }
+        self.touch("scene");
+    }
+
     pub fn node_wanted(&mut self) -> Vec<(u32, u32)> {
         let room = MAX_IN_FLIGHT.saturating_sub(self.loading()).min(self.candidates.len());
         let wanted: Vec<(u32, u32)> = self.candidates.drain(..room).collect();

@@ -118,6 +118,14 @@ export class Bridge {
         case "export-error":
           engine.job_fail(message.job, message.message);
           break;
+        case "analysed":
+          engine.analysis_done(message.job, message.outcome);
+          break;
+        case "analyse-error":
+          engine.analysis_failed(message.job, message.message);
+          break;
+        case "analyse-progress":
+          break;
         case "node-error":
           engine.node_failed(scene, message.id);
           console.warn(`Datum: node ${message.id} of ${file.name} could not be read: ${message.message}`);
@@ -227,6 +235,12 @@ export class Bridge {
       this.workers.get(scene)?.terminate();
       this.workers.delete(scene);
       this.frames.delete(scene);
+    }
+    // Analyses go to the worker that holds their cloud.
+    for (const [job, scene, spec] of JSON.parse(this.engine.take_analyses()) as Array<[number, number, string]>) {
+      const worker = this.workers.get(scene);
+      if (worker) worker.postMessage({ type: "analyse", job, spec } satisfies ToWorker);
+      else this.engine.analysis_failed(job, "That cloud is no longer open.");
     }
     // Text files the engine wants read again, with the columns chosen.
     for (const [job, roles] of JSON.parse(this.engine.take_rereads()) as Array<[number, string[]]>) {

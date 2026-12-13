@@ -47,6 +47,36 @@ pub struct Importer {
     /// How a text file's columns were read, and the roles asked for, if any.
     layout: Option<TextLayout>,
     roles: Option<Vec<String>>,
+    /// Point changes kept for undoing: their number, and each changed point's
+    /// part, place and class before.
+    undo: Vec<(u32, Vec<(u32, u32, u8)>)>,
+    next_undo: u32,
+}
+
+/// Changes kept for undoing, at most.
+const KEPT_CHANGES: usize = 4;
+
+/// Every point of a large cloud, read from its store a part at a time.
+struct StoreCloud<'a> {
+    store: &'a LogStore<OpfsFile>,
+    tree: &'a Octree,
+}
+
+impl datum_core::analysis::Cloud for StoreCloud<'_> {
+    fn count(&self) -> u64 {
+        self.tree.total
+    }
+
+    fn each(&self, each: &mut dyn FnMut(&datum_core::analysis::Chunk) -> bool) {
+        for node in 0..self.tree.nodes.len() as u32 {
+            let Ok(points) = self.store.get(&node_key(node)).map_err(|e| e.to_string()).and_then(|b| scene::decode_node(&b).map_err(|e| e.to_string())) else {
+                continue;
+            };
+            if !each(&datum_core::analysis::chunk_of(self.tree.origin, node, &points)) {
+                return;
+            }
+        }
+    }
 }
 
 fn fail(message: impl std::fmt::Display) -> JsValue {
@@ -62,7 +92,7 @@ fn info_json(format: &str, points: u64, warnings: &[String], crs: &[Vlr]) -> Str
 impl Importer {
     #[wasm_bindgen(constructor)]
     pub fn new(file: web_sys::File) -> Importer {
-        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new(), layout: None, roles: None }
+        Importer { file, source: None, large_above: u64::MAX, index: Index::Nothing, cache: None, format: "", note: String::new(), crs: Vec::new(), layout: None, roles: None, undo: Vec::new(), next_undo: 0 }
     }
 
     /// Open the file and decide how to index it: `true` when it has more
@@ -190,6 +220,93 @@ impl Importer {
             Index::Large { store, .. } => Ok(js_sys::Uint8Array::from(&store.get(&node_key(id)).map_err(fail)?[..])),
             Index::Nothing => Err(fail("No file is open.")),
         }
+    }
+
+    /// Run an analysis (a `Job` as JSON) over every point of the cloud and
+    /// write the point changes it makes into the cloud, keeping what they
+    /// replace for undoing. The outcome comes back as JSON.
+    pub fn analyse(&mut self, spec: &str, on_progress: &js_sys::Function) -> Result<String, JsValue> {
+        use datum_core::analysis::{self as analysis, Job, MemoryCloud, Outcome};
+        let job: Job = serde_json::from_str(spec).map_err(|e| fail(format!("That analysis could not be read: {e}")))?;
+        let mut progress = |value: f32| {
+            let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
+        };
+        let mut outcome = match job {
+            Job::Undo { id } => {
+                let at = self.undo.iter().position(|(n, _)| *n == id).ok_or_else(|| fail("That change is no longer kept: it was made before the cloud was opened again, or four changes ago."))?;
+                let (_, before) = self.undo.remove(at);
+                Outcome { message: format!("Put back {} points.", before.len()), classes: before, ..Outcome::default() }
+            }
+            _ => match &self.index {
+                Index::Memory(built) => analysis::run(&job, &MemoryCloud { origin: built.tree.origin, chunks: &built.chunks }, &mut progress),
+                Index::Large { store, tree, .. } => analysis::run(&job, &StoreCloud { store, tree }, &mut progress),
+                Index::Nothing => Err("No file is open.".into()),
+            }
+            .map_err(fail)?,
+        };
+        if !outcome.classes.is_empty() {
+            let undoing = matches!(job, Job::Undo { .. });
+            let before = self.write_classes(&outcome.classes).map_err(fail)?;
+            let mut changed: Vec<u32> = outcome.classes.iter().map(|(node, _, _)| *node).collect();
+            changed.sort_unstable();
+            changed.dedup();
+            outcome.updated = before.len() as u64;
+            outcome.changed = changed;
+            outcome.classes_added = true;
+            if !undoing {
+                self.next_undo = self.next_undo.wrapping_add(1);
+                self.undo.push((self.next_undo, before));
+                if self.undo.len() > KEPT_CHANGES {
+                    self.undo.remove(0);
+                }
+                outcome.undo = Some(self.next_undo);
+            }
+        }
+        progress(1.0);
+        serde_json::to_string(&outcome).map_err(fail)
+    }
+
+    /// Give points new classes, part by part; what each had is returned.
+    fn write_classes(&mut self, changes: &[(u32, u32, u8)]) -> Result<Vec<(u32, u32, u8)>, String> {
+        let mut by_node: std::collections::BTreeMap<u32, Vec<(u32, u8)>> = std::collections::BTreeMap::new();
+        for &(node, at, class) in changes {
+            by_node.entry(node).or_default().push((at, class));
+        }
+        let mut before = Vec::with_capacity(changes.len());
+        let mut change = |points: &mut Points, node: u32, list: &[(u32, u8)]| {
+            if points.class.len() < points.len() {
+                points.class.resize(points.len(), 0);
+            }
+            for &(at, class) in list {
+                if let Some(slot) = points.class.get_mut(at as usize) {
+                    if *slot != class {
+                        before.push((node, at, *slot));
+                        *slot = class;
+                    }
+                }
+            }
+        };
+        match &mut self.index {
+            Index::Memory(built) => {
+                for (node, list) in &by_node {
+                    if let Some(points) = built.chunks.get_mut(*node as usize) {
+                        change(points, *node, list);
+                    }
+                }
+                built.tree.attrs.insert(datum_core::cloud::Attrs::CLASS);
+            }
+            Index::Large { store, tree, .. } => {
+                for (node, list) in &by_node {
+                    let bytes = store.get(&node_key(*node)).map_err(|e| e.to_string())?;
+                    let mut points = scene::decode_node(&bytes).map_err(|e| e.to_string())?;
+                    change(&mut points, *node, list);
+                    store.put(&node_key(*node), &scene::encode_node(&points)).map_err(|e| e.to_string())?;
+                }
+                tree.attrs.insert(datum_core::cloud::Attrs::CLASS);
+            }
+            Index::Nothing => return Err("No file is open.".into()),
+        }
+        Ok(before)
     }
 
     /// Write every point that passes the clips as a file of the given kind

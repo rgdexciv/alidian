@@ -9,7 +9,8 @@ export type ToWorker =
   | { type: "folder"; files: File[]; paths: string[] }
   | { type: "frame"; index: number }
   | { type: "frame-node"; index: number; id: number }
-  | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string; painted: Uint8Array };
+  | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string; painted: Uint8Array }
+  | { type: "analyse"; job: number; spec: string };
 export type FromWorker =
   | { type: "progress"; value: number }
   | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string; layout: string }
@@ -23,6 +24,9 @@ export type FromWorker =
   | { type: "frame-node"; index: number; id: number; bytes: Uint8Array }
   | { type: "frame-error"; index: number; message: string }
   | { type: "frame-node-error"; index: number; id: number; message: string }
+  | { type: "analyse-progress"; job: number; value: number }
+  | { type: "analysed"; job: number; outcome: string }
+  | { type: "analyse-error"; job: number; message: string }
   | { type: "error"; message: string };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -110,6 +114,15 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
       if (!sequencer) throw new Error("No folder is open.");
       const bytes = sequencer.node(message.index, message.id);
       send({ type: "frame-node", index: message.index, id: message.id, bytes }, [bytes.buffer]);
+    } else if (message.type === "analyse") {
+      if (!importer) throw new Error("No file is open.");
+      const job = message.job;
+      try {
+        const outcome = importer.analyse(message.spec, (value: number) => send({ type: "analyse-progress", job, value }));
+        send({ type: "analysed", job, outcome });
+      } catch (reason) {
+        send({ type: "analyse-error", job, message: reason instanceof Error ? reason.message : String(reason) });
+      }
     } else if (message.type === "export") {
       if (!importer) throw new Error("No file is open.");
       const job = message.job;

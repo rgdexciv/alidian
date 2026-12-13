@@ -172,6 +172,7 @@ static COMMANDS: &[Spec] = &[
     spec("task.merge_pick", "Merge one copy of a task that came back twice", "Work", &[], false),
     spec("layout.show_review", "Show the Review panel", "Layout", &[], true),
     spec("layout.show_metrics", "Show the Metrics panel", "Layout", &[], true),
+    spec("analysis.run", "Run an analysis over a whole cloud", "Survey", &[], false),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),
     spec("review.reopen", "Open an issue again", "Work", &[], false),
@@ -568,7 +569,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

@@ -12,11 +12,11 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// Every topic, in a fixed order.
-pub const TOPICS: [&str; 19] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw", "labels", "validation", "photo", "work"];
+pub const TOPICS: [&str; 20] = ["commands", "scene", "view", "settings", "status", "palette", "jobs", "look", "measure", "clip", "layout", "panels", "toolbar", "frames", "draw", "labels", "validation", "photo", "work", "analysis"];
 
 /// The topics the panels are drawn from: when any of these changes, so do
 /// the panels.
-const PANEL_SOURCES: [&str; 11] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels", "work"];
+const PANEL_SOURCES: [&str; 12] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels", "work", "analysis"];
 
 /// The topics the photo is worked out from.
 const PHOTO_SOURCES: [&str; 3] = ["frames", "draw", "labels"];
@@ -402,6 +402,7 @@ impl Session {
             "validation" => self.validation_snapshot(),
             "photo" => self.photo_snapshot(),
             "work" => self.work_snapshot(),
+            "analysis" => self.analysis_snapshot(),
             "measure" => {
                 let items: Vec<Value> = self
                     .measures

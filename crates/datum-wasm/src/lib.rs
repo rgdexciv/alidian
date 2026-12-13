@@ -516,6 +516,24 @@ impl Engine {
         self.session.seed(hi, lo);
     }
 
+    /// Analyses for the page to hand to the clouds' workers, as JSON: a list
+    /// of [job number, scene, the job as JSON]. Each is given once.
+    pub fn take_analyses(&mut self) -> String {
+        serde_json::to_string(&self.session.take_analyses()).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// An analysis came back from its worker; a reply that cannot be read is said.
+    pub fn analysis_done(&mut self, job: u32, outcome: &str) {
+        if let Err(why) = self.session.analysis_done(job, outcome) {
+            self.session.analysis_failed(job, &why);
+        }
+    }
+
+    /// An analysis could not be done in its worker.
+    pub fn analysis_failed(&mut self, job: u32, why: &str) {
+        self.session.analysis_failed(job, why);
+    }
+
     /// Every task's metrics and the total, as CSV.
     pub fn metrics_csv(&self) -> String {
         self.session.metrics_csv()

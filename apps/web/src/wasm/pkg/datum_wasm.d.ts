@@ -5,6 +5,14 @@ export class Engine {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * An analysis came back from its worker; a reply that cannot be read is said.
+     */
+    analysis_done(job: number, outcome: string): void;
+    /**
+     * An analysis could not be done in its worker.
+     */
+    analysis_failed(job: number, why: string): void;
+    /**
      * Draw `frames` frames back to back, waiting for the GPU after each.
      * The caller times this to get the raw cost of a frame, free of vsync.
      */
@@ -209,6 +217,11 @@ export class Engine {
      */
     stats(): string;
     /**
+     * Analyses for the page to hand to the clouds' workers, as JSON: a list
+     * of [job number, scene, the job as JSON]. Each is given once.
+     */
+    take_analyses(): string;
+    /**
      * Scenes closed since the last call; the page lets their readers go.
      */
     take_closed(): Uint32Array;
@@ -231,6 +244,12 @@ export class Engine {
 export class Importer {
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * Run an analysis (a `Job` as JSON) over every point of the cloud and
+     * write the point changes it makes into the cloud, keeping what they
+     * replace for undoing. The outcome comes back as JSON.
+     */
+    analyse(spec: string, on_progress: Function): string;
     /**
      * The name this file's index is kept under: its name, size and when it
      * was last changed, so a changed file is indexed again.
@@ -321,6 +340,8 @@ export interface InitOutput {
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_importer_free: (a: number, b: number) => void;
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
+    readonly engine_analysis_done: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;
     readonly engine_bench_draw: (a: number, b: number) => void;
     readonly engine_bench_fill: (a: number, b: number) => [number, number];
     readonly engine_bench_spin: (a: number, b: number) => void;
@@ -375,11 +396,13 @@ export interface InitOutput {
     readonly engine_settings_load: (a: number, b: number, c: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
+    readonly engine_take_analyses: (a: number) => [number, number];
     readonly engine_take_closed: (a: number) => [number, number];
     readonly engine_take_rereads: (a: number) => [number, number];
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly importer_analyse: (a: number, b: number, c: number, d: any) => [number, number, number, number];
     readonly importer_cache_name: (a: number) => [number, number];
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
