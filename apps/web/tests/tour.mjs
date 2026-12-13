@@ -94,6 +94,7 @@ async function tour(browser, theme) {
   // Drawn from above: a polygon, and a line chosen with the edit tool, its
   // corner handles and its height chart in the Draw panel.
   await run(page, "view.top");
+  await settle(page);
   await run(page, "draw.polygon");
   for (const [dx, dy] of [[-260, -160], [-40, -190], [-20, 10], [-240, 40], [-260, -160]]) await page.mouse.click(cx + dx, cy + dy);
   await run(page, "draw.polyline");
