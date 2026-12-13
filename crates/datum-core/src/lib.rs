@@ -1,4 +1,8 @@
 //! Datum core: everything that does not need a browser.
 
+pub mod camera;
+pub mod math;
+pub mod synth;
+
 /// Version of the engine, shown in the page corner.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

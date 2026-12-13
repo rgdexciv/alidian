@@ -1,0 +1,79 @@
+import { expect, test } from "@playwright/test";
+import { coverage, ready, stats } from "./helpers";
+
+type Datum = {
+  bench_fill(n: number): void;
+  orbit(dx: number, dy: number): void;
+  zoom(f: number): void;
+  set_look(px: number, round: boolean): void;
+};
+const datum = () => (window as unknown as { __datum: Datum }).__datum;
+
+test("points are drawn and the camera moves them", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await ready(page);
+  expect(await coverage(page)).toBe(0);
+
+  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.bench_fill(200_000));
+  const filled = await coverage(page);
+  expect(filled).toBeGreaterThan(0.05);
+  expect((await stats(page)).points).toBe(200_000);
+  expect((await stats(page)).draws).toBe(64);
+
+  // Moving far out shrinks the cloud on screen.
+  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.zoom(6));
+  expect(await coverage(page)).toBeLessThan(filled * 0.5);
+  expect(errors).toEqual([]);
+  void datum;
+});
+
+test("bigger points cover more of the screen", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => {
+    const d = (window as unknown as { __datum: Datum }).__datum;
+    d.bench_fill(20_000);
+    d.set_look(1, false);
+  });
+  const small = await coverage(page);
+  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.set_look(6, false));
+  expect(await coverage(page)).toBeGreaterThan(small * 3);
+});
+
+test("the view survives losing the GPU context", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await ready(page);
+  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.bench_fill(100_000));
+  const before = await coverage(page);
+  expect(before).toBeGreaterThan(0.05);
+
+  // Take the context away, as a driver reset would.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
+        const gl = stage.getContext("webgl2")!;
+        const ext = gl.getExtension("WEBGL_lose_context")!;
+        (window as unknown as { __lose: WEBGL_lose_context }).__lose = ext;
+        stage.addEventListener("webglcontextlost", () => resolve(), { once: true });
+        ext.loseContext();
+      }),
+  );
+  expect((await stats(page)).lost).toBe(true);
+  expect((await stats(page)).loaded).toBe(0);
+
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
+        stage.addEventListener("webglcontextrestored", () => setTimeout(resolve, 0), { once: true });
+        (window as unknown as { __lose: WEBGL_lose_context }).__lose.restoreContext();
+      }),
+  );
+  const after = await stats(page);
+  expect(after.lost).toBe(false);
+  expect(after.loaded).toBe(100_000);
+  expect(Math.abs((await coverage(page)) - before)).toBeLessThan(0.02);
+  expect(errors).toEqual([]);
+});

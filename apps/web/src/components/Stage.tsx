@@ -21,7 +21,20 @@ export function Stage() {
     let dead = false;
     let raf = 0;
     let engine: Engine | null = null;
-    let observer: ResizeObserver | null = null;
+    const undo: Array<() => void> = [];
+
+    type Events = {
+      webglcontextlost: Event;
+      webglcontextrestored: Event;
+      pointerdown: PointerEvent;
+      pointermove: PointerEvent;
+      wheel: WheelEvent;
+      contextmenu: MouseEvent;
+    };
+    const listen = <K extends keyof Events>(type: K, fn: (e: Events[K]) => void, options?: AddEventListenerOptions) => {
+      canvas.addEventListener(type, fn as EventListener, options);
+      undo.push(() => canvas.removeEventListener(type, fn as EventListener, options));
+    };
 
     loadEngine(canvas)
       .then((made) => {
@@ -35,8 +48,37 @@ export function Stage() {
 
         const fit = () => made.resize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
         fit();
-        observer = new ResizeObserver(fit);
+        const observer = new ResizeObserver(fit);
         observer.observe(canvas);
+        undo.push(() => observer.disconnect());
+
+        // The browser can take the GPU away (driver reset, long sleep). Allow
+        // it to come back, and let the engine rebuild what it had.
+        listen("webglcontextlost", (e) => {
+          e.preventDefault();
+          made.context_lost();
+        });
+        listen("webglcontextrestored", () => {
+          try {
+            made.context_restored();
+          } catch (reason) {
+            setError(reason instanceof Error ? reason.message : String(reason));
+          }
+        });
+
+        // Navigation: the page only reports what the pointer did.
+        listen("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
+        listen("pointermove", (e) => {
+          if (e.buttons === 0) return;
+          const dpr = window.devicePixelRatio || 1;
+          if (e.buttons & 2 || e.shiftKey) made.pan(e.movementX * dpr, -e.movementY * dpr);
+          else made.orbit(-e.movementX * 0.005, e.movementY * 0.005);
+        });
+        listen("wheel", (e) => {
+          e.preventDefault();
+          made.zoom(Math.exp(e.deltaY * 0.001));
+        }, { passive: false });
+        listen("contextmenu", (e) => e.preventDefault());
 
         const tick = (time: number) => {
           made.frame(time);
@@ -51,7 +93,7 @@ export function Stage() {
     return () => {
       dead = true;
       cancelAnimationFrame(raf);
-      observer?.disconnect();
+      for (const fn of undo) fn();
       if (engine) {
         if (window.__datum === engine) window.__datum = undefined;
         engine.free();
@@ -61,7 +103,7 @@ export function Stage() {
 
   return (
     <main className="fixed inset-0">
-      <canvas ref={canvasRef} className="block h-full w-full" data-testid="stage" />
+      <canvas ref={canvasRef} className="block h-full w-full touch-none" data-testid="stage" />
       {error ? (
         <p role="alert" className="absolute inset-x-0 top-1/2 text-center text-sm text-red-300">
           {error}

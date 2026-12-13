@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 datum-core = { path = "../datum-core" }
 datum-render = { path = "../datum-render" }
+glam.workspace = true
 glow.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "0.2.130"

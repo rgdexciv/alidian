@@ -6,6 +6,5 @@ publish.workspace = true
 description = "Datum renderer: draws a session with WebGL2"
 
 [dependencies]
-datum-core = { path = "../datum-core" }
 glam.workspace = true
 glow.workspace = true

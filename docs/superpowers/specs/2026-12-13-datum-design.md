@@ -65,6 +65,8 @@ Anti-goals (a failure even if it works):
 
 The owner handed over the "how". Approach 1 was picked because it is the only one that reaches the 90% Rust target and keeps polished panels.
 
+**Change after the render spike (2026-12-13).** Rust still owns all drawing, but through WebGL2 (the `glow` crate), not wgpu. Reasons: WebGPU can only draw one-pixel points, so sized points cost four vertices each; headless tests have no WebGPU, so the WebGL2 path had to exist anyway; and wgpu with a WebGL2 backend is the heaviest thing to compile on the 3.8 GB build machine. Every GL call sits in `datum-render`, so a WebGPU backend can be added later if a measurement calls for it. Measured result is in section 12.
+
 ## 6. Architecture
 
 Rule for the whole codebase: **Rust decides, TypeScript displays.** State and logic live in Rust, including the command registry, key resolution, layout model, attribute form schemas and validation rules. React renders what Rust describes and sends back events. This rule is what holds the 90% share. The share is measured at the end of each block over product source only: hand-written Rust against TypeScript and CSS, with tests on both sides, generated files and configuration excluded. Shader files (WGSL) and tests are counted and reported on their own lines, not folded into either side. If the share slips under 90%, the report says so.
@@ -206,7 +208,16 @@ Each gets its own short design and check-in. Order after the first build is the 
 
 ## 12. Known risks
 
-- WebGPU may be unavailable in headless test runs; the WebGL2 fallback is the test path, and both paths must be checked on the real GPU.
-- wgpu is a large dependency to compile on a 3.8 GB build machine; build settings may need tuning before the first frame draws.
 - UHD 620 limits how many points can be drawn per frame; the adaptive budget is essential, not optional.
+
+Render spike, measured 2026-12-13 on the owner's laptop (Intel UHD 620 through Direct3D 11, Edge, 1905 x 950, WebGL2, 64 buffers, `apps/web/tests/gpu-bench.mjs`). "Paced" is the time between frames the user sees; "raw" is the cost of one frame with the GPU made to finish it.
+
+| Points | 2 px round, paced | 2 px round, raw | 1 px, raw |
+|---|---|---|---|
+| 500,000 | 16.7 ms | 11.7 ms | 9.2 ms |
+| 1,000,000 | 16.7 ms | 11.4 ms | 11.6 ms |
+| 2,000,000 | 16.7 ms | 15.9 ms | 15.8 ms |
+| 4,000,000 | 33.3 ms | 30.2 ms | 30.3 ms |
+
+Two million points hold 60 frames per second and four million hold 30. Point size and round points cost almost nothing at this scale, so the limit is the number of points, not their look. The default point budget is 2,000,000. The whole engine is a 146 KB WebAssembly file and a full release build takes about two minutes.
 - Holding 90% Rust gets harder as panels multiply; the "Rust decides" rule and the per-block count are the guard.

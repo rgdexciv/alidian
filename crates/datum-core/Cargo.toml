@@ -7,5 +7,3 @@ description = "Datum core: point formats, octree, camera, commands and session s
 
 [dependencies]
 glam.workspace = true
-serde.workspace = true
-serde_json.workspace = true
