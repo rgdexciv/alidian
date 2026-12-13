@@ -33,11 +33,13 @@ pub struct Labels {
     pub marked: Option<glam::DVec3>,
     /// A follow under way.
     pub follow: Option<super::Follow>,
+    /// What the proposer suggested, waiting to be accepted or rejected.
+    pub proposals: Vec<super::prelabel::Proposal>,
 }
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None, proposals: Vec::new() }
     }
 }
 
@@ -801,7 +803,7 @@ impl Session {
 
     pub(crate) fn labels_snapshot(&self) -> Value {
         let picked: BTreeMap<String, &String> = self.labels.picked.iter().map(|(g, id)| (serde_json::to_value(g).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), id)).collect();
-        json!({ "classes": self.labels.taxonomy.classes, "picked": picked, "editing": self.labels.editing })
+        json!({ "classes": self.labels.taxonomy.classes, "picked": picked, "editing": self.labels.editing, "proposals": self.proposals_snapshot() })
     }
 
     pub(crate) fn labels_panel(&self) -> Vec<Widget> {
@@ -879,6 +881,7 @@ impl Session {
             ));
             out.push(group(format!("{} ({used} drawn)", c.name), items));
         }
+        out.extend(self.proposals_panel());
         out.push(group(
             "Label list",
             vec![

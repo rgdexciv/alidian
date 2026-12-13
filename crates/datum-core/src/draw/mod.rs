@@ -167,3 +167,4 @@ pub mod project;
 mod session;
 
 pub use session::{DrawSettings, Drawing, Snap, SnapKind};
+pub(crate) use session::sides;

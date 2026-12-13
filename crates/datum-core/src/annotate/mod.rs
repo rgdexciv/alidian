@@ -333,3 +333,5 @@ mod photo;
 mod tracking;
 
 pub use tracking::Follow;
+
+mod proposals;

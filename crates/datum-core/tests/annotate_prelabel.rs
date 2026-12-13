@@ -92,3 +92,98 @@ fn class_comes_from_the_size_range() {
     // A crate fits no label: proposed, with no class guessed.
     assert_eq!(classes, [None, Some("pedestrian"), Some("car")]);
 }
+
+// --- proposals in the session ---------------------------------------------------------
+
+mod draw_common;
+use datum_core::session::Session;
+use draw_common::{at, ctrl, objects, open_points, steps, CORNER, H, W};
+use serde_json::{json, Value};
+
+/// Ground 40 by 40 m at survey coordinates, and cars standing on it at `cars` (corner-relative).
+fn street(cars: &[[f64; 2]]) -> Session {
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    for i in 0..160 {
+        for j in 0..160 {
+            points.push(at(f64::from(i) * 0.25, f64::from(j) * 0.25, 0.0));
+        }
+    }
+    for c in cars {
+        for p in block([c[0], c[1]], [4.5, 1.8, 1.5], 0.0, 0.1) {
+            // The block stands on a slope of 2%; here the ground is flat.
+            points.push(at(p.x, p.y, p.z - 0.02 * c[0]));
+        }
+    }
+    open_points(points)
+}
+
+fn proposals(s: &Session) -> Vec<Value> {
+    let labels: Value = serde_json::from_str(&s.snapshot("labels")).unwrap();
+    labels["proposals"].as_array().cloned().unwrap_or_default()
+}
+
+fn message(s: &Session) -> String {
+    let status: Value = serde_json::from_str(&s.snapshot("status")).unwrap();
+    status["message"].as_str().unwrap_or("").to_string()
+}
+
+#[test]
+fn accepting_makes_objects_in_one_step() {
+    let mut s = street(&[[10.0, 10.0], [25.0, 28.0]]);
+    s.run("prelabel.run", &Value::Null).unwrap();
+    assert_eq!(proposals(&s).len(), 2, "{}", message(&s));
+    assert!(proposals(&s).iter().all(|p| p["class"] == "car"));
+    s.run("prelabel.accept_all", &Value::Null).unwrap();
+    let made = objects(&s);
+    assert_eq!(made.len(), 2);
+    assert!(made.iter().all(|o| o["label"] == "car" && o["attrs"]["occluded"] == "None"));
+    assert_eq!(steps(&s), ["Accept proposals"]);
+    assert!(proposals(&s).is_empty());
+    ctrl(&mut s, "z");
+    assert!(objects(&s).is_empty());
+}
+
+#[test]
+fn rejected_proposals_leave_nothing() {
+    let mut s = street(&[[10.0, 10.0], [25.0, 28.0]]);
+    s.run("prelabel.run", &Value::Null).unwrap();
+    s.run("prelabel.reject", &json!({ "i": 0 })).unwrap();
+    assert_eq!(proposals(&s).len(), 1);
+    s.run("prelabel.accept", &json!({ "i": 0 })).unwrap();
+    assert_eq!((objects(&s).len(), steps(&s)), (1, vec!["Accept proposal".to_string()]));
+    s.run("prelabel.run", &Value::Null).unwrap();
+    s.run("prelabel.reject_all", &Value::Null).unwrap();
+    assert!(proposals(&s).is_empty());
+    assert_eq!(objects(&s).len(), 1);
+}
+
+#[test]
+fn a_flat_scene_gives_none_and_says_so() {
+    let mut s = street(&[]);
+    s.run("prelabel.run", &Value::Null).unwrap();
+    assert!(proposals(&s).is_empty());
+    assert!(message(&s).contains("No proposals"), "{}", message(&s));
+}
+
+#[test]
+fn a_run_takes_the_points_in_view() {
+    let mut s = street(&[[6.0, 6.0], [34.0, 34.0]]);
+    // Close in on the first car: the second leaves the view.
+    s.camera.target = glam::Vec3::new((CORNER[0] + 6.0 - s.origin()[0]) as f32, (CORNER[1] + 6.0 - s.origin()[1]) as f32, 0.0);
+    s.camera.dist = 8.0;
+    s.update(W / H, H);
+    s.run("prelabel.run", &Value::Null).unwrap();
+    let found = proposals(&s);
+    assert_eq!(found.len(), 1, "{}", message(&s));
+    assert!((found[0]["shape"]["center"][0].as_f64().unwrap() - (CORNER[0] + 6.0)).abs() < 0.5);
+}
+
+#[test]
+fn proposals_are_drawn_and_listed() {
+    let mut s = street(&[[10.0, 10.0]]);
+    s.run("prelabel.run", &Value::Null).unwrap();
+    assert!(!s.draw_overlay(0).tris.is_empty(), "a proposal is drawn");
+    let panel = serde_json::to_value(s.panels()).unwrap();
+    let labels = panel.as_array().unwrap().iter().find(|p| p["id"] == "labels").unwrap().to_string();
+    assert!(labels.contains("Proposals (1)") && labels.contains("prelabel.accept_all"), "{labels}");
+}

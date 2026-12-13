@@ -1430,6 +1430,12 @@ impl Session {
                 }
             }
         }
+        // Proposals, dashed, until they are accepted or rejected.
+        for (edges, colour) in self.proposal_paths() {
+            for (a, b) in edges {
+                dashed(&mut pen, &port.camera, port.rect[3], self.local(a), self.local(b), colour);
+            }
+        }
         // The links of the selection, as dashed lines between middles.
         for o in d.objects.iter().filter(|o| d.selected.contains(&o.id) && self.shown(o)) {
             let from = corners(&o.shape).iter().fold(DVec3::ZERO, |a, p| a + *p) / corners(&o.shape).len().max(1) as f64;
