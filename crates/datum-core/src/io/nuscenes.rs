@@ -130,7 +130,7 @@ pub fn open(folder: &dyn Folder) -> Result<Option<Sequence>, IoError> {
                     // Both sensors are placed on the vehicle; the small move of the
                     // vehicle between the sweep and the picture is left out.
                     let from_lidar = place(calib.translation, calib.rotation).inverse() * to_ego;
-                    cameras.push(Camera { name: sensor.channel.clone(), intrinsic, from_lidar });
+                    cameras.push(Camera { name: sensor.channel.clone(), intrinsic, from_lidar, to_reference: from_lidar });
                     cameras.len() - 1
                 }
             };

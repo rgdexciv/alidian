@@ -60,7 +60,7 @@ pub fn camera(name: &str, p: &[f64], rect: DMat4, velo_to_cam: DMat4) -> Option<
     let by = (p[7] - cy * bz) / fy;
     let bx = (p[3] - skew * by - cx * bz) / fx;
     let shift = DMat4::from_translation(DVec3::new(bx, by, bz));
-    Some(Camera { name: name.to_string(), intrinsic: [[fx, skew, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]], from_lidar: shift * rect * velo_to_cam })
+    Some(Camera { name: name.to_string(), intrinsic: [[fx, skew, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]], from_lidar: shift * rect * velo_to_cam, to_reference: rect * velo_to_cam })
 }
 
 /// Where the inertial unit was, from one line of GPS and inertial readings

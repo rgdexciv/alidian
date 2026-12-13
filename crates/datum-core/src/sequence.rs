@@ -76,6 +76,9 @@ pub struct Camera {
     pub intrinsic: [[f64; 3]; 3],
     /// From the lidar's frame to the camera's.
     pub from_lidar: DMat4,
+    /// From the lidar's frame to the camera frame label files are written
+    /// in: for KITTI the rectified camera 0, for other sources this camera.
+    pub to_reference: DMat4,
 }
 
 impl Camera {
