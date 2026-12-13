@@ -27,6 +27,8 @@ export const engine_job_ready: (a: number, b: number, c: number, d: number, e: n
 export const engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
 export const engine_label_places: (a: number) => [number, number];
 export const engine_label_texts: (a: number) => [number, number];
+export const engine_labels_json: (a: number) => [number, number];
+export const engine_labels_open: (a: number, b: number, c: number) => number;
 export const engine_large_above: (a: number) => number;
 export const engine_measures_csv: (a: number) => [number, number];
 export const engine_new: (a: any) => [number, number, number];

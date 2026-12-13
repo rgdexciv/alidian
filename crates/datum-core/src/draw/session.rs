@@ -179,6 +179,29 @@ fn with_points(shape: &Shape, points: Vec<DVec3>) -> Shape {
     }
 }
 
+/// A side drawn in dashes 8 pixels long with 6 between.
+fn dashed(pen: &mut Pen, camera: &crate::camera::Camera, height: f32, a: Vec3, b: Vec3, rgba: [u8; 4]) {
+    let per_unit = camera.px_per_unit(height).max(1e-9);
+    let middle = (a + b) * 0.5;
+    let per_px = if camera.ortho { 1.0 / per_unit } else { (middle - camera.eye()).dot(camera.forward()).max(1e-4) / per_unit };
+    let (dash, gap) = (8.0 * per_px, 6.0 * per_px);
+    let len = (b - a).length();
+    if !(len.is_finite() && len > 0.0 && dash > 0.0) {
+        pen.segment(a, b, rgba);
+        return;
+    }
+    let dir = (b - a) / len;
+    let mut t = 0.0;
+    for _ in 0..2000 {
+        if t >= len {
+            break;
+        }
+        let end = (t + dash).min(len);
+        pen.segment(a + dir * t, a + dir * end, rgba);
+        t = end + gap;
+    }
+}
+
 fn dist(a: (f32, f32), x: f32, y: f32) -> f32 {
     ((a.0 - x).powi(2) + (a.1 - y).powi(2)).sqrt()
 }
@@ -554,12 +577,17 @@ impl Session {
     pub(crate) fn finish_draw(&mut self) -> Result<(), String> {
         let kind = self.drawing.tool.ok_or("No drawing tool is in hand.")?;
         let shape = tools::finish(kind, &self.drawing.draft, self.drawing.settings.curve_tolerance, &|fp: &[DVec3; 4]| self.height_span(fp))?;
-        // Named after the tool: "Arc 3" follows the highest arc number in use.
-        let title = kind.title();
-        let nth = self.drawing.objects.iter().filter_map(|o| o.name.strip_prefix(title)?.strip_prefix(' ')?.parse::<usize>().ok()).max().unwrap_or(0) + 1;
+        // Named after its label, or the tool: "Car 3" follows the highest car number in use.
+        let class = self.picked_for(kind).cloned();
+        let title = class.as_ref().map_or_else(|| kind.title().to_string(), |c| c.name.clone());
+        let nth = self.drawing.objects.iter().filter_map(|o| o.name.strip_prefix(title.as_str())?.strip_prefix(' ')?.parse::<usize>().ok()).max().unwrap_or(0) + 1;
         let frame = self.recording.as_ref().filter(|r| !r.has_poses()).map(|r| r.current);
         let id = self.drawing.ids.next();
-        let object = Object { id: id.clone(), name: format!("{title} {nth}"), shape, frame };
+        let mut object = Object::new(id.clone(), format!("{title} {nth}"), shape, frame);
+        if let Some(c) = &class {
+            object.label = Some(c.id.clone());
+            crate::annotate::fill_defaults(&mut object.attrs, &c.attrs);
+        }
         let step = match kind {
             ToolKind::Polygon => "Draw polygon",
             ToolKind::Cuboid => "Draw box",
@@ -843,7 +871,7 @@ impl Session {
                         let other = self.drawing.ids.next();
                         let changes = vec![
                             (o.id.clone(), Some(Object { shape: with_points(&o.shape, first), ..o.clone() })),
-                            (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, second), frame: o.frame })),
+                            (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, second), links: Vec::new(), track: None, ..o.clone() })),
                         ];
                         let at = self.now();
                         let d = &mut self.drawing;
@@ -869,7 +897,7 @@ impl Session {
             outside |= matches!(cut, Cut::Outside);
             if let Cut::Two(a, b) = cut {
                 let other = self.drawing.ids.next();
-                let changes = vec![(o.id.clone(), Some(Object { shape: with_points(&o.shape, a), ..o.clone() })), (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, b), frame: o.frame }))];
+                let changes = vec![(o.id.clone(), Some(Object { shape: with_points(&o.shape, a), ..o.clone() })), (other.clone(), Some(Object { id: other, name: format!("{} (2)", o.name), shape: with_points(&o.shape, b), links: Vec::new(), track: None, ..o.clone() }))];
                 let at = self.now();
                 let d = &mut self.drawing;
                 d.history.apply(&mut d.objects, "Cut polygon", at, changes);
@@ -1245,7 +1273,7 @@ impl Session {
             let moved = geom::offset(&pts, if anticlockwise { -distance } else { distance }, closed)?;
             let id = self.drawing.ids.next();
             made.insert(id.clone());
-            changes.push((id.clone(), Some(Object { id, name: format!("{} offset", o.name), shape: with_points(&o.shape, moved), frame: o.frame })));
+            changes.push((id.clone(), Some(Object { id, name: format!("{} offset", o.name), shape: with_points(&o.shape, moved), links: Vec::new(), track: None, ..o })));
         }
         let at = self.now();
         let d = &mut self.drawing;
@@ -1317,23 +1345,31 @@ impl Session {
         let editing = d.tool == Some(ToolKind::Edit);
         for o in d.objects.iter().filter(|o| self.shown(o)) {
             let picked = d.selected.contains(&o.id);
-            let colour = match (picked, &o.shape) {
-                (true, _) => PICKED,
-                (false, Shape::Polyline { .. }) => LINE,
-                (false, Shape::Polygon { .. }) => POLY,
-                (false, Shape::Cuboid { .. }) => BOX,
+            let class = self.class_of(o);
+            let colour = match (picked, class, &o.shape) {
+                (true, ..) => PICKED,
+                (false, Some(c), _) => [c.color[0], c.color[1], c.color[2], 255],
+                (false, None, Shape::Polyline { .. }) => LINE,
+                (false, None, Shape::Polygon { .. }) => POLY,
+                (false, None, Shape::Cuboid { .. }) => BOX,
             };
+            let fill = class.map_or(POLY_FILL, |c| [c.color[0], c.color[1], c.color[2], POLY_FILL[3]]);
+            let dashes = class.is_some_and(|c| c.style == crate::annotate::LineStyle::Dashed);
             if let Shape::Polygon { points } = &o.shape {
                 let plan: Vec<DVec2> = points.iter().map(|p| DVec2::new(p[0], p[1])).collect();
                 let local: Vec<Vec3> = points.iter().map(|p| self.to_local(*p)).collect();
                 for [a, b, c] in geom::triangulate(&plan) {
                     if let (Some(a), Some(b), Some(c)) = (local.get(a), local.get(b), local.get(c)) {
-                        pen.fill([*a, *b, *c], POLY_FILL);
+                        pen.fill([*a, *b, *c], fill);
                     }
                 }
             }
             for (a, b) in sides(&o.shape) {
-                pen.segment(self.local(a), self.local(b), colour);
+                if dashes {
+                    dashed(&mut pen, &port.camera, port.rect[3], self.local(a), self.local(b), colour);
+                } else {
+                    pen.segment(self.local(a), self.local(b), colour);
+                }
             }
             if let Shape::Cuboid { center, size, yaw } = o.shape {
                 // A tick from the middle to the front shows the heading.
@@ -1394,6 +1430,8 @@ impl Session {
                     "length": length,
                     "area": area,
                     "frame": o.frame,
+                    "label": o.label,
+                    "attrs": o.attrs,
                     "points": o.shape.points(),
                     "shape": o.shape,
                 })

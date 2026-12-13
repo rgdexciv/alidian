@@ -165,6 +165,8 @@ pub struct Session {
     pub(crate) rereads: Vec<(u32, Vec<String>)>,
     /// Drawn objects, their history, and the drawing tool in hand.
     pub(crate) drawing: crate::draw::Drawing,
+    /// The label list and the label each kind of drawing gets.
+    pub(crate) labels: crate::annotate::Labels,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -243,6 +245,7 @@ impl Session {
             closed: Vec::new(),
             rereads: Vec::new(),
             drawing: crate::draw::Drawing::default(),
+            labels: crate::annotate::Labels::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }

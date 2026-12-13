@@ -3,6 +3,8 @@
 //! and written back, so opening and saving here never loses them.
 
 use super::{History, Object, ObjectId, Objects, Shape};
+use crate::annotate::{Geometry, Taxonomy};
+use std::collections::BTreeMap;
 use crate::measure::{Kind, Measure};
 use crate::session::Session;
 use serde_json::{json, Value};
@@ -54,6 +56,7 @@ impl Session {
         out.insert("objects".into(), serde_json::to_value(d.objects.iter().collect::<Vec<_>>()).unwrap_or_else(|_| json!([])));
         out.insert("measures".into(), Value::Array(measures));
         out.insert("history".into(), json!(history));
+        out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked }));
         Value::Object(out).to_string()
     }
 
@@ -93,6 +96,19 @@ impl Session {
                 _ => return Err(format!("Measurement {} in the project could not be read.", n + 1)),
             }
         }
+        let labels = match file.remove("labels") {
+            None => None,
+            Some(v) => {
+                let classes = v.get("classes").cloned().unwrap_or_else(|| json!([]));
+                let taxonomy = Taxonomy::from_json(&json!({ "classes": classes }).to_string()).map_err(|e| format!("The project's label list is damaged: {e}"))?;
+                let picked: BTreeMap<Geometry, String> = v
+                    .get("picked")
+                    .and_then(Value::as_object)
+                    .map(|m| m.iter().filter_map(|(g, id)| Some((serde_json::from_value::<Geometry>(json!(g)).ok()?, id.as_str()?.to_string()))).filter(|(g, id)| taxonomy.find(id).is_some_and(|c| c.geometry == *g)).collect())
+                    .unwrap_or_default();
+                Some((taxonomy, picked))
+            }
+        };
         let earlier: Vec<String> = list(&mut file, "history", "history")?.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         file.remove("datum");
         file.remove("version");
@@ -126,7 +142,12 @@ impl Session {
             m.name = if name.is_empty() { format!("{} {}", kind.title(), self.measures.len() + 1) } else { name };
             self.measures.push(m);
         }
-        self.touch_all(&["draw", "measure"]);
+        if let Some((taxonomy, picked)) = labels {
+            self.labels.taxonomy = taxonomy;
+            self.labels.picked = picked;
+            self.labels.editing = None;
+        }
+        self.touch_all(&["draw", "measure", "labels"]);
         if step {
             let newer = if version > PROJECT_VERSION { " It was saved by a newer Datum; what this one does not know is kept as it was." } else { "" };
             self.say(&format!("Opened the project: {count} drawn objects and {measured} measurements.{newer}"));

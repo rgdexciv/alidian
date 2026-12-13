@@ -10,6 +10,8 @@ pub mod history;
 pub use history::{History, StepInfo};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// An object's name for good: unique across sessions and saved files.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -54,6 +56,35 @@ pub struct Object {
     /// positions; `None` when it shows on every frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<usize>,
+    /// The label, by its id in the label list; none for a plain drawing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The label's form, filled in: field key to value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attrs: BTreeMap<String, Value>,
+    /// Fields that differ from frame to frame, by frame.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub frame_attrs: BTreeMap<usize, BTreeMap<String, Value>>,
+    /// Links to other objects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
+    /// Where the box is frame by frame, for a box followed through a recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<crate::annotate::track::Track>,
+}
+
+/// A link of some kind from one object to another.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub kind: String,
+    pub to: ObjectId,
+}
+
+impl Object {
+    /// A new object with no label, form, links or track.
+    pub fn new(id: ObjectId, name: String, shape: Shape, frame: Option<usize>) -> Object {
+        Object { id, name, shape, frame, label: None, attrs: BTreeMap::new(), frame_attrs: BTreeMap::new(), links: Vec::new(), track: None }
+    }
 }
 
 /// Makes ids: a random prefix given once by the page, then a count.

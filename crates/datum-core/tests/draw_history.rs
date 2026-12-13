@@ -1,7 +1,7 @@
 use datum_core::draw::{History, Ids, Object, ObjectId, Objects, Shape};
 
 fn line(id: &ObjectId, x: f64) -> Object {
-    Object { id: id.clone(), name: format!("Line at {x}"), shape: Shape::Polyline { points: vec![[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0]] }, frame: None }
+    Object::new(id.clone(), format!("Line at {x}"), Shape::Polyline { points: vec![[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0]] }, None)
 }
 
 fn names(objects: &Objects) -> Vec<String> {

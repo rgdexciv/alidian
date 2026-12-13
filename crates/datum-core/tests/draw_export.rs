@@ -5,7 +5,7 @@ use glam::DVec3;
 use serde_json::{json, Value};
 
 fn object(id: &str, shape: Shape) -> Object {
-    Object { id: ObjectId(id.into()), name: format!("{id} name"), shape, frame: None }
+    Object::new(ObjectId(id.into()), format!("{id} name"), shape, None)
 }
 
 fn sample() -> Vec<Object> {

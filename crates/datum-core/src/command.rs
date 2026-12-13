@@ -114,6 +114,23 @@ static COMMANDS: &[Spec] = &[
     spec("snap.set", "Turn one kind of snapping on or off", "Draw", &[], false),
     spec("snap.tolerance", "Set how far snapping reaches", "Draw", &[], false),
     spec("snap.angle", "Set the angle step", "Draw", &[], false),
+    spec("label.pick", "Pick the label new drawings get", "Labels", &[], false),
+    spec("label.assign", "Label the selection", "Labels", &[], false),
+    spec("label.edit", "Show a label's details", "Labels", &[], false),
+    spec("label.class_add", "Add a label to the list", "Labels", &[], true),
+    spec("label.class_set", "Change a label", "Labels", &[], false),
+    spec("label.class_delete", "Delete a label from the list", "Labels", &[], false),
+    spec("label.key_0", "Draw without a label", "Labels", &["0"], true),
+    spec("label.key_1", "Pick label 1 of the tool in hand", "Labels", &["1"], true),
+    spec("label.key_2", "Pick label 2 of the tool in hand", "Labels", &["2"], true),
+    spec("label.key_3", "Pick label 3 of the tool in hand", "Labels", &["3"], true),
+    spec("label.key_4", "Pick label 4 of the tool in hand", "Labels", &["4"], true),
+    spec("label.key_5", "Pick label 5 of the tool in hand", "Labels", &["5"], true),
+    spec("label.key_6", "Pick label 6 of the tool in hand", "Labels", &["6"], true),
+    spec("label.key_7", "Pick label 7 of the tool in hand", "Labels", &["7"], true),
+    spec("label.key_8", "Pick label 8 of the tool in hand", "Labels", &["8"], true),
+    spec("label.key_9", "Pick label 9 of the tool in hand", "Labels", &["9"], true),
+    spec("layout.show_labels", "Show the Labels panel", "Layout", &[], true),
     spec("edit.undo", "Undo", "Edit", &["Ctrl+Z"], true),
     spec("edit.redo", "Redo", "Edit", &["Ctrl+Shift+Z", "Ctrl+Y"], true),
     spec("edit.undo_to", "Go back or forward to a step", "Edit", &[], false),
@@ -497,7 +514,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.label_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

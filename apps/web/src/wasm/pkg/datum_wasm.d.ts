@@ -84,6 +84,14 @@ export class Engine {
      */
     label_texts(): string[];
     /**
+     * The label list, as a file of its own.
+     */
+    labels_json(): string;
+    /**
+     * Open a label list in place of this one; a refusal is said. False then.
+     */
+    labels_open(text: string): boolean;
+    /**
      * Files with more points than this are indexed in parts.
      */
     large_above(): number;
@@ -304,6 +312,8 @@ export interface InitOutput {
     readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_label_places: (a: number) => [number, number];
     readonly engine_label_texts: (a: number) => [number, number];
+    readonly engine_labels_json: (a: number) => [number, number];
+    readonly engine_labels_open: (a: number, b: number, c: number) => number;
     readonly engine_large_above: (a: number) => number;
     readonly engine_measures_csv: (a: number) => [number, number];
     readonly engine_new: (a: any) => [number, number, number];

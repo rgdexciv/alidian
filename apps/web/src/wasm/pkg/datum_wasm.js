@@ -299,6 +299,33 @@ export class Engine {
         return v1;
     }
     /**
+     * The label list, as a file of its own.
+     * @returns {string}
+     */
+    labels_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_labels_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Open a label list in place of this one; a refusal is said. False then.
+     * @param {string} text
+     * @returns {boolean}
+     */
+    labels_open(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_labels_open(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
      * Files with more points than this are indexed in parts.
      * @returns {number}
      */

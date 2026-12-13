@@ -41,7 +41,7 @@ pub struct Option_ {
     pub run: Run,
 }
 
-fn option(label: &str, title: &str, on: bool, run: Run) -> Option_ {
+pub(crate) fn option(label: &str, title: &str, on: bool, run: Run) -> Option_ {
     Option_ { label: label.to_string(), title: title.to_string(), on, disabled: false, run }
 }
 
@@ -113,7 +113,7 @@ pub(crate) fn toggle(label: &str, on: bool, r: Run) -> Widget {
     Widget::Toggle { label: label.to_string(), on, run: r }
 }
 
-fn action(label: &str, what: &'static str, args: Value, primary: bool) -> Widget {
+pub(crate) fn action(label: &str, what: &'static str, args: Value, primary: bool) -> Widget {
     Widget::Action { label: label.to_string(), title: String::new(), what, args, disabled: false, primary }
 }
 
@@ -538,6 +538,7 @@ impl Session {
             Panel { id: "frames", title: "Frames", widgets: self.frames_panel() },
             Panel { id: "draw", title: "Draw", widgets: self.draw_panel() },
             Panel { id: "history", title: "History", widgets: self.history_panel() },
+            Panel { id: "labels", title: "Labels", widgets: self.labels_panel() },
         ]
     }
 

@@ -527,6 +527,22 @@ impl Engine {
         }
     }
 
+    /// The label list, as a file of its own.
+    pub fn labels_json(&self) -> String {
+        self.session.label_list().taxonomy.to_json()
+    }
+
+    /// Open a label list in place of this one; a refusal is said. False then.
+    pub fn labels_open(&mut self, text: &str) -> bool {
+        match self.session.labels_load(text) {
+            Ok(()) => true,
+            Err(message) => {
+                self.session.say(&message);
+                false
+            }
+        }
+    }
+
     /// Every drawn object as GeoJSON, in the cloud's own coordinates.
     pub fn drawing_geojson(&self) -> String {
         datum_core::draw::export::geojson(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())

@@ -10,6 +10,11 @@ export function chooseFiles() {
   document.querySelector<HTMLInputElement>('[data-testid="file-input"]')?.click();
 }
 
+/** Open the file picker for a label list. */
+export function chooseLabels() {
+  document.querySelector<HTMLInputElement>('[data-testid="labels-input"]')?.click();
+}
+
 /** Open the file picker for a saved project (.datum). */
 export function chooseProject() {
   document.querySelector<HTMLInputElement>('[data-testid="project-input"]')?.click();
@@ -103,6 +108,21 @@ export function FileDrop() {
         data-testid="file-input"
         onChange={(e) => {
           if (e.target.files?.length) latest.current([...e.target.files]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        type="file"
+        accept=".json"
+        className="hidden"
+        data-testid="labels-input"
+        onChange={(e) => {
+          for (const file of e.target.files ?? []) {
+            file.text().then(
+              (text) => useStore.getState().engine?.labels_open(text),
+              () => useStore.getState().engine?.say(`${file.name} could not be read.`),
+            );
+          }
           e.target.value = "";
         }}
       />

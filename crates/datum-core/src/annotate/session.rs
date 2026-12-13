@@ -1,0 +1,347 @@
+//! Labels in the session: the label list, the label each kind of drawing
+//! is given, the commands that change them, and the Labels panel.
+
+use super::{parse_colour, AttrSpec, Geometry, LabelClass, LineStyle, Taxonomy};
+use crate::draw::tools::ToolKind;
+use crate::draw::{Object, ObjectId, Shape};
+use crate::panel::{button, group, option, run, text, unless, with, Widget};
+use crate::session::Session;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The label list and which label each kind of drawing gets.
+#[derive(Clone, Debug)]
+pub struct Labels {
+    pub taxonomy: Taxonomy,
+    /// The label new drawings of each geometry are given.
+    pub picked: BTreeMap<Geometry, String>,
+    /// The label whose details the Labels panel shows.
+    pub editing: Option<String>,
+}
+
+impl Default for Labels {
+    fn default() -> Labels {
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None }
+    }
+}
+
+/// What a drawing tool draws, as a label geometry.
+pub fn geometry_of_tool(kind: ToolKind) -> Option<Geometry> {
+    match kind {
+        ToolKind::Polyline | ToolKind::Arc | ToolKind::Spline => Some(Geometry::Line),
+        ToolKind::Polygon => Some(Geometry::Polygon),
+        ToolKind::Cuboid => Some(Geometry::Box),
+        ToolKind::Edit | ToolKind::Cut => None,
+    }
+}
+
+pub fn geometry_of_shape(shape: &Shape) -> Geometry {
+    match shape {
+        Shape::Polyline { .. } => Geometry::Line,
+        Shape::Polygon { .. } => Geometry::Polygon,
+        Shape::Cuboid { .. } => Geometry::Box,
+    }
+}
+
+/// The form's defaults for fields an object has no value for yet.
+pub fn fill_defaults(attrs: &mut BTreeMap<String, Value>, specs: &[AttrSpec]) {
+    for spec in specs {
+        if let Some(default) = &spec.default {
+            attrs.entry(spec.key.clone()).or_insert_with(|| default.clone());
+        }
+    }
+}
+
+/// Colours given to labels made here, in turn.
+const NEW_COLOURS: [[u8; 3]; 6] = [[214, 92, 97], [88, 166, 255], [255, 196, 87], [126, 210, 160], [196, 140, 255], [255, 140, 196]];
+
+fn geometry_named(name: &str) -> Option<Geometry> {
+    serde_json::from_value(Value::String(name.to_string())).ok()
+}
+
+impl Session {
+    /// The label list and the labels picked for drawing.
+    pub fn label_list(&self) -> &Labels {
+        &self.labels
+    }
+
+    /// The label an object has, if it is in the list.
+    pub(crate) fn class_of(&self, o: &Object) -> Option<&LabelClass> {
+        o.label.as_deref().and_then(|id| self.labels.taxonomy.find(id))
+    }
+
+    /// The label new drawings from this tool get, with its form's defaults.
+    pub(crate) fn picked_for(&self, kind: ToolKind) -> Option<&LabelClass> {
+        let id = self.labels.picked.get(&geometry_of_tool(kind)?)?;
+        self.labels.taxonomy.find(id)
+    }
+
+    fn count_labelled(&self, id: &str) -> usize {
+        self.drawing.objects.iter().filter(|o| o.label.as_deref() == Some(id)).count()
+    }
+
+    pub(crate) fn label_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
+        let text_arg = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let result = if let Some(n) = id.strip_prefix("label.key_").and_then(|n| n.parse::<usize>().ok()) {
+            self.label_key(n)
+        } else {
+            match id {
+                "label.pick" => self.label_pick(text_arg("id"), text_arg("geometry")),
+                "label.assign" => self.label_assign(text_arg("id")),
+                "label.edit" => match text_arg("id") {
+                    Some(c) if self.labels.taxonomy.find(&c).is_some() => {
+                        self.labels.editing = Some(c);
+                        Ok(())
+                    }
+                    _ => Err("There is no such label.".into()),
+                },
+                "label.class_add" => self.label_add(text_arg("geometry")),
+                "label.class_set" => match (text_arg("id"), text_arg("field")) {
+                    (Some(c), Some(field)) => self.label_set(&c, &field, args.get("value").unwrap_or(&Value::Null)),
+                    _ => Err("This needs the \"id\" of a label and the \"field\" to change.".into()),
+                },
+                "label.class_delete" => match text_arg("id") {
+                    Some(c) => self.label_delete(&c),
+                    None => Err("This needs the \"id\" of a label.".into()),
+                },
+                _ => return None,
+            }
+        };
+        if result.is_ok() {
+            self.touch_all(&["labels", "draw"]);
+        }
+        Some(result)
+    }
+
+    /// 0 to 9 with a drawing tool in hand: 0 draws without a label, 1 to 9
+    /// pick that tool's labels in list order.
+    fn label_key(&mut self, n: usize) -> Result<(), String> {
+        let geometry = self.drawing.tool.and_then(geometry_of_tool).ok_or("Pick a drawing tool first: 1 to 9 then pick its labels.")?;
+        if n == 0 {
+            self.labels.picked.remove(&geometry);
+            self.say("Drawing without a label.");
+            return Ok(());
+        }
+        let class = self.labels.taxonomy.classes.iter().filter(|c| c.geometry == geometry).nth(n - 1).ok_or_else(|| format!("There is no label {n} for {}.", geometry.title().to_lowercase()))?;
+        let (id, name) = (class.id.clone(), class.name.clone());
+        self.labels.picked.insert(geometry, id.clone());
+        self.labels.editing = Some(id);
+        self.say(&format!("Drawing {name}."));
+        Ok(())
+    }
+
+    fn label_pick(&mut self, id: Option<String>, geometry: Option<String>) -> Result<(), String> {
+        match id {
+            Some(id) => {
+                let class = self.labels.taxonomy.find(&id).ok_or("There is no such label.")?;
+                let geometry = class.geometry;
+                self.labels.picked.insert(geometry, id.clone());
+                self.labels.editing = Some(id);
+                Ok(())
+            }
+            None => {
+                let g = geometry.as_deref().and_then(geometry_named).ok_or("This needs the \"id\" of a label, or a \"geometry\" to draw without one.")?;
+                self.labels.picked.remove(&g);
+                Ok(())
+            }
+        }
+    }
+
+    /// Give the selected objects a label (or none), with its form's defaults, as one step.
+    fn label_assign(&mut self, id: Option<String>) -> Result<(), String> {
+        let chosen: Vec<Object> = self.drawing.objects.iter().filter(|o| self.drawing.selected.contains(&o.id)).cloned().collect();
+        if chosen.is_empty() {
+            return Err("Select the objects to label first.".into());
+        }
+        let class = match &id {
+            Some(id) => Some(self.labels.taxonomy.find(id).ok_or("There is no such label.")?.clone()),
+            None => None,
+        };
+        if let Some(c) = &class {
+            if let Some(o) = chosen.iter().find(|o| geometry_of_shape(&o.shape) != c.geometry) {
+                return Err(format!("{} is a {} label; {} is not a {}.", c.name, singular(c.geometry), o.name, singular(c.geometry)));
+            }
+        }
+        let changes: Vec<(ObjectId, Option<Object>)> = chosen
+            .into_iter()
+            .map(|mut o| {
+                o.label = id.clone();
+                if let Some(c) = &class {
+                    fill_defaults(&mut o.attrs, &c.attrs);
+                }
+                (o.id.clone(), Some(o))
+            })
+            .collect();
+        let step = class.as_ref().map_or_else(|| "Remove label".to_string(), |c| format!("Label as {}", c.name));
+        let at = self.now();
+        let d = &mut self.drawing;
+        d.history.apply(&mut d.objects, &step, at, changes);
+        Ok(())
+    }
+
+    fn label_add(&mut self, geometry: Option<String>) -> Result<(), String> {
+        let g = match geometry {
+            Some(name) => geometry_named(&name).ok_or("A label is a line, polygon, box or points.")?,
+            None => Geometry::Box,
+        };
+        let t = &mut self.labels.taxonomy;
+        if t.classes.len() >= super::MOST_CLASSES {
+            return Err(format!("A label list holds at most {} labels.", super::MOST_CLASSES));
+        }
+        let n = (1..).find(|n| t.find(&format!("label_{n}")).is_none()).unwrap_or(1);
+        let id = format!("label_{n}");
+        let color = NEW_COLOURS[n % NEW_COLOURS.len()];
+        t.classes.push(LabelClass { id: id.clone(), name: format!("New label {n}"), color, style: LineStyle::Solid, geometry: g, attrs: Vec::new(), links: Vec::new(), size: None });
+        self.labels.editing = Some(id);
+        Ok(())
+    }
+
+    fn label_set(&mut self, id: &str, field: &str, value: &Value) -> Result<(), String> {
+        let used = self.count_labelled(id);
+        let mut list = self.labels.taxonomy.clone();
+        let class = list.classes.iter_mut().find(|c| c.id == id).ok_or("There is no such label.")?;
+        match field {
+            "name" => class.name = value.as_str().map(str::trim).unwrap_or("").chars().take(80).collect(),
+            "color" => {
+                class.color = match value {
+                    Value::String(hex) => parse_colour(hex),
+                    Value::Array(rgb) if rgb.len() == 3 => {
+                        let c: Vec<u8> = rgb.iter().filter_map(|v| v.as_u64().filter(|v| *v <= 255).map(|v| v as u8)).collect();
+                        <[u8; 3]>::try_from(c).ok()
+                    }
+                    _ => None,
+                }
+                .ok_or("A colour is written like #4f9dde.")?
+            }
+            "style" => class.style = serde_json::from_value(value.clone()).map_err(|_| "A line is solid or dashed.")?,
+            "geometry" => {
+                let g = value.as_str().and_then(geometry_named).ok_or("A label is a line, polygon, box or points.")?;
+                if g != class.geometry && used > 0 {
+                    return Err(format!("{used} objects are labelled {}; their label keeps its geometry.", class.name));
+                }
+                class.geometry = g;
+            }
+            "size" if value.is_null() => class.size = None,
+            _ => {
+                let (axis, end) = field.strip_prefix("size_").and_then(|f| f.split_once('_')).ok_or_else(|| format!("A label has no field \"{field}\"."))?;
+                let k = ["length", "width", "height"].iter().position(|a| *a == axis).ok_or_else(|| format!("A label has no field \"{field}\"."))?;
+                let e = ["min", "max"].iter().position(|x| *x == end).ok_or_else(|| format!("A label has no field \"{field}\"."))?;
+                let v = value.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or("A size is a number of metres.")?;
+                let size = class.size.get_or_insert([[0.0, 100.0]; 3]);
+                size[k][e] = v;
+            }
+        }
+        list.check()?;
+        let renamed = field == "name";
+        self.labels.taxonomy = list;
+        if renamed {
+            self.touch("panels");
+        }
+        Ok(())
+    }
+
+    fn label_delete(&mut self, id: &str) -> Result<(), String> {
+        let class = self.labels.taxonomy.find(id).ok_or("There is no such label.")?;
+        let used = self.count_labelled(id);
+        if used > 0 {
+            let (s, them) = if used == 1 { ("", "it") } else { ("s", "them") };
+            return Err(format!("{used} object{s} labelled {}; relabel or delete {them} first.", class.name));
+        }
+        if let Some(other) = self.labels.taxonomy.classes.iter().find(|c| c.links.iter().any(|r| r.to.iter().any(|t| t == id))) {
+            return Err(format!("{}'s links point to it; change them first.", other.name));
+        }
+        self.labels.taxonomy.classes.retain(|c| c.id != id);
+        self.labels.picked.retain(|_, c| c != id);
+        if self.labels.editing.as_deref() == Some(id) {
+            self.labels.editing = None;
+        }
+        Ok(())
+    }
+
+    /// A label list from a file in place of this one, refused when objects
+    /// use labels it lacks.
+    pub fn labels_load(&mut self, text: &str) -> Result<(), String> {
+        let list = Taxonomy::from_json(text)?;
+        let used: BTreeSet<&str> = self.drawing.objects.iter().filter_map(|o| o.label.as_deref()).collect();
+        let missing: Vec<&str> = used.into_iter().filter(|id| list.find(id).is_none()).collect();
+        if !missing.is_empty() {
+            return Err(format!("This list has no {} that objects here use; it was not opened.", missing.iter().take(3).copied().collect::<Vec<_>>().join(", ")));
+        }
+        self.labels.picked.retain(|g, id| list.find(id).is_some_and(|c| c.geometry == *g));
+        self.labels.editing = None;
+        self.labels.taxonomy = list;
+        self.touch_all(&["labels", "draw"]);
+        self.say("Opened the label list.");
+        Ok(())
+    }
+
+    pub(crate) fn labels_snapshot(&self) -> Value {
+        let picked: BTreeMap<String, &String> = self.labels.picked.iter().map(|(g, id)| (serde_json::to_value(g).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), id)).collect();
+        json!({ "classes": self.labels.taxonomy.classes, "picked": picked, "editing": self.labels.editing })
+    }
+
+    pub(crate) fn labels_panel(&self) -> Vec<Widget> {
+        let l = &self.labels;
+        let mut out = Vec::new();
+        if let Some(g) = self.drawing.tool.and_then(geometry_of_tool) {
+            let now = l.picked.get(&g).and_then(|id| l.taxonomy.find(id)).map_or("no label".to_string(), |c| c.name.clone());
+            out.push(Widget::Text { text: format!("New {} get {now}. 1 to 9 pick another, 0 none.", g.title().to_lowercase()), tone: "plain", testid: "labels-hint" });
+        }
+        for g in [Geometry::Box, Geometry::Line, Geometry::Polygon, Geometry::Points] {
+            let picked = l.picked.get(&g);
+            let mut options = vec![option("No label", "Draw without a label", picked.is_none(), run("label.pick", json!({ "geometry": g })))];
+            for (n, c) in l.taxonomy.classes.iter().filter(|c| c.geometry == g).enumerate() {
+                let used = self.count_labelled(&c.id);
+                let key = if n < 9 { format!(", key {}", n + 1) } else { String::new() };
+                options.push(option(&c.name, &format!("{used} drawn{key}"), picked == Some(&c.id), run("label.pick", json!({ "id": c.id }))));
+            }
+            out.push(Widget::Choice { label: g.title().into(), columns: 2, options });
+        }
+        let geometries: BTreeSet<Geometry> = self.drawing.objects.iter().filter(|o| self.drawing.selected.contains(&o.id)).map(|o| geometry_of_shape(&o.shape)).collect();
+        if let (1, Some(g)) = (geometries.len(), geometries.iter().next()) {
+            if let Some(c) = l.picked.get(g).and_then(|id| l.taxonomy.find(id)) {
+                out.push(button(&format!("Label the selection as {}", c.name), "Give the selected objects this label", run("label.assign", json!({ "id": c.id }))));
+            }
+        }
+        if let Some(c) = l.editing.as_deref().and_then(|id| l.taxonomy.find(id)) {
+            let at = |field: &str| json!({ "id": c.id, "field": field });
+            let mut items = vec![
+                Widget::Field { label: "Label name".into(), value: c.name.clone(), placeholder: String::new(), live: false, run: with("label.class_set", at("name"), "value") },
+                Widget::Color { label: "Label colour".into(), rgb: c.color, run: with("label.class_set", at("color"), "value") },
+                Widget::Select { label: "Line".into(), value: if c.style == LineStyle::Dashed { "dashed" } else { "solid" }.into(), options: vec!["solid".into(), "dashed".into()], run: with("label.class_set", at("style"), "value") },
+            ];
+            if c.geometry == Geometry::Box {
+                let size = c.size.unwrap_or([[0.0, 100.0]; 3]);
+                for (k, axis) in ["length", "width", "height"].iter().enumerate() {
+                    for (e, end) in ["min", "max"].iter().enumerate() {
+                        items.push(Widget::Number { label: format!("{} {} (m)", if e == 0 { "Least" } else { "Most" }, axis), value: size[k][e], run: with("label.class_set", at(&format!("size_{axis}_{end}")), "value") });
+                    }
+                }
+            }
+            let used = self.count_labelled(&c.id);
+            items.push(unless(button("Delete label", &format!("Delete {} from the list", c.name), run("label.class_delete", json!({ "id": c.id }))), used > 0));
+            out.push(group(format!("{} ({used} drawn)", c.name), items));
+        }
+        out.push(group(
+            "Label list",
+            vec![
+                button("New label", "Add a label to the list", run("label.class_add", json!({ "geometry": l.editing.as_deref().and_then(|id| l.taxonomy.find(id)).map_or(Geometry::Box, |c| c.geometry) }))),
+                crate::panel::action("Save label list", "labels-export", Value::Null, false),
+                crate::panel::action("Open label list", "labels-import", Value::Null, false),
+            ],
+        ));
+        if l.taxonomy.classes.is_empty() {
+            out.push(text("The list is empty: add a label, or open a list.", "dim"));
+        }
+        out
+    }
+}
+
+fn singular(g: Geometry) -> &'static str {
+    match g {
+        Geometry::Line => "line",
+        Geometry::Polygon => "polygon",
+        Geometry::Box => "box",
+        Geometry::Points => "points",
+    }
+}

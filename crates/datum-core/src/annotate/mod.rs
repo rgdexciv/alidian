@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 /// What a label is drawn as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Geometry {
     Line,
@@ -317,3 +317,7 @@ pub mod classes;
 pub mod prelabel;
 
 pub mod export;
+
+mod session;
+
+pub use session::{fill_defaults, geometry_of_shape, geometry_of_tool, Labels};
