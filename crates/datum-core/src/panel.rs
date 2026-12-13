@@ -185,7 +185,7 @@ impl Session {
                 Widget::Button { label: ".000".into(), title: "More decimals".into(), pressed: None, disabled: self.units.decimals >= crate::measure::MAX_DECIMALS, run: run("units.set", json!({ "decimals": self.units.decimals + 1 })) },
             ],
         ));
-        out.push(Widget::Button { label: "Clear all".into(), title: "Delete every measurement".into(), pressed: None, disabled: self.measures.is_empty(), run: run("measure.clear", Value::Null) });
+        out.push(Widget::Button { label: "Clear all".into(), title: String::new(), pressed: None, disabled: self.measures.is_empty(), run: run("measure.clear", Value::Null) });
         out
     }
 
@@ -205,7 +205,7 @@ impl Session {
                     vec![
                         Widget::Number { label: "Range from".into(), value: range[0], run: with("color.range", json!({ "max": range[1] }), "min") },
                         Widget::Number { label: "Range to".into(), value: range[1], run: with("color.range", json!({ "min": range[0] }), "max") },
-                        Widget::Button { label: "Auto".into(), title: "Fit the colour range to the cloud".into(), pressed: None, disabled: auto, run: run("color.range_auto", Value::Null) },
+                        Widget::Button { label: "Auto".into(), title: String::new(), pressed: None, disabled: auto, run: run("color.range_auto", Value::Null) },
                     ],
                 ));
             }
@@ -225,7 +225,7 @@ impl Session {
     fn clip_panel(&self) -> Vec<Widget> {
         let mut out = vec![Widget::Group {
             label: "Add a clip".into(),
-            items: vec![button("Box", "Clip to a box", run("clip.box", Value::Null)), button("Slice", "Clip to a slice", run("clip.slab", Value::Null)), button("Height", "Clip to a range of heights", run("clip.height", Value::Null))],
+            items: vec![button("Box", "", run("clip.box", Value::Null)), button("Slice", "", run("clip.slab", Value::Null)), button("Height", "", run("clip.height", Value::Null))],
         }];
         if self.clips.is_empty() {
             out.push(text("Nothing is clipped. Add a box, a slice or a height range, or clip to a measured area.", "dim"));

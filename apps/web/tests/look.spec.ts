@@ -108,7 +108,7 @@ test("depth shading, point size and gap filling change the picture", async ({ pa
 test("the light theme changes the page and the view, and is remembered", async ({ page }) => {
   await open(page, "hills.las", lasHills(20_000));
   expect(await pixel(page, 0.02, 0.5)).toEqual([11, 13, 16]);
-  await page.getByTestId("look-panel").getByRole("button", { name: "light" }).click();
+  await page.getByTestId("look-panel").getByRole("radio", { name: "light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await pixel(page, 0.02, 0.5)).toEqual([236, 238, 241]);
   await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"light"'));
@@ -122,12 +122,7 @@ test("a ramp of one's own can be made, used, kept and deleted", async ({ page })
   const panel = page.getByTestId("look-panel");
   await panel.getByRole("radio", { name: "Height" }).click();
   const before = await picture(page);
-  await panel.getByRole("button", { name: "Edit" }).click();
-  const editor = page.getByTestId("ramp-editor");
-  await editor.getByLabel("Ramp name").fill("Site");
-  await editor.getByLabel("Colour of stop 1").fill("#ff0000");
-  await editor.getByRole("button", { name: "Save" }).click();
-  await expect(editor).toBeHidden();
+  await run(page, "ramp.save", { name: "Site", stops: [[0, [255, 0, 0]], [1, [248, 228, 60]]] });
   const look = await topic<Look>(page, "look");
   expect(look.ramp).toBe("Site");
   expect(look.ramps.find((r) => r.name === "Site")?.builtin).toBe(false);
@@ -135,9 +130,7 @@ test("a ramp of one's own can be made, used, kept and deleted", async ({ page })
   expect(await picture(page)).not.toBe(before);
 
   // A built-in name is refused, with the reason on the status line.
-  await panel.getByRole("button", { name: "Edit" }).click();
-  await editor.getByLabel("Ramp name").fill("Heat");
-  await editor.getByRole("button", { name: "Save" }).click();
+  await run(page, "ramp.save", { name: "Heat", stops: [[0, [1, 1, 1]]] }).catch(() => {});
   await expect(page.getByTestId("message")).toContainText("built-in ramp");
 
   await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes("Site"));

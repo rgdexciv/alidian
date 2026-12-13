@@ -97,6 +97,9 @@ export interface Topics {
     units: { feet: boolean; decimals: number };
   };
   clip: { items: ClipInfo[] };
+  layout: { dock: unknown; open: string[]; panels: string[]; saved: string[] };
+  /** Every panel, described as widgets. See components/Widgets.tsx. */
+  panels: unknown[];
 }
 
 interface Store {

@@ -3,14 +3,12 @@
 import { useEffect } from "react";
 import { Engine } from "@/engine/load";
 import { useStore, useTopic } from "@/engine/store";
-import { ClipPanel } from "./ClipPanel";
 import { CommandList } from "./CommandList";
 import { DropZone } from "./DropZone";
 import { Labels } from "./Labels";
-import { LookPanel } from "./LookPanel";
-import { MeasurePanel } from "./MeasurePanel";
 import { Stage } from "./Stage";
 import { ViewBar } from "./ViewBar";
+import { PanelView } from "./Widgets";
 
 function StatusLine() {
   const status = useTopic("status");
@@ -49,9 +47,9 @@ export function Shell() {
       <Labels />
       <DropZone />
       <ViewBar />
-      <LookPanel />
-      <MeasurePanel />
-      <ClipPanel />
+      <PanelView id="look" className="absolute right-3 top-28 max-h-[calc(100%-22rem)] w-64" />
+      <PanelView id="measure" className="absolute left-3 top-14 max-h-[calc(100%-16rem)] w-60" />
+      <PanelView id="clip" className="absolute bottom-3 right-3 max-h-56 w-64" />
       <StatusLine />
       <CommandList />
     </main>

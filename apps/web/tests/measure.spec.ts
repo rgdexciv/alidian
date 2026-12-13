@@ -120,7 +120,7 @@ test("an area needs three corners, and units can be switched to feet", async ({ 
   const metres = (await topic<Measured>(page, "measure")).items[0].values;
   expect(metres[0].label).toBe("Area");
   expect(metres[0].text).toMatch(/ m²$/);
-  await panel.getByRole("button", { name: "ft" }).click();
+  await panel.getByRole("radio", { name: "ft" }).click();
   const feet = (await topic<Measured>(page, "measure")).items[0].values;
   expect(feet[0].text).toMatch(/ ft²$/);
   expect(Number.parseFloat(feet[0].text)).toBeGreaterThan(Number.parseFloat(metres[0].text) * 10);
