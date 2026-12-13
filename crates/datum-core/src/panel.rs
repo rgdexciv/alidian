@@ -468,6 +468,7 @@ impl Session {
         out.push(heading("Everything"));
         out.push(button("Reset all settings", "Put every setting back to how it started", run("settings.reset", Value::Null)));
         out.push(text("Settings stay in this browser. Nothing is sent anywhere.", "dim"));
+        out.push(action("Third-party notices", "notices", Value::Null, false));
         out
     }
 

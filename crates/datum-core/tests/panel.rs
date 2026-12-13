@@ -391,3 +391,10 @@ fn a_text_files_columns_can_be_changed_and_the_file_read_again() {
     s.run("job.column", &json!({ "id": job2, "column": 2, "role": "skip" })).unwrap();
     assert!(s.run("job.reread", &json!({ "id": job2 })).unwrap_err().contains("z"));
 }
+
+#[test]
+fn third_party_notices_are_one_click_away_in_settings() {
+    let all = panels(&Session::new());
+    let notices = find(&all, "settings", "Third-party notices");
+    assert_eq!((notices["w"].as_str(), notices["what"].as_str()), (Some("action"), Some("notices")));
+}
