@@ -204,3 +204,9 @@ pub fn press(s: &mut Session, w: &Value, value: Option<Value>) -> Result<Value, 
     }
     s.run(run["id"].as_str().unwrap(), &args)
 }
+
+/// A drag from one place in the world to another, as seen in the main view.
+pub fn drag_world(s: &mut Session, from: [f64; 3], to: [f64; 3]) {
+    let (a, b) = (on_screen(s, from), on_screen(s, to));
+    drag(s, a, b);
+}

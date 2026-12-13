@@ -10,7 +10,7 @@ interface Drawn {
   tool: string | null;
   hint: string | null;
   draft: number;
-  objects: Array<{ id: string; kind: string; name: string; corners: number; area: number }>;
+  objects: Array<{ id: string; kind: string; name: string; corners: number; area: number; points: number[][] }>;
   selected: string[];
   can_undo: boolean;
   can_redo: boolean;
@@ -70,5 +70,34 @@ test("a polygon drawn with clicks appears, undoes and redoes", async ({ page }) 
   await expect(history.getByRole("button", { name: "Go back to just after “Draw polygon”" })).toBeVisible();
   await history.getByRole("button", { name: /^Undo / }).click();
   await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.length).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test("a corner dragged with the edit tool moves, in one step", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { cx, cy } = await hillsFromAbove(page);
+  await page.keyboard.press("l");
+  await page.mouse.click(cx - 120, cy);
+  await page.mouse.click(cx + 120, cy);
+  await page.keyboard.press("Enter");
+  const before = (await topic<Drawn>(page, "draw")).objects[0];
+  expect(before.corners).toBe(2);
+
+  await page.keyboard.press("v");
+  await expect(page.getByTestId("draw-hint")).toContainText("Drag a corner");
+  // Seen from the top; a drag that turned the view would leave that preset.
+  expect((await topic<{ preset: string | null }>(page, "view")).preset).toBe("top");
+  await page.mouse.move(cx + 120, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 120, cy + 40, { steps: 5 });
+  await page.mouse.move(cx + 120, cy + 90, { steps: 5 });
+  await page.mouse.up();
+
+  const after = await topic<Drawn>(page, "draw");
+  expect(after.steps.map((s) => s.name)).toEqual(["Draw line", "Move corners"]);
+  expect(after.objects[0].points[0]).toEqual(before.points[0]);
+  expect(Math.abs(after.objects[0].points[1][1] - before.points[1][1])).toBeGreaterThan(1);
+  expect((await topic<{ preset: string | null }>(page, "view")).preset).toBe("top");
   expect(errors).toEqual([]);
 });
