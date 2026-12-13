@@ -154,6 +154,9 @@ const HANDLE: [u8; 4] = [255, 255, 255, 230];
 const MIDDLE: [u8; 4] = [255, 255, 255, 120];
 const DRAFT: [u8; 4] = [255, 214, 120, 200];
 const SNAP_MARK: [u8; 4] = [255, 92, 92, 255];
+/// A review comment's pin: open, and resolved.
+const ISSUE: [u8; 4] = [255, 176, 32, 255];
+const ISSUE_DONE: [u8; 4] = [150, 154, 160, 200];
 const LINK: [u8; 4] = [235, 235, 235, 170];
 
 /// The corners of a shape, a box's eight among them.
@@ -1519,6 +1522,10 @@ impl Session {
         // The place marked in the photos.
         if let Some(m) = self.labels.marked {
             pen.handle(self.local(m), SNAP_MARK);
+        }
+        // The open task's review comments: open issues bright, resolved ones dim.
+        for (at, open) in self.comment_pins() {
+            pen.handle(self.local(at), if open { ISSUE } else { ISSUE_DONE });
         }
         pen.finish()
     }

@@ -222,6 +222,9 @@ pub struct WorkTask {
     /// Time someone was working with this task open, in milliseconds.
     #[serde(default)]
     pub active_ms: u64,
+    /// When the main file last sent this task as a package (ms since 1970); 0 never.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sent_ms: u64,
     /// Points painted while this task was open: per scan, runs of original
     /// point indices as (start, length).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -230,8 +233,12 @@ pub struct WorkTask {
 
 impl WorkTask {
     pub fn new(id: TaskId, name: String, scope: Scope) -> WorkTask {
-        WorkTask { id, name, scope, state: TaskState::ToDo, assignee: None, rejects: 0, reworks: 0, active_ms: 0, touched: BTreeMap::new() }
+        WorkTask { id, name, scope, state: TaskState::ToDo, assignee: None, rejects: 0, reworks: 0, active_ms: 0, sent_ms: 0, touched: BTreeMap::new() }
     }
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 /// Add point indices to sorted runs of (start, length), joining runs that
@@ -393,6 +400,7 @@ pub fn task_metrics(task: &WorkTask, objects: usize, edits: usize, findings: usi
 }
 
 pub mod merge;
+pub mod review;
 pub mod session;
 
 pub use merge::{Conflict, Package};

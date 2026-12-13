@@ -245,3 +245,29 @@ fn work_scope(s: &Session, task: usize) -> Value {
 fn lead_log(s: &Session) -> Vec<String> {
     serde_json::from_str::<Value>(&s.snapshot("work")).unwrap()["log"].as_array().unwrap().iter().map(|e| e["what"].as_str().unwrap_or("").to_string()).collect()
 }
+
+#[test]
+fn time_and_area_are_judged_by_the_main_file() {
+    let (mut lead, tasks) = master();
+    let package = lead.package_json(&tasks[0]).unwrap();
+    let ken = annotator(&package, "Ken");
+    let mut v: Value = serde_json::from_str(&ken.project_json()).unwrap();
+    // The package says it was sent at the dawn of time, and worked for a year.
+    v["package"]["sent"] = json!(1);
+    let t = v["work"]["tasks"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == tasks[0]).unwrap();
+    t["active_ms"] = json!(31_536_000_000u64);
+    // And it paints a free point in the other half, whose place the main file has loaded.
+    let elsewhere = 2 * 21 + 18;
+    t["touched"] = json!({ "yard|471": [[elsewhere, 1]] });
+    let mut runs: Vec<Value> = Vec::new();
+    if elsewhere > 0 {
+        runs.push(json!([elsewhere, 0]));
+    }
+    runs.push(json!([1, 1]));
+    runs.push(json!([471 - elsewhere - 1, 0]));
+    v["painted"] = json!({ "codes": ["ground"], "scans": { "yard|471": { "total": 471, "runs": runs } } });
+    lead.merge_packages(&[v.to_string()]).unwrap();
+    let record = serde_json::from_str::<Value>(&lead.snapshot("work")).unwrap()["tasks"][0].clone();
+    assert!(record["active_ms"].as_u64().unwrap() < 3_600_000, "{record}");
+    assert_eq!(lead.painted_class(0, elsewhere), None, "outside the task's area");
+}

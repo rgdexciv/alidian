@@ -571,6 +571,7 @@ impl Session {
             Panel { id: "validation", title: self.validation_title(), widgets: self.validation_panel() },
             Panel { id: "photo", title: "Photo".into(), widgets: self.photo_panel() },
             Panel { id: "tasks", title: "Tasks".into(), widgets: self.tasks_panel() },
+            Panel { id: "review", title: self.review_title(), widgets: self.review_panel() },
         ]
     }
 

@@ -55,3 +55,42 @@ test("a lead sends a task and merges it back", async ({ page, browser }) => {
   await expect(page.getByTestId("message")).toContainText("Merged Area 1 of 2");
   expect(errors).toEqual([]);
 });
+
+test("a reviewer rejects and the annotator reworks", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { cx, cy } = await hillsFromAbove(page);
+  await run(page, "who.set", { name: "Ana", role: "lead" });
+  await run(page, "task.split_area", { columns: 1, rows: 1 });
+  const task = (await topic<Work>(page, "work")).tasks[0];
+  await run(page, "task.open", { id: task.id });
+  await run(page, "who.set", { name: "Ken", role: "annotator" });
+  await run(page, "task.act", { action: "start" });
+  await drawLeft(page, cx, cy);
+  const line = (await topic<Drawn>(page, "draw")).objects[0];
+  await run(page, "task.act", { action: "submit" });
+
+  // The reviewer pins an issue from the Review panel, and rejects.
+  await run(page, "who.set", { name: "Mia", role: "reviewer" });
+  await run(page, "task.act", { action: "review" });
+  await run(page, "draw.select", { id: line.id });
+  await page.getByTestId("tab-review").click();
+  const review = page.getByTestId("review-panel");
+  await review.getByRole("textbox", { name: "Comment" }).fill("Follow the kerb");
+  await review.getByRole("button", { name: /^Pin the comment/ }).click();
+  await expect(page.getByTestId("tab-review")).toContainText("Review (1)");
+  await run(page, "task.act", { action: "reject" });
+  expect((await topic<Work>(page, "work")).tasks[0].state).toBe("rework");
+
+  // The annotator resolves it from the panel and sends the task in again.
+  await run(page, "who.set", { name: "Ken", role: "annotator" });
+  await run(page, "task.act", { action: "start" });
+  await review.getByRole("button", { name: "Mark the issue resolved" }).click();
+  await expect(page.getByTestId("tab-review")).toContainText("Review (0)");
+  await run(page, "task.act", { action: "submit" });
+  await run(page, "who.set", { name: "Mia", role: "reviewer" });
+  await run(page, "task.act", { action: "review" });
+  await run(page, "task.act", { action: "accept" });
+  await expect(page.getByTestId("work")).toHaveText("Area 1 of 1 · Accepted · Reviewer: Mia");
+  expect(errors).toEqual([]);
+});

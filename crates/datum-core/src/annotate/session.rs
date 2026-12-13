@@ -759,7 +759,7 @@ impl Session {
     }
 
     /// Take the user to a finding: its frame, its object selected, the view on it.
-    fn validation_go(&mut self, id: ObjectId, frame: Option<usize>) -> Result<(), String> {
+    pub(crate) fn validation_go(&mut self, id: ObjectId, frame: Option<usize>) -> Result<(), String> {
         let o = self.drawing.objects.get(&id).cloned().ok_or("That object is no longer there.")?;
         // A followed box is shown on a frame it is on: this one when it is
         // there, else its first key frame.

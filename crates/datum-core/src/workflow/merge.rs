@@ -52,6 +52,11 @@ impl Session {
         }
         let id = TaskId(task.to_string());
         let name = self.task(&id).map(|t| t.name.clone()).ok_or("There is no such task.")?;
+        // The main file keeps when it sent the task: what comes back is measured from it.
+        let now = self.wall_ms();
+        if let Some(t) = self.work.tasks.iter_mut().find(|t| t.id == id) {
+            t.sent_ms = now;
+        }
         self.log(&format!("Sent {name}"), Vec::new());
         let mut v: Value = serde_json::from_str(&self.project_json()).map_err(|e| e.to_string())?;
         v["package"] = json!(Package { task: id, master: self.project_id(), sent: self.wall_ms() });
@@ -142,6 +147,32 @@ impl Session {
         Ok(())
     }
 
+    /// Of the given points of a scan, those whose place is loaded here and
+    /// lies outside the scope.
+    fn points_outside(&self, scan: &str, of: &BTreeSet<u32>, scope: &super::Scope) -> BTreeSet<u32> {
+        let mut out = BTreeSet::new();
+        if of.is_empty() {
+            return out;
+        }
+        let scenes: Vec<u32> = self.scenes().map(|(id, _)| id).filter(|id| self.scan_key(*id).is_some_and(|(key, _)| key == scan)).collect();
+        for key in self.loaded_keys() {
+            let (scene_id, _) = crate::session::split_key(key);
+            if !scenes.contains(&scene_id) {
+                continue;
+            }
+            let (Some(held), Some(scene)) = (self.node(key), self.scene(scene_id)) else {
+                continue;
+            };
+            let o = scene.tree.origin;
+            for (p, index) in held.points.pos.iter().zip(&held.points.index) {
+                if of.contains(index) && !scope.contains_xy([o[0] + f64::from(p[0]), o[1] + f64::from(p[1])]) {
+                    out.insert(*index);
+                }
+            }
+        }
+        out
+    }
+
     /// Put one returned copy of a task in place of the main file's version,
     /// as one undoable step. False when it changed nothing.
     fn merge_one(&mut self, task: &TaskId, text: &str) -> Result<bool, String> {
@@ -154,7 +185,7 @@ impl Session {
         if matches!(my_task.state, TaskState::InReview | TaskState::Accepted) {
             return Err(format!("{name} is {} here; its package was not merged.", my_task.state.title()));
         }
-        let sent = theirs.work.package.as_ref().map_or(0, |p| p.sent);
+        let sent = my_task.sent_ms;
 
         // Objects: the main file's of this task out, the package's in. An
         // object the package says is this task's but that another task holds
@@ -200,6 +231,11 @@ impl Session {
                     picked.push((index, code));
                 }
             }
+            if let super::Scope::Area { .. } = &my_task.scope {
+                let fresh: BTreeSet<u32> = picked.iter().filter(|(i, _)| !runs_contains(&mine_runs, *i)).map(|(i, _)| *i).collect();
+                let outside = self.points_outside(scan, &fresh, &my_task.scope);
+                picked.retain(|(i, _)| !outside.contains(i));
+            }
             let mut numbering: BTreeMap<u8, u8> = BTreeMap::new();
             let mut codes = Vec::with_capacity(picked.len());
             let mut taken = Vec::with_capacity(picked.len());
@@ -242,9 +278,9 @@ impl Session {
         };
         let state = if matches!(their_task.state, TaskState::InProgress | TaskState::Submitted) && rank(their_task.state) >= rank(my_task.state) { their_task.state } else { my_task.state };
         let reworks = if my_task.state == TaskState::Rework && state != TaskState::Rework { my_task.reworks.saturating_add(1) } else { my_task.reworks };
-        let most = my_task.active_ms.saturating_add(self.wall_ms().saturating_sub(sent));
+        let most = if sent == 0 { my_task.active_ms } else { my_task.active_ms.saturating_add(self.wall_ms().saturating_sub(sent)) };
         let active_ms = their_task.active_ms.clamp(my_task.active_ms, most.max(my_task.active_ms));
-        let record = super::WorkTask { state, reworks, active_ms, touched: kept, ..my_task.clone() };
+        let record = super::WorkTask { state, reworks, active_ms, touched: kept, sent_ms: my_task.sent_ms, ..my_task.clone() };
         let record_changed = my_task != record;
         if let Some(slot) = self.work.tasks.iter_mut().find(|t| t.id == *task) {
             *slot = record;

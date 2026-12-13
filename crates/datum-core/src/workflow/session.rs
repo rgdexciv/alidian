@@ -29,6 +29,8 @@ pub struct Work {
     pub package: Option<super::Package>,
     /// Tasks that came back in more than one copy, waiting for the Lead.
     pub conflicts: Vec<super::Conflict>,
+    /// The Review panel's comment, until it is pinned.
+    pub draft: super::review::Draft,
 }
 
 impl Session {
@@ -226,6 +228,7 @@ impl Session {
             "status": self.work_status(),
             "log": self.work.log.get(from..).unwrap_or_default(),
             "log_count": self.work.log.len(),
+            "comments": self.work.comments,
             "package": self.work.package,
             "conflicts": self.work.conflicts.iter().map(|c| json!({ "task": c.task, "copies": c.copies.iter().map(|t| super::merge::summary(t, &c.task)).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         })
@@ -361,8 +364,16 @@ impl Session {
         let action: Action = args.get("action").cloned().and_then(|a| serde_json::from_value(a).ok()).ok_or("This needs an \"action\": start, submit, review, accept, reject or reopen.")?;
         let role = self.work.person.role;
         let task = self.open_task().ok_or("Open a task first.")?;
-        let (from, name) = (task.state, task.name.clone());
+        let (from, name, id) = (task.state, task.name.clone(), task.id.clone());
         let to = transition(from, action, role)?;
+        let open = self.open_issues(&id);
+        if action == Action::Reject && open == 0 {
+            return Err("A rejected task goes back with its issues: write them first, in the Review panel.".into());
+        }
+        if action == Action::Accept && open > 0 {
+            let s = if open == 1 { "" } else { "s" };
+            return Err(format!("{open} issue{s} still open: resolve or delete them first."));
+        }
         if let Some(task) = self.open_task_mut() {
             task.state = to;
             if action == Action::Reject {
