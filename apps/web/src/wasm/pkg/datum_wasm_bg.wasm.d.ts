@@ -9,6 +9,7 @@ export const engine_bench_spin: (a: number, b: number) => void;
 export const engine_clips_json: (a: number) => [number, number];
 export const engine_context_lost: (a: number) => void;
 export const engine_context_restored: (a: number) => [number, number];
+export const engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const engine_frame: (a: number, b: number) => void;
 export const engine_job_begin: (a: number, b: number, c: number) => number;
 export const engine_job_done: (a: number, b: number, c: number, d: number) => void;

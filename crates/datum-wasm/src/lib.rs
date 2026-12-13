@@ -110,6 +110,12 @@ impl Engine {
         datum_core::VERSION.to_string()
     }
 
+    /// Where a panel dragged over part of the layout would land: "left",
+    /// "right", "top", "bottom", or "tab" for the target's own stack.
+    pub fn dock_side(x: f32, y: f32, w: f32, h: f32, tabbable: bool) -> String {
+        datum_core::layout::drop_side(x, y, w, h, tabbable).name().to_string()
+    }
+
     /// Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
     pub fn resize(&mut self, css_w: f32, css_h: f32, dpr: f32) {
         let dpr = if dpr.is_finite() { dpr.clamp(0.5, 3.0) } else { 1.0 };

@@ -243,16 +243,8 @@ export function Widgets({ items }: { items: Widget[] }) {
   );
 }
 
-/** One panel, drawn from the engine's description of it. */
-export function PanelView({ id, className, always }: { id: string; className?: string; always?: boolean }) {
+/** The widgets of one panel, drawn from the engine's description of it. */
+export function PanelBody({ id }: { id: string }) {
   const panel = (useTopic("panels") as PanelInfo[] | undefined)?.find((p) => p.id === id);
-  const scenes = useTopic("scene")?.scenes.length ?? 0;
-  const jobs = useTopic("jobs")?.length ?? 0;
-  // Until something is open (or being opened) there is nothing to control.
-  if (!panel || (scenes === 0 && !(always && jobs > 0))) return null;
-  return (
-    <section aria-label={panel.title} className={`pointer-events-auto flex flex-col gap-1.5 overflow-y-auto rounded-md border border-[var(--line)] bg-[var(--panel)] px-3 py-2.5 ${className ?? ""}`} data-testid={`${id}-panel`}>
-      <Widgets items={panel.widgets} />
-    </section>
-  );
+  return panel ? <Widgets items={panel.widgets} /> : null;
 }

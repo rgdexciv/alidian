@@ -189,6 +189,9 @@ impl Session {
         self.next_job += 1;
         self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new() });
         self.touch("jobs");
+        // Whoever opens a file wants to see it being read.
+        self.dock.show("files");
+        self.touch("layout");
         self.next_job
     }
 

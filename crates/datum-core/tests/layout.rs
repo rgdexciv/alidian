@@ -157,3 +157,65 @@ fn layout_commands_move_save_load_and_reset() {
     s.run("layout.delete", &json!({ "name": "Survey" })).unwrap();
     assert_eq!(layout(&s)["saved"], json!([]));
 }
+
+fn dock_of(s: &Session) -> Dock {
+    let layout: Value = serde_json::from_str(&s.snapshot("layout")).unwrap();
+    serde_json::from_value(layout["dock"].clone()).unwrap()
+}
+
+/// Whether a panel is the tab shown in its stack.
+fn in_front(node: &Node, panel: &str) -> bool {
+    match node {
+        Node::View => false,
+        Node::Tabs { panels, active } => panels.get(*active).is_some_and(|p| p == panel),
+        Node::Split { a, b, .. } => in_front(a, panel) || in_front(b, panel),
+    }
+}
+
+#[test]
+fn a_drop_lands_on_the_nearest_edge_or_in_the_middle_of_a_stack() {
+    use datum_core::layout::drop_side;
+    assert_eq!(drop_side(50.0, 50.0, 100.0, 100.0, true), Side::Tab);
+    assert_eq!(drop_side(5.0, 50.0, 100.0, 100.0, true), Side::Left);
+    assert_eq!(drop_side(95.0, 40.0, 100.0, 100.0, true), Side::Right);
+    assert_eq!(drop_side(50.0, 4.0, 100.0, 100.0, true), Side::Top);
+    assert_eq!(drop_side(48.0, 97.0, 100.0, 100.0, true), Side::Bottom);
+    // The view is no stack: anywhere on it sends a panel to its nearest edge.
+    assert_eq!(drop_side(30.0, 50.0, 100.0, 100.0, false), Side::Left);
+    assert_ne!(drop_side(50.0, 50.0, 100.0, 100.0, false), Side::Tab);
+    // A wide, short stack still has a middle, and its ends are its sides.
+    assert_eq!(drop_side(400.0, 30.0, 800.0, 60.0, true), Side::Tab);
+    assert_eq!(drop_side(100.0, 30.0, 800.0, 60.0, true), Side::Left);
+    // Nonsense in, a place out.
+    assert_eq!(drop_side(-5.0, 50.0, 100.0, 100.0, true), Side::Left);
+    assert_eq!(drop_side(f32::NAN, f32::NAN, 0.0, 0.0, true), Side::Tab);
+    assert_eq!(Side::Bottom.name(), "bottom");
+    assert_eq!(Side::parse(Side::Tab.name()), Some(Side::Tab));
+}
+
+#[test]
+fn every_panel_has_a_listed_command_that_shows_it() {
+    let mut s = Session::new();
+    for panel in PANELS {
+        let id = format!("layout.show_{panel}");
+        let spec = datum_core::command::find(&id).unwrap_or_else(|| panic!("{id} is missing"));
+        assert!(spec.listed, "{id} is in the command list");
+        s.run("layout.close", &json!({ "panel": panel })).unwrap();
+        assert!(!dock_of(&s).panels().iter().any(|p| p == panel));
+        s.run(&id, &Value::Null).unwrap();
+        assert!(in_front(&dock_of(&s).root, panel), "{panel} is open and in front");
+    }
+}
+
+#[test]
+fn opening_a_file_brings_the_files_panel_to_the_front() {
+    let mut s = Session::new();
+    s.run("layout.move", &json!({ "panel": "tools", "target": "files", "side": "tab" })).unwrap();
+    assert!(in_front(&dock_of(&s).root, "tools"));
+    s.job_begin("road.laz");
+    assert!(in_front(&dock_of(&s).root, "files"));
+
+    s.run("layout.close", &json!({ "panel": "files" })).unwrap();
+    s.job_begin("kerb.las");
+    assert!(in_front(&dock_of(&s).root, "files"), "a closed files panel opens again");
+}

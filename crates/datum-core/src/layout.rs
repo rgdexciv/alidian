@@ -39,6 +39,30 @@ impl Side {
             _ => return None,
         })
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Right => "right",
+            Side::Top => "top",
+            Side::Bottom => "bottom",
+            Side::Tab => "tab",
+        }
+    }
+}
+
+/// Where a panel let go at (`x`, `y`) over a target `w` by `h` goes: into the
+/// target's tabs when let go in the middle of a stack, otherwise beside the
+/// target on its nearest edge. The view is never a stack.
+pub fn drop_side(x: f32, y: f32, w: f32, h: f32, tabbable: bool) -> Side {
+    let share = |at: f32, size: f32| if at.is_finite() && size.is_finite() && size > 0.0 { (at / size).clamp(0.0, 1.0) } else { 0.5 };
+    let (u, v) = (share(x, w), share(y, h));
+    let middle = 0.25..=0.75;
+    if tabbable && middle.contains(&u) && middle.contains(&v) {
+        return Side::Tab;
+    }
+    let edges = [(u, Side::Left), (1.0 - u, Side::Right), (v, Side::Top), (1.0 - v, Side::Bottom)];
+    edges.into_iter().fold((f32::INFINITY, Side::Left), |best, (gap, side)| if gap < best.0 { (gap, side) } else { best }).1
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,13 +83,14 @@ fn tabs(panels: &[&str]) -> Box<Node> {
 }
 
 impl Default for Dock {
-    /// Tools and measurements on the left, look and clips on the right, the
-    /// view in the middle with the files under the left column.
+    /// The view controls over the files on the left; look, measurements and
+    /// clips down the right; the view in the middle.
     fn default() -> Dock {
-        let left = Node::Split { dir: Dir::Column, ratio: 0.62, a: tabs(&["tools", "measure"]), b: tabs(&["files"]) };
-        let right = Node::Split { dir: Dir::Column, ratio: 0.6, a: tabs(&["look"]), b: tabs(&["clip"]) };
+        let left = Node::Split { dir: Dir::Column, ratio: 0.6, a: tabs(&["tools"]), b: tabs(&["files"]) };
+        let lower = Node::Split { dir: Dir::Column, ratio: 0.55, a: tabs(&["measure"]), b: tabs(&["clip"]) };
+        let right = Node::Split { dir: Dir::Column, ratio: 0.48, a: tabs(&["look"]), b: Box::new(lower) };
         let middle = Node::Split { dir: Dir::Row, ratio: 0.8, a: Box::new(Node::View), b: Box::new(right) };
-        Dock { root: Node::Split { dir: Dir::Row, ratio: 0.18, a: Box::new(left), b: Box::new(middle) } }
+        Dock { root: Node::Split { dir: Dir::Row, ratio: 0.16, a: Box::new(left), b: Box::new(middle) } }
     }
 }
 
@@ -263,6 +288,12 @@ impl Dock {
         }
     }
 
+    /// Open a panel if it is closed, and bring it to the front.
+    pub fn show(&mut self, panel: &str) {
+        self.open(panel);
+        self.activate(panel);
+    }
+
     /// Bring a panel's tab to the front.
     pub fn activate(&mut self, panel: &str) {
         if let Some(Node::Tabs { panels, active }) = self.root.leaf_mut(panel) {
@@ -299,6 +330,10 @@ impl Session {
             "layout.close" => panel().map(|p| self.dock.close(p)),
             "layout.open" => panel().map(|p| self.dock.open(p)),
             "layout.activate" => panel().map(|p| self.dock.activate(p)),
+            _ if id.strip_prefix("layout.show_").is_some_and(|p| PANELS.contains(&p)) => {
+                self.dock.show(&id["layout.show_".len()..]);
+                Ok(())
+            }
             "layout.reset" => {
                 self.dock = Dock::default();
                 Ok(())

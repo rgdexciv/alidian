@@ -62,6 +62,28 @@ export class Engine {
         }
     }
     /**
+     * Where a panel dragged over part of the layout would land: "left",
+     * "right", "top", "bottom", or "tab" for the target's own stack.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {boolean} tabbable
+     * @returns {string}
+     */
+    static dock_side(x, y, w, h, tabbable) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_dock_side(x, y, w, h, tabbable);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      * @param {number} time_ms
      */

@@ -24,6 +24,11 @@ export class Engine {
     context_lost(): void;
     context_restored(): void;
     /**
+     * Where a panel dragged over part of the layout would land: "left",
+     * "right", "top", "bottom", or "tab" for the target's own stack.
+     */
+    static dock_side(x: number, y: number, w: number, h: number, tabbable: boolean): string;
+    /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
     frame(time_ms: number): void;
@@ -153,6 +158,7 @@ export interface InitOutput {
     readonly engine_clips_json: (a: number) => [number, number];
     readonly engine_context_lost: (a: number) => void;
     readonly engine_context_restored: (a: number) => [number, number];
+    readonly engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
     readonly engine_job_begin: (a: number, b: number, c: number) => number;
     readonly engine_job_done: (a: number, b: number, c: number, d: number) => void;

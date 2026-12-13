@@ -7,7 +7,7 @@ import { CommandList } from "./CommandList";
 import { FileDrop } from "./FileDrop";
 import { Labels } from "./Labels";
 import { Stage } from "./Stage";
-import { PanelView } from "./Widgets";
+import { Dock, ViewBox } from "./Dock";
 
 function StatusLine() {
   const status = useTopic("status");
@@ -33,8 +33,10 @@ function StatusLine() {
   );
 }
 
-/** The whole window: the 3D view with everything that floats over it. */
+/** The whole window: the panels laid out around the 3D view. */
 export function Shell() {
+  // Until something is open (or being opened) the view has the window to itself.
+  const busy = (useTopic("scene")?.scenes.length ?? 0) + (useTopic("jobs")?.length ?? 0) > 0;
   // The page's own colours follow the theme the engine holds.
   const theme = useTopic("look")?.theme ?? "dark";
   useEffect(() => {
@@ -42,15 +44,13 @@ export function Shell() {
   }, [theme]);
   return (
     <main className="fixed inset-0">
-      <Stage />
-      <Labels />
+      {busy ? <Dock /> : <div data-leaf="view" className="absolute inset-0" />}
+      <ViewBox framed={busy}>
+        <Stage />
+        <Labels />
+        <StatusLine />
+      </ViewBox>
       <FileDrop />
-      <PanelView id="tools" className="absolute left-3 top-3 max-h-[44%] w-60" />
-      <PanelView id="files" always className="absolute bottom-3 left-3 max-h-[22%] w-60" />
-      <PanelView id="look" className="absolute right-3 top-28 max-h-[calc(100%-22rem)] w-64" />
-      <PanelView id="measure" className="absolute left-3 top-[calc(44%+1.25rem)] max-h-[30%] w-60" />
-      <PanelView id="clip" className="absolute bottom-3 right-3 max-h-56 w-64" />
-      <StatusLine />
       <CommandList />
     </main>
   );
