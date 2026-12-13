@@ -255,8 +255,10 @@ impl Session {
             if self.mode != Mode::Distance {
                 let (range, auto) = self.color_range();
                 let unit = self.mode.unit();
-                out.push(row(
-                    &if unit.is_empty() { "Range".to_string() } else { format!("Range, {unit}") },
+                // Survey heights run long: the fields get a line of their own under the label.
+                out.push(text(if unit.is_empty() { "Range".to_string() } else { format!("Range, {unit}") }, "dim"));
+                out.push(group(
+                    "Range",
                     vec![
                         Widget::Number { label: "Range from".into(), value: range[0], run: with("color.range", json!({ "max": range[1] }), "min") },
                         Widget::Number { label: "Range to".into(), value: range[1], run: with("color.range", json!({ "min": range[0] }), "max") },

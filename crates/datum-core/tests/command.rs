@@ -272,7 +272,7 @@ fn every_topic_gives_json_and_unknown_topics_give_null() {
 fn snapshot_revision_changes_only_when_state_changes() {
     let mut session = Session::new();
     let revs = |s: &Session| TOPICS.map(|t| s.revision(t));
-    let changed = |a: [u32; TOPICS.len()], b: [u32; TOPICS.len()]| -> Vec<&'static str> { TOPICS.into_iter().zip(a.iter().zip(&b)).filter(|(t, (x, y))| x != y && *t != "panels").map(|(t, _)| t).collect() };
+    let changed = |a: [u32; TOPICS.len()], b: [u32; TOPICS.len()]| -> Vec<&'static str> { TOPICS.into_iter().zip(a.iter().zip(&b)).filter(|(t, (x, y))| x != y && !["panels", "toolbar"].contains(t)).map(|(t, _)| t).collect() };
 
     let r0 = revs(&session);
     let scene = session.scene_open("yard.las", tree(500));

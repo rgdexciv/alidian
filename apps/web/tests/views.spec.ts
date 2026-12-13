@@ -108,7 +108,7 @@ test("clicking the view cube turns the view to that side", async ({ page }) => {
 
 test("the map style slides with the left button and stays flat", async ({ page }) => {
   await hills(page);
-  await page.getByRole("button", { name: "Steer like a map" }).click();
+  await page.getByTestId("tools-panel").getByRole("button", { name: "Steer like a map" }).click();
   await still(page);
   const view = await topic<{ preset: string | null; ortho: boolean; style: string }>(page, "view");
   expect(view).toMatchObject({ preset: "top", ortho: true, style: "topdown" });

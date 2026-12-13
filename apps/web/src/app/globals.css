@@ -37,4 +37,39 @@ body {
   overflow: hidden;
   background: var(--stage);
   color: var(--ink);
+  font-family: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+kbd {
+  font-family: inherit;
+}
+
+/* Numbers line up in columns wherever they are shown. */
+input,
+dd,
+kbd,
+[data-testid="drawn"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Number fields are typed into; arrows beside them only take room. */
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
 }

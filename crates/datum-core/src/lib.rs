@@ -7,6 +7,7 @@ pub mod color;
 pub mod command;
 pub mod export;
 pub mod gizmo;
+pub mod glyph;
 pub mod io;
 pub mod keymap;
 pub mod layout;
@@ -22,6 +23,7 @@ pub mod session;
 pub mod settings;
 pub mod synth;
 pub mod tool;
+pub mod toolbar;
 pub mod ui;
 pub mod views;
 

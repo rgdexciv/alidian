@@ -72,12 +72,19 @@ export function FileDrop() {
       />
       {over ? <div className="absolute inset-3 rounded-lg border border-dashed border-[var(--line-strong)] bg-[var(--hover)]" /> : null}
       {ready && empty ? (
-        <div className="pointer-events-auto absolute left-1/2 top-1/2 w-[22rem] -translate-x-1/2 -translate-y-1/2 text-center">
-          <p className="text-[15px] text-[var(--ink)]">Drop a point cloud here</p>
+        <div className="pointer-events-auto absolute left-1/2 top-1/2 flex w-[24rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center">
+          <svg width="40" height="40" viewBox="0 0 16 16" aria-hidden="true" className="mb-5 text-[var(--ink-dim)]">
+            <path d="M8 1.5 L8 5 M8 11 L8 14.5 M1.5 8 L5 8 M11 8 L14.5 8 M8 6.5 A1.5 1.5 0 1 1 8 9.5 A1.5 1.5 0 1 1 8 6.5" fill="none" stroke="currentColor" strokeWidth="0.8" strokeLinecap="round" />
+          </svg>
+          <h1 className="mb-3 text-[12px] font-medium uppercase tracking-[0.22em] text-[var(--ink-dim)]">Datum</h1>
+          <p className="text-[17px] font-medium text-[var(--ink)]">Drop a point cloud here</p>
           <p className="mt-1.5 text-[12px] text-[var(--ink-dim)]">LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS)</p>
           <button type="button" className="mt-5 h-8 rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink)] transition-colors hover:bg-[var(--hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]" onClick={chooseFiles}>
             Choose a file
           </button>
+          <p className="mt-6 text-[11.5px] text-[var(--ink-dim)]">
+            Everything stays on this computer. <kbd className="rounded border border-[var(--line)] px-1.5 py-px text-[10.5px]">Ctrl</kbd> <kbd className="rounded border border-[var(--line)] px-1.5 py-px text-[10.5px]">K</kbd> lists every command.
+          </p>
         </div>
       ) : null}
     </div>

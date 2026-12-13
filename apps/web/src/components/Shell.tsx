@@ -7,6 +7,7 @@ import { CommandList } from "./CommandList";
 import { FileDrop } from "./FileDrop";
 import { Labels } from "./Labels";
 import { Stage } from "./Stage";
+import { Toolbar } from "./Toolbar";
 import { Dock, ViewBox } from "./Dock";
 
 function StatusLine() {
@@ -48,6 +49,7 @@ export function Shell() {
       <ViewBox framed={busy}>
         <Stage />
         <Labels />
+        {busy ? <Toolbar /> : null}
         <StatusLine />
       </ViewBox>
       <FileDrop />

@@ -91,7 +91,7 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
 }
 
 const TONE: Record<string, string> = { dim: "text-[var(--ink-dim)]", plain: "text-[var(--ink)]", warn: "text-[var(--warn)]", bad: "text-[var(--bad)]" };
-const field = "h-6 rounded border border-[var(--line)] bg-transparent px-1.5 text-[11.5px] tabular-nums text-[var(--ink)] outline-none focus-visible:border-[var(--focus)]";
+const field = "rounded border border-[var(--line)] bg-transparent px-1.5 text-[11.5px] tabular-nums text-[var(--ink)] outline-none focus-visible:border-[var(--focus)]";
 const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]";
 /** A button's look: the panel's main action, or a chip that can be pressed in. */
 const look = (primary: boolean | undefined, on: boolean) =>
@@ -106,25 +106,25 @@ function hex(rgb: [number, number, number]): string {
 function One({ widget: w }: { widget: Widget }) {
   switch (w.w) {
     case "heading":
-      return <h3 className="mb-1 mt-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--ink-dim)] first:mt-0">{w.text}</h3>;
+      return <h3 className="mb-1 mt-2.5 self-stretch text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--ink-dim)] first:mt-0">{w.text}</h3>;
     case "text":
       return (
-        <p className={`text-[11.5px] ${TONE[w.tone ?? "plain"] ?? ""}`} role={w.tone === "bad" ? "alert" : w.testid === "measure-hint" ? "status" : undefined} data-testid={w.testid || undefined}>
+        <p className={`self-stretch text-[11.5px] ${TONE[w.tone ?? "plain"] ?? ""}`} role={w.tone === "bad" ? "alert" : w.testid === "measure-hint" ? "status" : undefined} data-testid={w.testid || undefined}>
           {w.text}
         </p>
       );
     case "row":
       return (
-        <div className="flex items-center justify-between gap-3 py-0.5">
+        <div className="flex items-center justify-between gap-3 self-stretch py-0.5">
           <span className="min-w-0 flex-1 text-[11.5px] leading-snug text-[var(--ink-dim)]">{w.label}</span>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 [&>*]:self-center">
             <Widgets items={w.items ?? []} />
           </div>
         </div>
       );
     case "pairs":
       return (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-[11.5px]">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 self-stretch text-[11.5px]">
           {(w.rows ?? []).map(([label, value]) => (
             <div key={label} className="contents">
               <dt className="text-[var(--ink-dim)]">{label}</dt>
@@ -135,7 +135,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "choice":
       return (
-        <div role="radiogroup" aria-label={w.label} className={w.columns ? "grid gap-1" : "flex gap-1"} style={w.columns ? { gridTemplateColumns: `repeat(${w.columns}, minmax(0, 1fr))` } : undefined}>
+        <div role="radiogroup" aria-label={w.label} className={w.columns ? "grid gap-1 self-stretch" : "flex gap-1"} style={w.columns ? { gridTemplateColumns: `repeat(${w.columns}, minmax(0, 1fr))` } : undefined}>
           {(w.options as Option[]).map((option) => (
             <button key={option.label} type="button" role="radio" aria-checked={option.on} disabled={option.disabled} title={option.title || undefined} className={`h-7 min-w-7 truncate rounded border px-1.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40 ${press} ${ring} ${chip(option.on)}`} onClick={() => fire(option.run)}>
               {option.label}
@@ -145,7 +145,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "group":
       return (
-        <div role="group" aria-label={w.label} className="flex flex-wrap gap-1">
+        <div role="group" aria-label={w.label} className="flex flex-wrap gap-1 self-stretch">
           <Widgets items={w.items ?? []} />
         </div>
       );
@@ -183,7 +183,7 @@ function One({ widget: w }: { widget: Widget }) {
           type="number"
           aria-label={w.label}
           title={w.label}
-          className={`${field} w-[4.25rem]`}
+          className={`${field} h-6 w-[4.5rem]`}
           step="any"
           key={shown}
           defaultValue={shown}
@@ -223,7 +223,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "select":
       return (
-        <select aria-label={w.label} className={`${field} max-w-[9rem]`} value={String(w.value)} onChange={(e) => fire(w.run, e.target.value)}>
+        <select aria-label={w.label} className={`${field} h-6 max-w-[9rem]`} value={String(w.value)} onChange={(e) => fire(w.run, e.target.value)}>
           {(w.options as string[]).map((name) => (
             <option key={name} value={name}>
               {name}
@@ -235,19 +235,19 @@ function One({ widget: w }: { widget: Widget }) {
       return <input type="color" aria-label={w.label} className="h-6 w-10 cursor-pointer rounded border border-[var(--line)] bg-transparent" value={hex(w.rgb ?? [0, 0, 0])} onChange={(e) => fire(w.run, [1, 3, 5].map((at) => Number.parseInt(e.target.value.slice(at, at + 2), 16) || 0))} />;
     case "gradient": {
       const stops = (w.stops ?? []).map(([at, [r, g, b]]) => `rgb(${r} ${g} ${b}) ${(at * 100).toFixed(1)}%`);
-      return <div className="h-2.5 rounded-sm border border-[var(--line)]" style={{ background: stops.length ? `linear-gradient(90deg, ${stops.length === 1 ? `${stops[0]}, ${stops[0]}` : stops.join(", ")})` : "none" }} data-testid="ramp-preview" />;
+      return <div className="h-2.5 self-stretch rounded-sm border border-[var(--line)]" style={{ background: stops.length ? `linear-gradient(90deg, ${stops.length === 1 ? `${stops[0]}, ${stops[0]}` : stops.join(", ")})` : "none" }} data-testid="ramp-preview" />;
     }
     case "progress": {
       const percent = Math.round(Number(w.value) * 100);
       return (
-        <div className="h-[3px] overflow-hidden rounded-full bg-[var(--pressed)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={w.label}>
+        <div className="h-[3px] self-stretch overflow-hidden rounded-full bg-[var(--pressed)]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-label={w.label}>
           <div className="h-full bg-[var(--ink)] transition-[width] duration-150" style={{ width: `${percent}%` }} />
         </div>
       );
     }
     case "card":
       return (
-        <div className="flex flex-col gap-1 rounded border border-[var(--line)] px-2 py-1.5" data-testid={w.testid || undefined} data-state={w.state || undefined}>
+        <div className="flex flex-col items-start gap-1 self-stretch rounded border border-[var(--line)] px-2 py-1.5" data-testid={w.testid || undefined} data-state={w.state || undefined}>
           <span className="truncate text-[11.5px] text-[var(--ink)]" title={w.title}>
             {w.title}
           </span>

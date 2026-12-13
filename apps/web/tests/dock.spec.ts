@@ -107,10 +107,14 @@ test("a tab dropped on a panel's middle joins its tabs; dropped on the view's ed
       return stacks(layout.dock.root).some((s) => s.length === 1 && s[0] === "measure");
     })
     .toBe(true);
-  const measure = (await page.getByTestId("measure-panel").boundingBox())!;
-  const stage = (await page.getByTestId("stage").boundingBox())!;
-  expect(measure.y).toBeGreaterThan(stage.y + stage.height - 2);
-  expect(Math.abs(measure.x - stage.x)).toBeLessThan(16);
+  // The view follows its new place on the next frame.
+  const gap = async () => {
+    const measure = (await page.getByTestId("measure-panel").boundingBox())!;
+    const stage = (await page.getByTestId("stage").boundingBox())!;
+    return { below: measure.y - (stage.y + stage.height), left: Math.abs(measure.x - stage.x) };
+  };
+  await expect.poll(async () => (await gap()).below).toBeGreaterThan(-2);
+  expect((await gap()).left).toBeLessThan(16);
 });
 
 test("a closed panel comes back from the + menu, and the layout is remembered", async ({ page }) => {
@@ -151,4 +155,22 @@ test("a command takes the next key pressed, from the Keys panel", async ({ page 
   await ready(page, true);
   const commands = await topic<Array<{ id: string; keys: string[] }>>(page, "commands");
   expect(commands.find((c) => c.id === "measure.angle")?.keys).toEqual(["Q"]);
+});
+
+test("the toolbar picks up tools, shows the one in hand, and names its keys", async ({ page }) => {
+  await open(page);
+  const bar = page.getByTestId("toolbar");
+  await expect(bar).toBeVisible();
+  const distance = bar.getByRole("button", { name: "Measure a distance" });
+  await expect(distance).toHaveAttribute("title", /D$/);
+  await expect(bar.getByRole("button", { name: "Put the tool down" })).toHaveAttribute("aria-pressed", "true");
+  await distance.click();
+  await expect(distance).toHaveAttribute("aria-pressed", "true");
+  expect((await topic<{ tool: string }>(page, "measure")).tool).toBe("measure.distance");
+  await page.keyboard.press("Escape");
+  await expect(distance).toHaveAttribute("aria-pressed", "false");
+  // Every tool has a glyph drawn.
+  const paths = await bar.locator("path").evaluateAll((list) => list.map((p) => (p as SVGPathElement).getTotalLength()));
+  expect(paths.length).toBeGreaterThanOrEqual(15);
+  expect(paths.every((length) => length > 10)).toBe(true);
 });

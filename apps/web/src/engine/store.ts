@@ -100,6 +100,8 @@ export interface Topics {
   layout: { dock: unknown; open: string[]; panels: string[]; saved: string[] };
   /** Every panel, described as widgets. See components/Widgets.tsx. */
   panels: unknown[];
+  /** The tools along the view's edge. See components/Toolbar.tsx. */
+  toolbar: unknown[];
 }
 
 interface Store {

@@ -136,6 +136,8 @@ export function Stage() {
         undo.push(() => window.removeEventListener("keydown", onKey));
 
         const tick = (time: number) => {
+          // Show what changed before drawing: a slow frame must not hold the panels back.
+          sync(made);
           made.frame(time);
           bridge.pump();
           sync(made);

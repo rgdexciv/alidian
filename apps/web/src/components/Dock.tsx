@@ -210,7 +210,7 @@ function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
         })}
         <AddPanel into={node.panels[0]} />
       </div>
-      <div role="tabpanel" className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2.5" data-testid={`${shown}-panel`}>
+      <div role="tabpanel" className="flex min-h-0 flex-1 flex-col items-start gap-1.5 overflow-y-auto px-3 py-2.5" data-testid={`${shown}-panel`}>
         <PanelBody id={shown} />
       </div>
     </section>

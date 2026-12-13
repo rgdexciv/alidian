@@ -1,0 +1,102 @@
+// A tour of the main states, in both themes, as screenshots for looking the
+// design over. Needs the dev server (npm run dev) and Microsoft Edge.
+//
+//   node --experimental-strip-types tests/tour.mjs [folder] [address]
+//
+// The folder defaults to tour-shots (not kept in git).
+
+import { chromium } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { lasHills } from "./files.ts";
+
+const folder = process.argv[2] ?? "tour-shots";
+const address = process.argv[3] ?? "http://localhost:5190";
+const size = { width: 1905, height: 950 };
+
+const run = (page, id, args = null) => page.evaluate(([i, a]) => window.__datum.run(i, a), [id, args === null ? "" : JSON.stringify(args)]);
+const stats = async (page) => JSON.parse(await page.evaluate(() => window.__datum.stats()));
+
+/** Wait until every node that is wanted has arrived and the picture stops changing. */
+async function settle(page) {
+  let last = "";
+  for (let i = 0; i < 80; i++) {
+    const s = await stats(page);
+    const now = `${s.points}/${s.loaded}`;
+    if (s.points > 0 && now === last) break;
+    last = now;
+    await page.waitForTimeout(250);
+  }
+  // Two whole frames, so the panels have caught up with the last commands.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.waitForTimeout(300);
+}
+
+async function shoot(page, theme, name) {
+  // Headless frames are slow here; finish the short hover and press transitions before the shot.
+  await page.screenshot({ path: join(folder, `${theme}-${name}.png`), animations: "disabled" });
+  console.log(`${theme}-${name}.png`);
+}
+
+async function tour(browser, theme) {
+  const page = await browser.newPage({ viewport: size });
+  await page.goto(address);
+  await page.evaluate(() => window.localStorage.clear());
+  await page.reload();
+  await page.waitForFunction(() => Boolean(window.__datum), null, { timeout: 60_000 });
+  await run(page, "look.theme", { name: theme });
+  await run(page, "view.motion", { on: false });
+  await page.waitForTimeout(300);
+  await shoot(page, theme, "01-empty");
+
+  await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(400_000, [512_000, 4_180_000, 120]) });
+  await settle(page);
+  await shoot(page, theme, "02-cloud");
+
+  // From above, coloured by height, with a distance and an area measured.
+  await run(page, "view.top");
+  await run(page, "color.mode", { mode: "height" });
+  await settle(page);
+  const box = await page.getByTestId("stage").boundingBox();
+  const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+  await run(page, "measure.distance");
+  await page.mouse.click(cx - 220, cy - 120);
+  await page.mouse.click(cx + 180, cy - 60);
+  await run(page, "measure.area");
+  for (const [dx, dy] of [[-160, 40], [60, 20], [140, 170], [-120, 190]]) await page.mouse.click(cx + dx, cy + dy);
+  await page.keyboard.press("Enter");
+  await settle(page);
+  await shoot(page, theme, "03-measure");
+
+  // Four views, linked.
+  await run(page, "tool.select");
+  await run(page, "view.iso");
+  await run(page, "view.split", { count: 4 });
+  await settle(page);
+  await shoot(page, theme, "04-four-views");
+
+  // A box clip, shown in the Clip panel.
+  await run(page, "view.split", { count: 1 });
+  await run(page, "measure.clear");
+  await run(page, "color.mode", { mode: "rgb" });
+  await run(page, "clip.box");
+  await settle(page);
+  await shoot(page, theme, "05-clip");
+
+  // The ramp being edited, and the keys.
+  await run(page, "clip.clear");
+  await run(page, "color.mode", { mode: "height" });
+  await run(page, "ramp.edit");
+  await run(page, "layout.show_keys");
+  await settle(page);
+  await shoot(page, theme, "06-ramp-and-keys");
+  await page.close();
+}
+
+await mkdir(folder, { recursive: true });
+const browser = await chromium.launch({ channel: "msedge", args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+try {
+  for (const theme of ["dark", "light"]) await tour(browser, theme);
+} finally {
+  await browser.close();
+}
