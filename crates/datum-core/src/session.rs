@@ -119,6 +119,11 @@ pub struct Session {
     pub(crate) export_format: String,
     /// Bumped by changes that only the panels show.
     pub(crate) panels_rev: u32,
+    /// A colour ramp being edited; the cloud shows it while it is.
+    pub(crate) ramp_draft: Option<Ramp>,
+    /// What the Keys panel is narrowed to, and the command waiting for a key.
+    pub(crate) keys_filter: String,
+    pub(crate) capturing: Option<&'static str>,
     /// How the canvas is split.
     pub(crate) layout: Layout,
     /// Canvas size in pixels.
@@ -193,6 +198,9 @@ impl Session {
             export_scene: 0,
             export_format: "las".to_string(),
             panels_rev: 0,
+            ramp_draft: None,
+            keys_filter: String::new(),
+            capturing: None,
             layout: Layout::default(),
             canvas: (1.0, 1.0),
             ports: Vec::new(),
@@ -513,7 +521,7 @@ impl Session {
         let (range, _) = self.color_range();
         // Heights are stored relative to the session's zero.
         let base = if self.mode == Mode::Height { self.origin()[2] } else { 0.0 };
-        let ramp = ramp::find(&self.ramp, &self.ramps).or_else(|| ramp::find(ramp::DEFAULT, &[])).map(Ramp::lut).unwrap_or([[128, 128, 128, 255]; 256]);
+        let ramp = self.ramp_draft.as_ref().or_else(|| ramp::find(&self.ramp, &self.ramps)).or_else(|| ramp::find(ramp::DEFAULT, &[])).map(Ramp::lut).unwrap_or([[128, 128, 128, 255]; 256]);
         let background = if self.theme == "light" { [236.0 / 255.0, 238.0 / 255.0, 241.0 / 255.0] } else { [11.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0] };
         Paint { mode: self.mode, range: [(range[0] - base) as f32, (range[1] - base) as f32], ramp, classes: color::class_colours(), single: self.single, edl: self.edl, background }
     }

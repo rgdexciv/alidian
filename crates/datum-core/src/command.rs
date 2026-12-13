@@ -65,6 +65,13 @@ static COMMANDS: &[Spec] = &[
     spec("color.single", "Set the one colour", "Look", &[], false),
     spec("ramp.save", "Save a colour ramp", "Look", &[], false),
     spec("ramp.delete", "Delete a colour ramp", "Look", &[], false),
+    spec("ramp.edit", "Edit the colour ramp", "Look", &[], true),
+    spec("ramp.draft_stop", "Change a stop of the ramp being edited", "Look", &[], false),
+    spec("ramp.draft_add", "Add a stop to the ramp being edited", "Look", &[], false),
+    spec("ramp.draft_remove", "Remove a stop from the ramp being edited", "Look", &[], false),
+    spec("ramp.draft_name", "Name the ramp being edited", "Look", &[], false),
+    spec("ramp.draft_save", "Save the ramp being edited", "Look", &[], false),
+    spec("ramp.draft_cancel", "Stop editing the ramp", "Look", &[], false),
     spec("look.edl", "Set the depth shading", "Look", &[], false),
     spec("look.edl_toggle", "Depth shading on or off", "Look", &["E"], true),
     spec("look.adaptive", "Fill the gaps between points or not", "Look", &[], true),
@@ -100,6 +107,8 @@ static COMMANDS: &[Spec] = &[
     spec("layout.show_look", "Show the Look panel", "Layout", &[], true),
     spec("layout.show_measure", "Show the Measure panel", "Layout", &[], true),
     spec("layout.show_clip", "Show the Clip panel", "Layout", &[], true),
+    spec("layout.show_keys", "Show the Keys panel", "Layout", &[], true),
+    spec("layout.show_settings", "Show the Settings panel", "Layout", &[], true),
     spec("layout.move", "Move a panel", "Layout", &[], false),
     spec("layout.resize", "Resize a panel", "Layout", &[], false),
     spec("layout.close", "Close a panel", "Layout", &[], false),
@@ -123,6 +132,9 @@ static COMMANDS: &[Spec] = &[
     spec("keys.profile_save", "Save the keys as a profile", "Keys", &[], false),
     spec("keys.profile_use", "Switch to a key profile", "Keys", &[], false),
     spec("keys.profile_delete", "Delete a key profile", "Keys", &[], false),
+    spec("keys.filter", "Find a command's keys", "Keys", &[], false),
+    spec("keys.capture", "Give a command the next key pressed", "Keys", &[], false),
+    spec("keys.capture_stop", "Stop waiting for a key", "Keys", &[], false),
     spec("settings.reset", "Reset all settings", "App", &[], false),
 ];
 
@@ -473,7 +485,7 @@ impl Session {
         self.touch_all(&["view", "settings"]);
     }
 
-    fn keys_changed(&mut self) {
+    pub(crate) fn keys_changed(&mut self) {
         self.touch_all(&["commands", "settings"]);
         if self.palette.open {
             self.touch("palette");

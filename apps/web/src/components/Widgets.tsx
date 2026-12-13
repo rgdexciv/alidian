@@ -44,6 +44,10 @@ export interface Widget {
   rgb?: [number, number, number];
   stops?: Array<[number, [number, number, number]]>;
   what?: string;
+  /** The one main action of a panel: full width and filled. */
+  primary?: boolean;
+  /** A field that sends with every key, not only when left. */
+  live?: boolean;
   run?: Run;
 }
 
@@ -89,6 +93,10 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
 const TONE: Record<string, string> = { dim: "text-[var(--ink-dim)]", plain: "text-[var(--ink)]", warn: "text-[var(--warn)]", bad: "text-[var(--bad)]" };
 const field = "h-6 rounded border border-[var(--line)] bg-transparent px-1.5 text-[11.5px] tabular-nums text-[var(--ink)] outline-none focus-visible:border-[var(--focus)]";
 const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus)]";
+/** A button's look: the panel's main action, or a chip that can be pressed in. */
+const look = (primary: boolean | undefined, on: boolean) =>
+  primary ? "w-full border-transparent bg-[var(--ink)] font-medium text-[var(--stage)] enabled:hover:bg-[var(--ink-dim)]" : chip(on);
+const press = "transition-[background-color,color,transform] duration-100 active:enabled:translate-y-px";
 const chip = (on: boolean) => (on ? "border-[var(--line-strong)] bg-[var(--pressed)] text-[var(--ink)]" : "border-[var(--line)] text-[var(--ink-dim)] enabled:hover:bg-[var(--hover)] enabled:hover:text-[var(--ink)]");
 
 function hex(rgb: [number, number, number]): string {
@@ -108,8 +116,8 @@ function One({ widget: w }: { widget: Widget }) {
     case "row":
       return (
         <div className="flex items-center justify-between gap-3 py-0.5">
-          <span className="shrink-0 text-[11.5px] text-[var(--ink-dim)]">{w.label}</span>
-          <div className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 flex-1 text-[11.5px] leading-snug text-[var(--ink-dim)]">{w.label}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
             <Widgets items={w.items ?? []} />
           </div>
         </div>
@@ -129,7 +137,7 @@ function One({ widget: w }: { widget: Widget }) {
       return (
         <div role="radiogroup" aria-label={w.label} className={w.columns ? "grid gap-1" : "flex gap-1"} style={w.columns ? { gridTemplateColumns: `repeat(${w.columns}, minmax(0, 1fr))` } : undefined}>
           {(w.options as Option[]).map((option) => (
-            <button key={option.label} type="button" role="radio" aria-checked={option.on} disabled={option.disabled} title={option.title || undefined} className={`h-7 min-w-7 truncate rounded border px-1.5 text-[11.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${ring} ${chip(option.on)}`} onClick={() => fire(option.run)}>
+            <button key={option.label} type="button" role="radio" aria-checked={option.on} disabled={option.disabled} title={option.title || undefined} className={`h-7 min-w-7 truncate rounded border px-1.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40 ${press} ${ring} ${chip(option.on)}`} onClick={() => fire(option.run)}>
               {option.label}
             </button>
           ))}
@@ -143,7 +151,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "button":
       return (
-        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} aria-pressed={w.pressed ?? undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] transition-colors disabled:opacity-40 ${ring} ${chip(w.pressed === true)}`} onClick={() => fire(w.run)}>
+        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} aria-pressed={w.pressed ?? undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, w.pressed === true)}`} onClick={() => fire(w.run)}>
           {w.label}
         </button>
       );
@@ -175,7 +183,7 @@ function One({ widget: w }: { widget: Widget }) {
           type="number"
           aria-label={w.label}
           title={w.label}
-          className={`${field} w-[4.4rem]`}
+          className={`${field} w-[4.25rem]`}
           step="any"
           key={shown}
           defaultValue={shown}
@@ -188,7 +196,31 @@ function One({ widget: w }: { widget: Widget }) {
       );
     }
     case "field":
-      return <input type="text" aria-label={w.label} placeholder={w.placeholder} className={`${field} min-w-0 flex-1`} key={String(w.value)} defaultValue={String(w.value ?? "")} onBlur={(e) => e.target.value !== w.value && fire(w.run, e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />;
+      // A live field keeps its own element while the engine follows it; the
+      // others are rebuilt when the engine's value changes. A field the engine
+      // holds empty takes new entries, and empties itself once one is sent.
+      return (
+        <input
+          type="text"
+          aria-label={w.label}
+          placeholder={w.placeholder}
+          className={`${field} h-7 w-full min-w-0`}
+          key={w.live ? w.label : String(w.value)}
+          defaultValue={String(w.value ?? "")}
+          onChange={w.live ? (e) => fire(w.run, e.target.value) : undefined}
+          onBlur={
+            w.live
+              ? undefined
+              : (e) => {
+                  const next = e.target.value;
+                  if (next.trim() === "" || next === w.value) return;
+                  fire(w.run, next);
+                  if (!w.value) e.target.value = "";
+                }
+          }
+          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        />
+      );
     case "select":
       return (
         <select aria-label={w.label} className={`${field} max-w-[9rem]`} value={String(w.value)} onChange={(e) => fire(w.run, e.target.value)}>
@@ -224,7 +256,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "action":
       return (
-        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] transition-colors disabled:opacity-40 ${ring} ${chip(false)}`} onClick={() => void act(w.what, (w as { args?: Record<string, unknown> | null }).args ?? null)}>
+        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, false)}`} onClick={() => void act(w.what, (w as { args?: Record<string, unknown> | null }).args ?? null)}>
           {w.label}
         </button>
       );

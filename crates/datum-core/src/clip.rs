@@ -338,6 +338,8 @@ impl Session {
             "clip.update" => (|| {
                 let (centre, half, point, normal) = (vec3(args, "center")?, vec3(args, "half")?, vec3(args, "point")?, vec3(args, "normal")?);
                 let (yaw, thickness, lo, hi) = (num(args, "yaw")?, num(args, "thickness")?, num(args, "min")?, num(args, "max")?);
+                // A box's full width, depth and height, one at a time from its fields.
+                let size = [num(args, "size_x")?, num(args, "size_y")?, num(args, "size_z")?];
                 let keep = match args.get("keep").and_then(Value::as_str) {
                     None => None,
                     Some("inside") => Some(Keep::Inside),
@@ -355,6 +357,11 @@ impl Session {
                     Shape::Box { center: c, half: h, yaw: y } => {
                         *c = centre.unwrap_or(*c);
                         *h = half.unwrap_or(*h);
+                        for (axis, full) in size.iter().enumerate() {
+                            if let Some(full) = full {
+                                h[axis] = full / 2.0;
+                            }
+                        }
                         *y = yaw.map_or(*y, f64::to_radians);
                         if h.iter().any(|v| *v <= 0.0) {
                             return Err("A box needs some size in every direction.".into());

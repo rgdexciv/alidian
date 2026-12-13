@@ -67,7 +67,7 @@ test("the ramp and its range change the picture, and Auto gives the range back",
   const panel = page.getByTestId("look-panel");
   await panel.getByRole("radio", { name: "Height" }).click();
   const first = await picture(page);
-  await panel.getByLabel("Colour ramp").selectOption("Heat");
+  await panel.getByLabel("Colour ramp", { exact: true }).selectOption("Heat");
   expect((await topic<Look>(page, "look")).ramp).toBe("Heat");
   const heat = await picture(page);
   expect(heat).not.toBe(first);
@@ -122,11 +122,21 @@ test("a ramp of one's own can be made, used, kept and deleted", async ({ page })
   const panel = page.getByTestId("look-panel");
   await panel.getByRole("radio", { name: "Height" }).click();
   const before = await picture(page);
-  await run(page, "ramp.save", { name: "Site", stops: [[0, [255, 0, 0]], [1, [248, 228, 60]]] });
+  // Edit a copy of the ramp in use: name it, recolour its first stop, save.
+  await panel.getByRole("button", { name: "Edit the colour ramp" }).click();
+  const editor = panel.getByTestId("ramp-editor");
+  await expect(editor.getByLabel("Ramp name")).toHaveValue("Spectrum copy");
+  await editor.getByLabel("Ramp name").fill("Site");
+  await editor.getByLabel("Ramp name").press("Enter");
+  await editor.getByLabel("Colour of stop 1").fill("#ff0000");
+  // The cloud shows the ramp while it is being edited.
+  await expect.poll(() => picture(page)).not.toBe(before);
+  await editor.getByRole("button", { name: "Save ramp" }).click();
+  await expect(panel.getByTestId("ramp-editor")).toHaveCount(0);
   const look = await topic<Look>(page, "look");
   expect(look.ramp).toBe("Site");
   expect(look.ramps.find((r) => r.name === "Site")?.builtin).toBe(false);
-  await expect(panel.getByLabel("Colour ramp")).toHaveValue("Site");
+  await expect(panel.getByLabel("Colour ramp", { exact: true })).toHaveValue("Site");
   expect(await picture(page)).not.toBe(before);
 
   // A built-in name is refused, with the reason on the status line.

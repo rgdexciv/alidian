@@ -126,6 +126,23 @@ impl Session {
         let Some(chord) = keymap::chord(key, code, mods) else {
             return false;
         };
+        // A command waiting for a key takes the next one pressed outside a text field.
+        if !typing {
+            if let Some(id) = self.capturing.take() {
+                self.panels_rev = self.panels_rev.wrapping_add(1);
+                if chord != "Escape" {
+                    match self.keymap.bind(id, &chord) {
+                        Ok(()) => {
+                            self.keys_changed();
+                            let title = crate::command::find(id).map_or(id, |s| s.title);
+                            self.say(&format!("{chord} now runs \u{201c}{title}\u{201d}."));
+                        }
+                        Err(message) => self.say(&message),
+                    }
+                }
+                return true;
+            }
+        }
         if self.palette.open {
             let handled = match chord.as_str() {
                 "Escape" => self.run("palette.close", &Value::Null),

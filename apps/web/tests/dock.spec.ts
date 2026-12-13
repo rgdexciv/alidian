@@ -123,9 +123,32 @@ test("a closed panel comes back from the + menu, and the layout is remembered", 
   await page.getByRole("menuitem", { name: "Look" }).click();
   await expect(page.getByTestId("look-panel")).toBeVisible();
   const layout = await topic<Layout>(page, "layout");
-  expect(stacks(layout.dock.root)).toContainEqual(["files", "look"]);
+  expect(stacks(layout.dock.root)).toContainEqual(["files", "keys", "settings", "look"]);
 
-  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"files","look"'));
+  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"settings","look"'));
   await ready(page, true);
   expect((await topic<Layout>(page, "layout")).dock).toEqual(layout.dock);
+});
+
+test("a command takes the next key pressed, from the Keys panel", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("tab-keys").click();
+  const keys = page.getByTestId("keys-panel");
+  await keys.getByLabel("Find a command").fill("angle");
+  await expect(keys.getByRole("button", { name: "Give “Measure an angle” a key" })).toBeVisible();
+  await expect(keys.getByRole("button", { name: /Give “Measure a distance”/ })).toHaveCount(0);
+  await keys.getByRole("button", { name: "Give “Measure an angle” a key" }).click();
+  await expect(keys.getByTestId("keys-hint")).toBeVisible();
+  await page.keyboard.press("q");
+  await expect(keys.getByRole("button", { name: "Take Q from “Measure an angle”" })).toBeVisible();
+  await expect(page.getByTestId("message")).toContainText("Q now runs");
+
+  // The new key works at once, and is kept.
+  await page.getByTestId("stage").hover();
+  await page.keyboard.press("q");
+  expect((await topic<{ tool: string }>(page, "measure")).tool).toBe("measure.angle");
+  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes("measure.angle"));
+  await ready(page, true);
+  const commands = await topic<Array<{ id: string; keys: string[] }>>(page, "commands");
+  expect(commands.find((c) => c.id === "measure.angle")?.keys).toEqual(["Q"]);
 });

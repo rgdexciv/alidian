@@ -30,9 +30,9 @@ async function bytes(download: Download): Promise<Buffer> {
   return readFile((await download.path())!);
 }
 
-/** Open the export dialog, pick a format and export. */
+/** Pick a format in the Files panel and export. */
 async function exportAs(page: Page, label: string): Promise<Download> {
-  const dialog = page.getByTestId("tools-panel");
+  const dialog = page.getByTestId("files-panel");
   await dialog.getByRole("radio", { name: label }).click();
   const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Export points" }).click()]);
   return download;
@@ -86,7 +86,8 @@ test("the other formats start the way their readers expect", async ({ page }) =>
 test("the view saves as a picture and the measurements as a table", async ({ page }) => {
   await open(page);
   const dialog = page.getByTestId("tools-panel");
-  await expect(dialog.getByRole("button", { name: "Measurements as CSV" })).toBeDisabled();
+  const measure = page.getByTestId("measure-panel");
+  await expect(measure.getByRole("button", { name: "Measurements as CSV" })).toBeDisabled();
 
   const [small] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Picture", exact: true }).click()]);
   const png = await bytes(small);
@@ -106,7 +107,7 @@ test("the view saves as a picture and the measurements as a table", async ({ pag
   await page.keyboard.press("d");
   await page.mouse.click(box.x + box.width / 2 - 80, box.y + box.height / 2);
   await page.mouse.click(box.x + box.width / 2 + 80, box.y + box.height / 2);
-  const [table] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Measurements as CSV" }).click()]);
+  const [table] = await Promise.all([page.waitForEvent("download"), measure.getByRole("button", { name: "Measurements as CSV" }).click()]);
   const csv = (await bytes(table)).toString("utf8");
   expect(csv.split("\n")[0]).toBe("name,kind,value,amount,points");
   expect(csv).toContain("Distance 1,distance,Length,");

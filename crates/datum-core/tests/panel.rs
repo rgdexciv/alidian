@@ -139,13 +139,14 @@ fn panels_show_what_the_session_holds() {
     let measuring = panels(&s);
     assert!(widgets(panel(&measuring, "measure")).iter().any(|w| w["testid"] == "measure-hint" && w["text"] == "Click the first point."));
 
-    let tools = panel(&measuring, "tools");
-    let export = widgets(tools).into_iter().find(|w| w["what"] == "export").unwrap().clone();
+    // Export sits with the files: what comes in, and what goes out.
+    let files = panel(&measuring, "files");
+    let export = widgets(files).into_iter().find(|w| w["what"] == "export").unwrap().clone();
     assert_eq!(export["args"], json!({ "scene": 0, "name": "yard.las", "format": "las" }));
     s.run("export.format", &json!({ "format": "ply" })).unwrap();
     assert!(s.run("export.format", &json!({ "format": "exe" })).is_err());
     let again = panels(&s);
-    let export = widgets(panel(&again, "tools")).into_iter().find(|w| w["what"] == "export").unwrap().clone();
+    let export = widgets(panel(&again, "files")).into_iter().find(|w| w["what"] == "export").unwrap().clone();
     assert_eq!(export["args"]["format"], "ply");
 }
 
@@ -153,6 +154,152 @@ fn panels_show_what_the_session_holds() {
 fn with_nothing_open_the_panels_still_make_sense() {
     let s = Session::new();
     let all = panels(&s);
-    assert!(widgets(panel(&all, "tools")).iter().all(|w| w["what"] != "export"), "nothing to export yet");
+    assert!(widgets(panel(&all, "files")).iter().all(|w| w["what"] != "export"), "nothing to export yet");
     assert!(widgets(panel(&all, "files")).iter().any(|w| w["label"] == "Choose a file"));
+}
+
+/// The first widget of a panel with this label and a command to run.
+fn find(all: &Value, id: &str, label: &str) -> Value {
+    widgets(panel(all, id)).into_iter().find(|w| (w["label"] == label || w["title"] == label) && (w.get("run").is_some() || w["w"] == "action")).unwrap_or_else(|| panic!("no widget labelled {label} in {id}")).clone()
+}
+
+/// What the page does with a widget that has a value: put it into the
+/// arguments under the widget's name for it, and run the command.
+fn send(s: &mut Session, widget: &Value, value: Value) -> Result<Value, String> {
+    let mut args = widget["run"]["args"].clone();
+    if !args.is_object() {
+        args = json!({});
+    }
+    args[widget["run"]["arg"].as_str().expect("the widget has a value")] = value;
+    s.run(widget["run"]["id"].as_str().unwrap(), &args)
+}
+
+fn editor(s: &Session) -> Option<Value> {
+    let all = panels(s);
+    widgets(panel(&all, "look")).into_iter().find(|w| w["testid"] == "ramp-editor").cloned()
+}
+
+#[test]
+fn the_ramp_editor_changes_the_picture_as_it_goes_and_saves_a_new_ramp() {
+    let mut s = session();
+    s.run("color.mode", &json!({ "mode": "height" })).unwrap();
+    s.run("color.ramp", &json!({ "name": "Heat" })).unwrap();
+    assert!(editor(&s).is_none());
+    s.run("ramp.edit", &Value::Null).unwrap();
+    let open = editor(&s).expect("the editor is open");
+    let name = widgets(&open).into_iter().find(|w| w["label"] == "Ramp name").unwrap().clone();
+    assert_eq!(name["value"], "Heat copy", "a built-in ramp is edited as a copy");
+    let stops = |s: &Session| widgets(&editor(s).unwrap()).into_iter().filter(|w| w["label"].as_str().is_some_and(|l| l.starts_with("Colour of stop"))).count();
+    let count = stops(&s);
+    assert!(count >= 2);
+
+    let before = s.paint().ramp;
+    let colour = widgets(&open).into_iter().find(|w| w["label"] == "Colour of stop 1").unwrap().clone();
+    send(&mut s, &colour, json!([255, 0, 255])).unwrap();
+    assert_ne!(s.paint().ramp, before, "the cloud shows the ramp being edited");
+    s.run("ramp.draft_add", &Value::Null).unwrap();
+    assert_eq!(stops(&s), count + 1);
+    s.run("ramp.draft_remove", &json!({ "index": 1 })).unwrap();
+    assert_eq!(stops(&s), count);
+    let position = widgets(&editor(&s).unwrap()).into_iter().find(|w| w["label"] == "Position of stop 1").unwrap().clone();
+    send(&mut s, &position, json!(1.7)).unwrap();
+    assert!(widgets(&editor(&s).unwrap()).iter().all(|w| w["label"] != "Position of stop 1" || w["value"].as_f64().unwrap() <= 1.0), "positions stay between 0 and 1");
+
+    send(&mut s, &name, json!("Site")).unwrap();
+    s.run("ramp.draft_save", &Value::Null).unwrap();
+    assert!(editor(&s).is_none(), "saving closes the editor");
+    assert_eq!(s.settings().ramp, "Site");
+    assert!(s.settings().ramps.iter().any(|r| r.name() == "Site" && r.stops().iter().any(|stop| stop.1 == [255, 0, 255])));
+    let all = panels(&s);
+    find(&all, "look", "Delete the Site ramp");
+
+    // A built-in name is refused and the editor stays open; Cancel drops the draft.
+    s.run("ramp.edit", &Value::Null).unwrap();
+    s.run("ramp.draft_name", &json!({ "name": "Heat" })).unwrap();
+    assert!(s.run("ramp.draft_save", &Value::Null).is_err());
+    assert!(editor(&s).is_some());
+    for _ in 0..40 {
+        let _ = s.run("ramp.draft_remove", &json!({ "index": 0 }));
+    }
+    assert_eq!(stops(&s), 2, "a ramp keeps two stops at least");
+    s.run("ramp.draft_cancel", &Value::Null).unwrap();
+    assert!(editor(&s).is_none());
+    assert_eq!(s.settings().ramp, "Site");
+    assert!(s.run("ramp.draft_add", &Value::Null).is_err(), "nothing is being edited");
+}
+
+#[test]
+fn a_box_is_sized_from_its_own_fields() {
+    let mut s = session();
+    s.run("clip.box", &Value::Null).unwrap();
+    let all = panels(&s);
+    send(&mut s, &find(&all, "clip", "Width of Box 1"), json!(12.5)).unwrap();
+    send(&mut s, &find(&all, "clip", "Height of Box 1"), json!(3)).unwrap();
+    let clip: Value = serde_json::from_str(&s.snapshot("clip")).unwrap();
+    assert_eq!(clip["items"][0]["half"][0], 6.25);
+    assert_eq!(clip["items"][0]["half"][2], 1.5);
+    assert!(send(&mut s, &find(&all, "clip", "Depth of Box 1"), json!(0)).is_err(), "a box needs some size");
+}
+
+#[test]
+fn a_command_takes_the_next_key_pressed_as_its_own() {
+    let mut s = Session::new();
+    let keys_of = |s: &Session, id: &str| -> Vec<String> {
+        let commands: Value = serde_json::from_str(&s.snapshot("commands")).unwrap();
+        let found = commands.as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+        serde_json::from_value(found["keys"].clone()).unwrap()
+    };
+    let all = panels(&s);
+    let give = find(&all, "keys", "+");
+    assert!(give["title"].as_str().unwrap().starts_with("Give "));
+    s.run("keys.capture", &json!({ "id": "measure.angle" })).unwrap();
+    let waiting = panels(&s);
+    assert!(widgets(panel(&waiting, "keys")).iter().any(|w| w["testid"] == "keys-hint"));
+    assert!(!s.key("Shift", "ShiftLeft", 4, false), "a modifier alone is not a key yet");
+    assert!(s.key("q", "KeyQ", 0, false));
+    assert_eq!(keys_of(&s, "measure.angle"), ["Q"]);
+    let measure: Value = serde_json::from_str(&s.snapshot("measure")).unwrap();
+    assert_eq!(measure["tool"], "select", "the key that was being set does not run anything");
+    s.key("q", "KeyQ", 0, false);
+    let measure: Value = serde_json::from_str(&s.snapshot("measure")).unwrap();
+    assert_eq!(measure["tool"], "measure.angle", "and now it does");
+    s.run("tool.select", &Value::Null).unwrap();
+
+    // A key in use is refused with the reason; Escape stops waiting.
+    s.run("keys.capture", &json!({ "id": "measure.slope" })).unwrap();
+    s.key("d", "KeyD", 0, false);
+    let status: Value = serde_json::from_str(&s.snapshot("status")).unwrap();
+    assert!(status["message"].as_str().unwrap().contains("already used"), "{status}");
+    assert!(keys_of(&s, "measure.slope").is_empty());
+    s.run("keys.capture", &json!({ "id": "measure.slope" })).unwrap();
+    assert!(s.key("Escape", "Escape", 0, false));
+    assert!(keys_of(&s, "measure.slope").is_empty());
+    let all = panels(&s);
+    assert!(!widgets(panel(&all, "keys")).iter().any(|w| w["testid"] == "keys-hint"));
+
+    // The list can be narrowed by name, group or key.
+    s.run("keys.filter", &json!({ "text": "slope" })).unwrap();
+    let all = panels(&s);
+    let rows: Vec<String> = widgets(panel(&all, "keys")).into_iter().filter(|w| w["w"] == "row").map(|w| w["label"].as_str().unwrap().to_string()).collect();
+    assert!(!rows.is_empty() && rows.iter().all(|r| r.to_lowercase().contains("slope")), "{rows:?}");
+    s.run("keys.filter", &json!({ "text": "Ctrl+K" })).unwrap();
+    let all = panels(&s);
+    assert!(widgets(panel(&all, "keys")).iter().any(|w| w["w"] == "row" && w["label"] == "Open the command list"));
+}
+
+#[test]
+fn the_settings_panel_keeps_layouts_and_the_point_budget() {
+    let mut s = session();
+    let all = panels(&s);
+    send(&mut s, &find(&all, "settings", "Save the layout as"), json!("Survey")).unwrap();
+    let all = panels(&s);
+    find(&all, "settings", "Use the Survey layout");
+    find(&all, "settings", "Delete the Survey layout");
+    send(&mut s, &find(&all, "settings", "Point budget"), json!(3_000_000)).unwrap();
+    assert_eq!(s.budget, 3_000_000);
+    let glide = find(&all, "settings", "Glide between views");
+    assert_eq!(glide["on"], false, "the test session jumps");
+    s.run(glide["run"]["id"].as_str().unwrap(), &glide["run"]["args"]).unwrap();
+    let view: Value = serde_json::from_str(&s.snapshot("view")).unwrap();
+    assert_eq!(view["motion"], true);
 }

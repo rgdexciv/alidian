@@ -46,9 +46,9 @@ test("the view bar turns the view and shows where it is", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Look from the top" })).toHaveAttribute("aria-pressed", "false");
   expect(await picture(page)).not.toBe(top);
 
-  await page.getByRole("button", { name: "Perspective or flat view" }).click();
+  await page.getByRole("switch", { name: "Flat projection" }).click();
   expect((await topic<{ ortho: boolean }>(page, "view")).ortho).toBe(true);
-  await page.getByRole("button", { name: "Show or hide the ground grid" }).click();
+  await page.getByRole("switch", { name: "Ground grid" }).click();
   expect((await topic<{ grid: boolean }>(page, "view")).grid).toBe(false);
   expect(errors).toEqual([]);
 });
@@ -76,7 +76,7 @@ test("dragging turns the view and the wheel zooms", async ({ page }) => {
 
 test("four views each show the cloud from their own side", async ({ page }) => {
   await hills(page);
-  await page.getByRole("button", { name: "4 views" }).click();
+  await page.getByRole("button", { name: "Four views" }).click();
   await still(page);
   expect((await topic<{ split: number }>(page, "view")).split).toBe(4);
   for (const [x, y] of [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5]]) {
