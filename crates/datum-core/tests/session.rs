@@ -142,6 +142,8 @@ fn a_failed_node_can_be_asked_for_again() {
     session.update(1.5, 900.0);
     assert!(session.node_wanted().contains(&(scene, 0)));
     session.node_failed(scene, 0);
+    // After a short wait it is tried again.
+    session.advance(1_100.0);
     session.update(1.5, 900.0);
     assert!(session.node_wanted().contains(&(scene, 0)));
 }
@@ -323,4 +325,85 @@ fn an_empty_cloud_opens_and_asks_for_nothing() {
     assert!(session.draw_keys().is_empty());
     assert!(session.camera.view().is_finite());
     let _ = (scene, NONE, Octree::clone);
+}
+
+/// Keep answering requests for any of several scenes until nothing more is wanted.
+fn settle_all(session: &mut Session, scenes: &[(u32, &Built)]) {
+    for _ in 0..10_000 {
+        session.update(1.5, 900.0);
+        let wanted = session.node_wanted();
+        if wanted.is_empty() {
+            break;
+        }
+        for (s, node) in wanted {
+            let b = scenes.iter().find(|(id, _)| *id == s).unwrap().1;
+            session.node_load(s, node, b.chunks[node as usize].clone());
+        }
+    }
+}
+
+fn drawn_scenes(session: &Session) -> std::collections::BTreeSet<u32> {
+    session.viewports()[0].draw.iter().map(|&key| key >> 24).collect()
+}
+
+#[test]
+fn scenes_drawn_together_share_the_budget_and_each_shows_at_least_its_root() {
+    let mut session = Session::new();
+    session.budget = 60_000;
+    let frames: Vec<Built> = (0..30).map(|k| built(8_000, [k as f64 * 3.0, 0.0, 0.0], 50 + k)).collect();
+    let ids: Vec<u32> = frames.iter().enumerate().map(|(k, b)| session.scene_open(&format!("frame {k}"), b.tree.clone())).collect();
+    let pairs: Vec<(u32, &Built)> = ids.iter().copied().zip(frames.iter()).collect();
+    settle_all(&mut session, &pairs);
+    assert_eq!(drawn_scenes(&session).len(), 30, "no frame is left out of the picture");
+
+    // Two dense clouds side by side: the budget goes to both, not all to the first.
+    let mut session = Session::new();
+    session.budget = 20_000;
+    let (a, b) = (built(60_000, [0.0, 0.0, 0.0], 1), built(60_000, [0.0, 70.0, 0.0], 2));
+    let (ia, ib) = (session.scene_open("a", a.tree.clone()), session.scene_open("b", b.tree.clone()));
+    settle_all(&mut session, &[(ia, &a), (ib, &b)]);
+    let count = |id: u32| -> u64 {
+        session.viewports()[0].draw.iter().filter(|&&key| key >> 24 == id).map(|&key| u64::from(if id == ia { &a } else { &b }.tree.nodes[(key & 0xFF_FFFF) as usize].count)).sum()
+    };
+    let (ca, cb) = (count(ia), count(ib));
+    assert!(ca > 4_000 && cb > 4_000, "both clouds get a fair part: {ca} and {cb}");
+    assert!(ca + cb <= 20_000 + a.tree.nodes[0].count as u64 + b.tree.nodes[0].count as u64);
+}
+
+#[test]
+fn a_node_that_fails_waits_before_it_is_asked_for_again_and_is_reported_once() {
+    let mut session = Session::new();
+    let b = built(50_000, [0.0; 3], 9);
+    let scene = session.scene_open("hills", b.tree.clone());
+    session.update(1.5, 900.0);
+    let first = session.node_wanted();
+    let (s, node) = first[0];
+    session.node_failed(s, node);
+    let message = |session: &Session| -> String {
+        let status: serde_json::Value = serde_json::from_str(&session.snapshot("status")).unwrap();
+        status["message"].as_str().unwrap_or("").to_string()
+    };
+    assert!(message(&session).contains("could not be read"), "{}", message(&session));
+    for _ in 0..5 {
+        session.advance(100.0);
+        session.update(1.5, 900.0);
+        assert!(!session.node_wanted().contains(&(s, node)), "not asked for again straight away");
+    }
+    session.say("");
+    session.node_failed(s, first[1].1);
+    assert_eq!(message(&session), "", "said once for the scene, not for every part");
+    session.advance(2_000.0);
+    let mut asked = false;
+    for _ in 0..20 {
+        session.update(1.5, 900.0);
+        let wanted = session.node_wanted();
+        asked |= wanted.contains(&(s, node));
+        for (sc, n) in wanted {
+            if (sc, n) != (s, node) {
+                session.node_load(sc, n, b.chunks[n as usize].clone());
+            }
+        }
+    }
+    assert!(asked, "after a while it is tried again");
+    let _ = scene;
 }

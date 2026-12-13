@@ -37,6 +37,8 @@ pub struct Recording {
     pub open: BTreeMap<usize, u32>,
     /// Frames asked for and not here yet.
     pub asked: BTreeSet<usize>,
+    /// Frames that could not be read: how often, and when to try again.
+    failures: BTreeMap<usize, (u32, f64)>,
 }
 
 impl Recording {
@@ -83,6 +85,7 @@ impl Session {
             follow,
             open: BTreeMap::new(),
             asked: BTreeSet::new(),
+            failures: BTreeMap::new(),
         });
         self.dock.show("frames");
         self.touch_all(&["frames", "layout"]);
@@ -101,10 +104,12 @@ impl Session {
     /// Frames to read now. Each must be answered with `frame_ready` or
     /// `frame_failed`.
     pub fn frames_wanted(&mut self) -> Vec<u32> {
+        let now = self.clock_ms;
         let Some(rec) = self.recording.as_mut() else {
             return Vec::new();
         };
-        let wanted: Vec<usize> = rec.window().chain(rec.ahead()).filter(|i| !rec.open.contains_key(i) && !rec.asked.contains(i)).collect();
+        let waiting = |i: &usize| rec.failures.get(i).is_some_and(|f| f.1 > now);
+        let wanted: Vec<usize> = rec.window().chain(rec.ahead()).filter(|i| !rec.open.contains_key(i) && !rec.asked.contains(i) && !waiting(i)).collect();
         rec.asked.extend(wanted.iter().copied());
         wanted.into_iter().map(|i| i as u32).collect()
     }
@@ -115,6 +120,7 @@ impl Session {
             return u32::MAX;
         };
         rec.asked.remove(&index);
+        rec.failures.remove(&index);
         if index >= rec.len() || rec.open.contains_key(&index) {
             return u32::MAX;
         }
@@ -132,8 +138,12 @@ impl Session {
 
     /// A frame could not be read.
     pub fn frame_failed(&mut self, index: usize) {
+        let now = self.clock_ms;
         if let Some(rec) = self.recording.as_mut() {
             rec.asked.remove(&index);
+            let entry = rec.failures.entry(index).or_insert((0, 0.0));
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = now + (1000.0 * 2f64.powi(entry.0.min(16) as i32 - 1)).min(60_000.0);
             rec.playing = false;
             self.say(&format!("Frame {} could not be read.", index + 1));
             self.touch("frames");

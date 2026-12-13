@@ -387,8 +387,15 @@ impl Engine {
     }
 
     /// Take up settings saved on an earlier visit.
-    pub fn settings_load(&mut self, json: &str) {
-        self.session.apply_settings(Settings::from_json(json));
+    /// Take up saved settings. Returns the names of any that could not be
+    /// read and were set back; the page keeps the old text when there are.
+    pub fn settings_load(&mut self, json: &str) -> Vec<String> {
+        let (settings, reset) = Settings::from_json_checked(json);
+        self.session.apply_settings(settings);
+        if !reset.is_empty() {
+            self.session.say(&format!("Some saved settings could not be read and were set back: {}. The old ones are kept as a backup in this browser.", reset.join(", ")));
+        }
+        reset
     }
 
     // --- files being read -----------------------------------------------------

@@ -134,3 +134,16 @@ fn a_frame_that_cannot_be_read_stops_playing_and_says_so() {
     let status: Value = serde_json::from_str(&s.snapshot("status")).unwrap();
     assert!(status["message"].as_str().unwrap().contains("Frame 2"), "{status}");
 }
+
+#[test]
+fn a_frame_that_fails_waits_before_it_is_asked_for_again() {
+    let mut s = Session::new();
+    record(&mut s, 3, true);
+    let wanted = s.frames_wanted();
+    s.frame_failed(wanted[0] as usize);
+    assert!(s.frames_wanted().is_empty(), "not straight away");
+    s.advance(400.0);
+    assert!(s.frames_wanted().is_empty());
+    s.advance(1_500.0);
+    assert_eq!(s.frames_wanted(), wanted, "then once more");
+}

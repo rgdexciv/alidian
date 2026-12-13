@@ -339,7 +339,8 @@ fn damaged_or_hostile_settings_fall_back_to_safe_values() {
     assert!(odd.min_px >= 0.0);
     assert!(!odd.round_points);
     let wrong_types = Settings::from_json(r#"{"point_px": "huge", "budget": 300000}"#);
-    assert_eq!(wrong_types, defaults, "one wrong field does not leave half a settings object");
+    assert_eq!(wrong_types.point_px, defaults.point_px, "a field of the wrong type is set back on its own");
+    assert_eq!(wrong_types.budget, 300_000, "and costs none of the others");
     // A saved key that now clashes with another command is dropped, not obeyed.
     let clash = Settings::from_json(r#"{"keymap": {"overrides": {"view.fit": ["Ctrl+K", "Home"], "no.such": ["Q"]}}}"#);
     assert_eq!(clash.keymap.resolve("Ctrl+K"), Some("palette.open"));
@@ -401,4 +402,27 @@ fn keys_pressed_before_the_search_box_has_focus_still_go_into_the_search() {
     assert_eq!(snap(&session, "palette")["open"], true);
     assert!(session.key("k", "KeyK", CTRL, false), "the chord that opened the list still closes it");
     assert_eq!(snap(&session, "palette")["open"], false);
+}
+
+#[test]
+fn a_saved_setting_that_cannot_be_read_resets_only_itself() {
+    use datum_core::settings::Settings;
+    let mut kept = Settings::default();
+    kept.point_px = 5.0;
+    kept.units.feet = true;
+    kept.theme = "light".into();
+    let mut saved: Value = serde_json::from_str(&kept.to_json()).unwrap();
+    assert_eq!(saved["version"], 1, "settings say which version wrote them");
+    saved["keymap"] = json!("not a keymap");
+    saved["budget"] = json!({ "nested": true });
+    saved["from_a_later_version"] = json!([1, 2, 3]);
+    let (back, reset) = Settings::from_json_checked(&saved.to_string());
+    assert_eq!((back.point_px, back.units.feet, back.theme.as_str()), (5.0, true, "light"), "the good ones are kept");
+    assert_eq!(back.keymap, Settings::default().keymap);
+    assert_eq!(back.budget, Settings::default().budget);
+    let mut reset = reset;
+    reset.sort();
+    assert_eq!(reset, ["budget", "keymap"], "and the bad ones are named");
+    assert_eq!(Settings::from_json_checked("not json at all").1, ["everything"]);
+    assert!(Settings::from_json_checked("").1.is_empty(), "nothing saved yet is no problem");
 }

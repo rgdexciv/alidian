@@ -129,6 +129,9 @@ impl Session {
 
     /// Let `dt_ms` milliseconds pass.
     pub fn advance(&mut self, dt_ms: f32) {
+        if dt_ms.is_finite() && dt_ms > 0.0 {
+            self.clock_ms += f64::from(dt_ms);
+        }
         self.frames_advance(dt_ms);
         let Some(glide) = self.glide.as_mut() else {
             return;

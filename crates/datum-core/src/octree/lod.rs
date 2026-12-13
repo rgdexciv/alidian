@@ -111,3 +111,83 @@ pub fn select(tree: &Octree, view: &LodView, budget: u64, min_px: f32, out: &mut
         }
     }
 }
+
+/// A node of one of several trees, waiting to be considered.
+struct Shared {
+    pixels: f32,
+    tree: u32,
+    node: u32,
+}
+
+impl PartialEq for Shared {
+    fn eq(&self, other: &Shared) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Shared {}
+
+impl PartialOrd for Shared {
+    fn partial_cmp(&self, other: &Shared) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Shared {
+    fn cmp(&self, other: &Shared) -> Ordering {
+        self.pixels.total_cmp(&other.pixels).then(other.tree.cmp(&self.tree)).then(other.node.cmp(&self.node))
+    }
+}
+
+/// Like `select`, for several trees drawn together: one budget shared by
+/// all of them, the most prominent nodes first whichever tree they belong
+/// to, and every tree's root in view always, so no tree drops out of the
+/// picture. A node too big for what is left is passed over and smaller
+/// ones still considered. `out[i]` receives the nodes of `trees[i]`, each
+/// parent before its children.
+pub fn select_many(trees: &[(&Octree, &LodView)], budget: u64, min_px: f32, out: &mut [Vec<u32>]) {
+    for o in out.iter_mut() {
+        o.clear();
+    }
+    let frustums: Vec<Frustum> = trees.iter().map(|(_, view)| Frustum::new(&view.view_proj)).collect();
+    let mut heap = BinaryHeap::new();
+    let mut used = 0u64;
+    let take = |t: usize, node: u32, used: &mut u64, heap: &mut BinaryHeap<Shared>, out: &mut [Vec<u32>]| {
+        let (tree, view) = trees[t];
+        let Some(n) = tree.nodes.get(node as usize) else {
+            return;
+        };
+        *used += u64::from(n.count);
+        if let Some(list) = out.get_mut(t) {
+            list.push(node);
+        }
+        for &child in &n.children {
+            let Some(c) = tree.nodes.get(child as usize).filter(|_| child != NONE) else {
+                continue;
+            };
+            if !frustums[t].touches_cube(c.min, c.size) {
+                continue;
+            }
+            let pixels = view.pixels(c.min, c.size);
+            if pixels >= min_px {
+                heap.push(Shared { pixels, tree: t as u32, node: child });
+            }
+        }
+    };
+    for (t, (tree, _)) in trees.iter().enumerate() {
+        if let Some(root) = tree.nodes.first() {
+            if frustums[t].touches_cube(root.min, root.size) {
+                take(t, 0, &mut used, &mut heap, out);
+            }
+        }
+    }
+    while let Some(Shared { tree: t, node, .. }) = heap.pop() {
+        let Some(n) = trees[t as usize].0.nodes.get(node as usize) else {
+            continue;
+        };
+        if used + u64::from(n.count) > budget {
+            continue;
+        }
+        take(t as usize, node, &mut used, &mut heap, out);
+    }
+}

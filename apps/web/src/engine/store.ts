@@ -57,7 +57,8 @@ export function attach(engine: Engine, openFiles: Store["openFiles"], exportScen
   seen.clear();
   try {
     const saved = window.localStorage.getItem(SETTINGS_KEY);
-    if (saved) engine.settings_load(saved);
+    // Settings that could not all be read are kept aside before anything overwrites them.
+    if (saved && engine.settings_load(saved).length > 0) window.localStorage.setItem(`${SETTINGS_KEY}-backup`, saved);
   } catch {
     // Storage can be blocked; the defaults are fine.
   }

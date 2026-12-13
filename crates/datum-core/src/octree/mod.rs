@@ -15,7 +15,7 @@ use crate::cloud::Attrs;
 pub use bucket::{build_out_of_core, node_key, plan_buckets, Bucket, OutOfCore, Plan, Slot, Upper, BUCKET_LIMIT, CELL_HARD_LIMIT, COUNT_LEVELS, OUT_OF_CORE_ABOVE};
 pub use build::{build, BuildOpts, Built};
 pub use store::{Blob, ChunkStore, LogStore, MemStore};
-pub use lod::{select, LodView};
+pub use lod::{select, select_many, LodView};
 
 /// Marks a missing child.
 pub const NONE: u32 = u32::MAX;

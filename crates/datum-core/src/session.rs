@@ -153,6 +153,12 @@ pub struct Session {
     drawn_points: u64,
     /// In view, not loaded, not on their way; most important first.
     candidates: Vec<(u32, u32)>,
+    /// Milliseconds the session has run, from `advance`.
+    pub(crate) clock_ms: f64,
+    /// Parts that could not be read: how often, and when to try again.
+    failed: HashMap<u32, (u32, f64)>,
+    /// Scenes a failed part has been reported for.
+    failed_said: HashSet<u32>,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -225,6 +231,9 @@ impl Session {
             draw: Vec::new(),
             drawn_points: 0,
             candidates: Vec::new(),
+            clock_ms: 0.0,
+            failed: HashMap::new(),
+            failed_said: HashSet::new(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }
@@ -263,6 +272,8 @@ impl Session {
             self.evictions.push(key_of(id, node));
         }
         self.uploads.retain(|&key| split_key(key).0 != id);
+        self.failed.retain(|&key, _| split_key(key).0 != id);
+        self.failed_said.remove(&id);
         if self.scenes.iter().all(Option::is_none) {
             self.origin = None;
         }
@@ -329,20 +340,38 @@ impl Session {
             port.rect = *rect;
             port.draw.clear();
             port.sizes.clear();
-            let mut left = share;
+            // One budget for all scenes in this view, shared by how prominent
+            // their parts are, so a scene opened later is not starved.
+            let views: Vec<Option<LodView>> = self
+                .scenes
+                .iter()
+                .map(|slot| {
+                    slot.as_ref().map(|scene| {
+                        // The camera as this scene's own coordinates see it.
+                        let mut local = camera.clone();
+                        local.target -= Vec3::from(scene.shift);
+                        LodView::new(&local, rect[2] / rect[3].max(1.0), rect[3])
+                    })
+                })
+                .collect();
+            let present: Vec<usize> = (0..self.scenes.len()).filter(|&id| self.scenes[id].is_some() && views[id].is_some()).collect();
+            let mut picked: Vec<Vec<u32>> = present.iter().map(|&id| self.scenes[id].as_mut().map(|s| std::mem::take(&mut s.selected)).unwrap_or_default()).collect();
+            {
+                let pairs: Vec<(&Octree, &LodView)> = present.iter().filter_map(|&id| Some((&self.scenes[id].as_ref()?.tree, views[id].as_ref()?))).collect();
+                octree::select_many(&pairs, share, self.min_px, &mut picked);
+            }
+            for (&id, list) in present.iter().zip(picked) {
+                if let Some(scene) = self.scenes[id].as_mut() {
+                    scene.selected = list;
+                }
+            }
             for (id, slot) in self.scenes.iter_mut().enumerate() {
                 let Some(scene) = slot else {
                     continue;
                 };
-                // The camera as this scene's own coordinates see it.
-                let mut local = camera.clone();
-                local.target -= Vec3::from(scene.shift);
-                let view = LodView::new(&local, rect[2] / rect[3].max(1.0), rect[3]);
-                octree::select(&scene.tree, &view, left, self.min_px, &mut scene.selected);
                 let first = port.draw.len();
                 for &node in &scene.selected {
                     let count = u64::from(scene.tree.nodes[node as usize].count);
-                    left = left.saturating_sub(count);
                     match scene.loaded.get_mut(&node) {
                         Some(loaded) => {
                             loaded.last_used = self.frame;
@@ -354,7 +383,9 @@ impl Session {
                             }
                         }
                         None if !scene.pending.contains(&node) => {
-                            if asked.insert((id as u32, node)) {
+                            // A part that failed waits before it is asked for again.
+                            let waiting = self.failed.get(&key_of(id as u32, node)).is_some_and(|f| f.1 > self.clock_ms);
+                            if !waiting && asked.insert((id as u32, node)) {
                                 self.candidates.push((id as u32, node));
                             }
                         }
@@ -588,6 +619,7 @@ impl Session {
             return;
         };
         s.pending.remove(&node);
+        self.failed.remove(&key_of(scene, node));
         let Some(meta) = s.tree.nodes.get(node as usize) else {
             return;
         };
@@ -608,8 +640,17 @@ impl Session {
 
     /// A node could not be fetched; it may be asked for again.
     pub fn node_failed(&mut self, scene: u32, node: u32) {
-        if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
-            s.pending.remove(&node);
+        let Some(Some(s)) = self.scenes.get_mut(scene as usize) else {
+            return;
+        };
+        s.pending.remove(&node);
+        let name = s.name.clone();
+        // Try again after a second, then two, four, ... up to a minute.
+        let entry = self.failed.entry(key_of(scene, node)).or_insert((0, 0.0));
+        entry.0 = entry.0.saturating_add(1);
+        entry.1 = self.clock_ms + (1000.0 * 2f64.powi(entry.0.min(16) as i32 - 1)).min(60_000.0);
+        if self.failed_said.insert(scene) {
+            self.say(&format!("Part of {name} could not be read. It will be tried again shortly."));
         }
     }
 

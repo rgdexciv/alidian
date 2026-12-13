@@ -16,6 +16,9 @@ pub const EDL_RANGE: (f32, f32) = (0.0, 3.0);
 /// Ramps a user may keep.
 pub const MAX_RAMPS: usize = 64;
 pub const THEMES: [&str; 2] = ["dark", "light"];
+/// The version settings are written as. Older and newer ones are read as
+/// far as their fields go.
+pub const SETTINGS_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,14 +83,50 @@ fn clamp_or(value: f32, range: (f32, f32), fallback: f32) -> f32 {
 }
 
 impl Settings {
-    /// Settings read back from storage. Text that is not valid settings gives
-    /// the defaults; values out of range are pulled back into range.
+    /// Settings read back from storage; values out of range are pulled back
+    /// into range. See `from_json_checked`.
     pub fn from_json(text: &str) -> Settings {
-        serde_json::from_str::<Settings>(text).unwrap_or_default().sanitized()
+        Self::from_json_checked(text).0
+    }
+
+    /// Settings read back from storage field by field: a field that cannot
+    /// be read is set back to its default on its own, and named in the list
+    /// returned, so one bad field never costs the rest. Fields this version
+    /// does not know are left out.
+    pub fn from_json_checked(text: &str) -> (Settings, Vec<String>) {
+        if text.trim().is_empty() {
+            return (Settings::default(), Vec::new());
+        }
+        let Ok(serde_json::Value::Object(saved)) = serde_json::from_str::<serde_json::Value>(text) else {
+            return (Settings::default(), vec!["everything".into()]);
+        };
+        let Ok(serde_json::Value::Object(mut merged)) = serde_json::to_value(Settings::default()) else {
+            return (Settings::default(), vec!["everything".into()]);
+        };
+        let mut reset = Vec::new();
+        for (key, value) in saved {
+            if !merged.contains_key(&key) {
+                continue;
+            }
+            let mut trial = merged.clone();
+            trial.insert(key.clone(), value.clone());
+            if serde_json::from_value::<Settings>(serde_json::Value::Object(trial)).is_ok() {
+                merged.insert(key, value);
+            } else {
+                reset.push(key);
+            }
+        }
+        (serde_json::from_value::<Settings>(serde_json::Value::Object(merged)).unwrap_or_default().sanitized(), reset)
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::Object(mut fields)) => {
+                fields.insert("version".into(), SETTINGS_VERSION.into());
+                serde_json::Value::Object(fields).to_string()
+            }
+            _ => "{}".to_string(),
+        }
     }
 
     pub fn sanitized(self) -> Settings {
