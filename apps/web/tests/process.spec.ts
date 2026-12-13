@@ -34,3 +34,17 @@ test("denoising runs in the worker and noise can be hidden", async ({ page }) =>
   await run(page, "view.hide_noise", { on: false });
   expect(errors).toEqual([]);
 });
+
+test("classifying a cloud gives it ground and vegetation classes", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await hillsFromAbove(page);
+  await run(page, "analysis.run", { job: { kind: "classify" } });
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 90_000 }).toBe(1);
+  const result = (await topic<Analysis>(page, "analysis")).results[0];
+  expect(result.failed).toBe(false);
+  expect(result.message).toMatch(/^Classified: \d+ ground/);
+  // The class colours are there to show it.
+  await run(page, "color.mode", { mode: "class" });
+  expect(errors).toEqual([]);
+});

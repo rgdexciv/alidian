@@ -10,6 +10,7 @@ pub use grid::{Grid, GridStats};
 pub use near::Near;
 
 use crate::cloud::Points;
+use glam::DVec3;
 use crate::octree::Octree;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -133,6 +134,56 @@ impl Cloud for MemoryCloud<'_> {
     }
 }
 
+/// Analyses that look at neighbours work a tile of the plan at a time, this wide in metres.
+pub(crate) const TILE: f64 = 25.0;
+
+/// The points of one tile and its margin: where each is, and which are the tile's own.
+pub(crate) struct Tile {
+    pub world: Vec<DVec3>,
+    /// Part and place of each point.
+    pub at: Vec<(u32, u32)>,
+    /// Whether the point is the tile's own, not its margin's.
+    pub own: Vec<bool>,
+    pub class: Vec<u8>,
+}
+
+/// The points of a tile of the plan (`lo`..`hi`) and of a margin round it.
+pub(crate) fn gather(cloud: &dyn Cloud, lo: [f64; 2], hi: [f64; 2], margin: f64) -> Tile {
+    let (glo, ghi) = ([lo[0] - margin, lo[1] - margin, f64::MIN], [hi[0] + margin, hi[1] + margin, f64::MAX]);
+    let mut t = Tile { world: Vec::new(), at: Vec::new(), own: Vec::new(), class: Vec::new() };
+    cloud.each_in(glo, ghi, &mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if w[0] < glo[0] || w[1] < glo[1] || w[0] >= ghi[0] || w[1] >= ghi[1] || !w.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            t.world.push(DVec3::from(*w));
+            t.at.push((c.node, i as u32));
+            t.own.push(w[0] >= lo[0] && w[1] >= lo[1] && w[0] < hi[0] && w[1] < hi[1]);
+            t.class.push(c.class.get(i).copied().unwrap_or(0));
+        }
+        true
+    });
+    t
+}
+
+/// The tiles covering a box in plan: each tile's lowest and highest corner;
+/// the last row and column reach past the far edge, so every point is some
+/// tile's own.
+pub(crate) fn tiles(lo: [f64; 3], hi: [f64; 3]) -> Vec<([f64; 2], [f64; 2])> {
+    let cols = (((hi[0] - lo[0]) / TILE).ceil() as usize).clamp(1, 4096);
+    let rows = (((hi[1] - lo[1]) / TILE).ceil() as usize).clamp(1, 4096);
+    let mut out = Vec::with_capacity(cols * rows);
+    for r in 0..rows {
+        for c in 0..cols {
+            let (x0, y0) = (lo[0] + c as f64 * TILE, lo[1] + r as f64 * TILE);
+            let x1 = if c + 1 == cols { hi[0] + 1.0 } else { x0 + TILE };
+            let y1 = if r + 1 == rows { hi[1] + 1.0 } else { y0 + TILE };
+            out.push(([x0, y0], [x1, y1]));
+        }
+    }
+    out
+}
+
 /// An analysis to run over a whole cloud, with its settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -153,6 +204,30 @@ pub enum Job {
     },
     /// Put back the points a change the worker keeps under `id` replaced.
     Undo { id: u32 },
+    /// Ground by a progressive morphological filter, then vegetation by
+    /// height above it and buildings by their flat shapes.
+    Classify {
+        /// The ground grid's cell, in metres.
+        #[serde(default = "one")]
+        cell: f64,
+        /// How steep the ground may be, as rise over run.
+        #[serde(default = "three_tenths")]
+        slope: f64,
+        /// The widest window the filter opens with, in metres (wider than the largest building).
+        #[serde(default = "thirty_three")]
+        window: f64,
+        /// Points this close above the ground are ground, in metres.
+        #[serde(default = "three_tenths")]
+        tolerance: f64,
+    },
+}
+
+fn three_tenths() -> f64 {
+    0.3
+}
+
+fn thirty_three() -> f64 {
+    33.0
 }
 
 fn eight() -> usize {
@@ -173,6 +248,7 @@ impl Job {
             Job::Summary => "Points by class",
             Job::Denoise { .. } => "Denoise",
             Job::Undo { .. } => "Undo",
+            Job::Classify { .. } => "Classify",
         }
     }
 }
@@ -239,6 +315,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Summary => Ok(summary(cloud, progress)),
         Job::Denoise { k, sigma, radius } => denoise::denoise(cloud, *k, *sigma, *radius, progress),
         Job::Undo { .. } => Err("Undoing a change is done by the cloud's worker, which keeps it.".into()),
+        Job::Classify { cell, slope, window, tolerance } => classify::classify(cloud, *cell, *slope, *window, *tolerance, progress),
     }
 }
 
@@ -258,4 +335,5 @@ fn summary(cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Outcome {
     Outcome { message: format!("{seen} points in {} classes.", counts.len()), tables: vec![Table { title: "Points by class".into(), columns: vec!["Class".into(), "Points".into(), "Share".into()], rows }], ..Outcome::default() }
 }
 
+pub mod classify;
 pub mod denoise;

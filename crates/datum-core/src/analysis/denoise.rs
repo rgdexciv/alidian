@@ -4,41 +4,11 @@
 //! far past the cloud's usual one, or with fewer than two neighbours within
 //! the radius, become low noise (class 7).
 
-use super::{Cloud, Near, Outcome};
-use glam::DVec3;
+use super::{gather, Cloud, Near, Outcome, Tile};
 
-/// Tiles are this wide in plan, in metres.
-const TILE: f64 = 25.0;
+use super::TILE;
 /// The usual mean distance is measured on at most this many tiles.
 const SAMPLE_TILES: usize = 16;
-
-/// The points of one tile and its margin: where each is, and which are the tile's own.
-struct Tile {
-    world: Vec<DVec3>,
-    /// Part and place of each point.
-    at: Vec<(u32, u32)>,
-    /// Whether the point is the tile's own, not its margin's.
-    own: Vec<bool>,
-    class: Vec<u8>,
-}
-
-fn gather(cloud: &dyn Cloud, lo: [f64; 2], hi: [f64; 2], margin: f64) -> Tile {
-    let (glo, ghi) = ([lo[0] - margin, lo[1] - margin, f64::MIN], [hi[0] + margin, hi[1] + margin, f64::MAX]);
-    let mut t = Tile { world: Vec::new(), at: Vec::new(), own: Vec::new(), class: Vec::new() };
-    cloud.each_in(glo, ghi, &mut |c| {
-        for (i, w) in c.world.iter().enumerate() {
-            if w[0] < glo[0] || w[1] < glo[1] || w[0] >= ghi[0] || w[1] >= ghi[1] || !w.iter().all(|v| v.is_finite()) {
-                continue;
-            }
-            t.world.push(DVec3::from(*w));
-            t.at.push((c.node, i as u32));
-            t.own.push(w[0] >= lo[0] && w[1] >= lo[1] && w[0] < hi[0] && w[1] < hi[1]);
-            t.class.push(c.class.get(i).copied().unwrap_or(0));
-        }
-        true
-    });
-    t
-}
 
 /// Each of a tile's own points: its mean distance to its k nearest, and how
 /// many neighbours lie within the radius.
