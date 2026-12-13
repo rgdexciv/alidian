@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Bridge, type Job } from "@/engine/bridge";
 import { Engine, loadEngine } from "@/engine/load";
+import { DropZone } from "./DropZone";
 
 declare global {
   interface Window {
@@ -14,6 +16,8 @@ export function Stage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [version, setVersion] = useState("");
   const [error, setError] = useState("");
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const bridgeRef = useRef<Bridge | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -45,6 +49,12 @@ export function Stage() {
         engine = made;
         window.__datum = made;
         setVersion(Engine.version());
+        const bridge = new Bridge(made, setJobs);
+        bridgeRef.current = bridge;
+        undo.push(() => {
+          bridge.dispose();
+          if (bridgeRef.current === bridge) bridgeRef.current = null;
+        });
 
         const fit = () => made.resize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
         fit();
@@ -82,6 +92,7 @@ export function Stage() {
 
         const tick = (time: number) => {
           made.frame(time);
+          bridge.pump();
           raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
@@ -104,6 +115,7 @@ export function Stage() {
   return (
     <main className="fixed inset-0">
       <canvas ref={canvasRef} className="block h-full w-full touch-none" data-testid="stage" />
+      <DropZone jobs={jobs} onFiles={(files) => files.forEach((file) => bridgeRef.current?.open(file))} onDismiss={(id) => bridgeRef.current?.dismiss(id)} />
       {error ? (
         <p role="alert" className="absolute inset-x-0 top-1/2 text-center text-sm text-red-300">
           {error}

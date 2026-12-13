@@ -4,6 +4,12 @@
   --stage: #0b0d10;
   --ink: #e6e9ee;
   --ink-dim: #8a93a0;
+  --panel: #14171c;
+  --line: #262b33;
+  --line-strong: #3a414c;
+  --focus: #9fb4d1;
+  --bad: #f0a3a0;
+  --warn: #e0c48a;
 }
 
 html,

@@ -27,7 +27,8 @@ struct Node {
     vao: glow::VertexArray,
     vbo: glow::Buffer,
     count: i32,
-    base: [f32; 3],
+    /// The node's corner in the coordinates the camera lives in.
+    world: [f32; 3],
 }
 
 pub(crate) struct PointPass {
@@ -57,7 +58,7 @@ impl PointPass {
         })
     }
 
-    pub fn upload(&mut self, gl: &glow::Context, key: u32, base: [f32; 3], pos: &[[f32; 3]], rgba: &[[u8; 4]], aux: &[u32]) -> Result<(), String> {
+    pub fn upload(&mut self, gl: &glow::Context, key: u32, base: [f32; 3], shift: [f32; 3], pos: &[[f32; 3]], rgba: &[[u8; 4]], aux: &[u32]) -> Result<(), String> {
         self.evict(gl, key);
         if pos.is_empty() {
             return Ok(());
@@ -84,7 +85,8 @@ impl PointPass {
             gl.vertex_attrib_pointer_i32(2, 1, glow::UNSIGNED_INT, stride, 16);
             gl.bind_vertex_array(None);
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
-            self.nodes.insert(key, Node { vao, vbo, count: pos.len() as i32, base });
+            let world = [base[0] + shift[0], base[1] + shift[1], base[2] + shift[2]];
+            self.nodes.insert(key, Node { vao, vbo, count: pos.len() as i32, world });
         }
         Ok(())
     }
@@ -109,7 +111,9 @@ impl PointPass {
         self.nodes.values().map(|n| n.count as u64).sum()
     }
 
-    pub fn draw(&self, gl: &glow::Context, frame: &FrameParams) -> DrawStats {
+    /// Draw the nodes named by `keys`, in that order. Keys with nothing
+    /// uploaded are skipped.
+    pub fn draw(&self, gl: &glow::Context, frame: &FrameParams, keys: &[u32]) -> DrawStats {
         let mut stats = DrawStats::default();
         let view_proj = (frame.proj * frame.view_rot).to_cols_array();
         unsafe {
@@ -119,8 +123,8 @@ impl PointPass {
             gl.uniform_1_f32(self.u_atten.as_ref(), frame.atten.max(0.0));
             gl.uniform_1_f32(self.u_max_px.as_ref(), frame.max_px.max(1.0));
             gl.uniform_1_f32(self.u_round.as_ref(), if frame.round { 1.0 } else { 0.0 });
-            for node in self.nodes.values() {
-                let offset = Vec3::from(node.base) - frame.eye;
+            for node in keys.iter().filter_map(|key| self.nodes.get(key)) {
+                let offset = Vec3::from(node.world) - frame.eye;
                 gl.uniform_3_f32(self.u_offset.as_ref(), offset.x, offset.y, offset.z);
                 gl.bind_vertex_array(Some(node.vao));
                 gl.draw_arrays(glow::POINTS, 0, node.count);

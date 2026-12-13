@@ -57,10 +57,11 @@ impl Renderer {
     }
 
     /// Hand a node's points to the GPU, replacing any node with the same key.
-    /// `pos` is in scene space; `base` is the node's corner.
-    pub fn upload(&mut self, key: u32, base: [f32; 3], pos: &[[f32; 3]], rgba: &[[u8; 4]], aux: &[u32]) -> Result<(), String> {
+    /// `pos` and the node's corner `base` are in the scene's own coordinates;
+    /// `shift` moves the scene to where the camera lives.
+    pub fn upload(&mut self, key: u32, base: [f32; 3], shift: [f32; 3], pos: &[[f32; 3]], rgba: &[[u8; 4]], aux: &[u32]) -> Result<(), String> {
         match self.points.as_mut() {
-            Some(pass) => pass.upload(&self.gl, key, base, pos, rgba, aux),
+            Some(pass) => pass.upload(&self.gl, key, base, shift, pos, rgba, aux),
             None => Ok(()),
         }
     }
@@ -82,7 +83,8 @@ impl Renderer {
         self.points.as_ref().map_or(0, PointPass::points)
     }
 
-    pub fn draw(&mut self, frame: &FrameParams) -> DrawStats {
+    /// Clear the view and draw the nodes named by `keys`, in that order.
+    pub fn draw(&mut self, frame: &FrameParams, keys: &[u32]) -> DrawStats {
         let Some(pass) = self.points.as_ref() else {
             return DrawStats::default();
         };
@@ -94,7 +96,7 @@ impl Renderer {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
         }
-        pass.draw(gl, frame)
+        pass.draw(gl, frame, keys)
     }
 
     /// Block until the GPU has finished everything asked of it so far.

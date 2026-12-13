@@ -147,7 +147,7 @@ pub fn open(reader: Box<dyn ReadSeek>, format: Format, opts: &OpenOpts) -> Resul
 // --- shared helpers ----------------------------------------------------------
 
 /// `N` bytes at `at`, or zeros when the slice is too short.
-pub(crate) fn take<const N: usize>(b: &[u8], at: usize) -> [u8; N] {
+pub fn take<const N: usize>(b: &[u8], at: usize) -> [u8; N] {
     let mut out = [0u8; N];
     if let Some(src) = at.checked_add(N).and_then(|end| b.get(at..end)) {
         out.copy_from_slice(src);

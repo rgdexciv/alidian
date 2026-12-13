@@ -1,0 +1,327 @@
+//! The state of one open workspace: its scenes, the camera, and which nodes
+//! are held in memory. Nothing here touches the browser or the GPU; the
+//! caller asks what to fetch, hands back what arrived, and is told what to
+//! upload, evict and draw.
+
+use crate::camera::Camera;
+use crate::cloud::Points;
+use crate::octree::{self, LodView, Octree};
+use glam::Vec3;
+use std::collections::{HashMap, HashSet};
+
+/// Nodes that may be on their way from storage at once.
+pub const MAX_IN_FLIGHT: usize = 8;
+/// Points drawn per frame unless the user changes it. Measured on an Intel
+/// UHD 620: two million points hold 60 frames per second.
+pub const DEFAULT_BUDGET: u64 = 2_000_000;
+/// Memory for node data kept on the CPU side.
+pub const DEFAULT_CPU_LIMIT: usize = 256 << 20;
+/// Scenes that can be open together. Keys keep 8 bits for the scene and the
+/// last slot is the renderer's own.
+pub const MAX_SCENES: usize = 255;
+
+/// One number for a node of a scene, used as the renderer's key.
+pub fn key_of(scene: u32, node: u32) -> u32 {
+    scene << 24 | node & 0x00FF_FFFF
+}
+
+pub fn split_key(key: u32) -> (u32, u32) {
+    (key >> 24, key & 0x00FF_FFFF)
+}
+
+struct Loaded {
+    points: Points,
+    bytes: usize,
+    /// The last frame this node was drawn in.
+    last_used: u64,
+}
+
+pub struct Scene {
+    pub name: String,
+    pub tree: Octree,
+    /// Where this scene sits relative to the session's origin.
+    pub shift: [f32; 3],
+    loaded: HashMap<u32, Loaded>,
+    /// Asked for, not yet arrived.
+    pending: HashSet<u32>,
+    selected: Vec<u32>,
+}
+
+/// A loaded node as the renderer needs it.
+pub struct NodeView<'a> {
+    pub points: &'a Points,
+    /// The node's corner, in its scene's coordinates.
+    pub base: [f32; 3],
+    pub shift: [f32; 3],
+    pub bytes: usize,
+}
+
+pub struct Session {
+    pub camera: Camera,
+    /// Points to draw per frame at most.
+    pub budget: u64,
+    /// Nodes smaller than this on screen are not drawn.
+    pub min_px: f32,
+    /// World position of the session's own zero; the first scene sets it.
+    origin: Option<[f64; 3]>,
+    scenes: Vec<Option<Scene>>,
+    cpu_limit: usize,
+    cpu_bytes: usize,
+    frame: u64,
+    draw: Vec<u32>,
+    drawn_points: u64,
+    /// In view, not loaded, not on their way; most important first.
+    candidates: Vec<(u32, u32)>,
+    uploads: Vec<u32>,
+    evictions: Vec<u32>,
+}
+
+impl Default for Session {
+    fn default() -> Session {
+        Session::new()
+    }
+}
+
+impl Session {
+    pub fn new() -> Session {
+        Session {
+            camera: Camera::default(),
+            budget: DEFAULT_BUDGET,
+            min_px: 40.0,
+            origin: None,
+            scenes: Vec::new(),
+            cpu_limit: DEFAULT_CPU_LIMIT,
+            cpu_bytes: 0,
+            frame: 0,
+            draw: Vec::new(),
+            drawn_points: 0,
+            candidates: Vec::new(),
+            uploads: Vec::new(),
+            evictions: Vec::new(),
+        }
+    }
+
+    // --- scenes -------------------------------------------------------------
+
+    /// Add a scene. Returns its id, or `u32::MAX` when no more can be opened.
+    pub fn scene_open(&mut self, name: &str, tree: Octree) -> u32 {
+        let slot = match self.scenes.iter().position(Option::is_none) {
+            Some(slot) => slot,
+            None if self.scenes.len() < MAX_SCENES => {
+                self.scenes.push(None);
+                self.scenes.len() - 1
+            }
+            None => return u32::MAX,
+        };
+        let first = self.scenes.iter().all(Option::is_none);
+        let origin = *self.origin.get_or_insert(tree.origin);
+        let shift = [0, 1, 2].map(|k| (tree.origin[k] - origin[k]) as f32);
+        if first && !tree.nodes.is_empty() {
+            self.camera.fit(Vec3::from(tree.min) + Vec3::from(shift), Vec3::from(tree.max) + Vec3::from(shift));
+        }
+        self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new() });
+        slot as u32
+    }
+
+    pub fn scene_close(&mut self, id: u32) {
+        let Some(scene) = self.scenes.get_mut(id as usize).and_then(Option::take) else {
+            return;
+        };
+        for (node, loaded) in scene.loaded {
+            self.cpu_bytes = self.cpu_bytes.saturating_sub(loaded.bytes);
+            self.evictions.push(key_of(id, node));
+        }
+        self.uploads.retain(|&key| split_key(key).0 != id);
+        if self.scenes.iter().all(Option::is_none) {
+            self.origin = None;
+        }
+    }
+
+    pub fn scene(&self, id: u32) -> Option<&Scene> {
+        self.scenes.get(id as usize)?.as_ref()
+    }
+
+    pub fn scenes(&self) -> impl Iterator<Item = (u32, &Scene)> {
+        self.scenes.iter().enumerate().filter_map(|(id, s)| Some((id as u32, s.as_ref()?)))
+    }
+
+    /// World position of the session's zero.
+    pub fn origin(&self) -> [f64; 3] {
+        self.origin.unwrap_or([0.0; 3])
+    }
+
+    /// Box around every open scene that has points, in session coordinates.
+    pub fn scene_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        let mut bounds: Option<([f32; 3], [f32; 3])> = None;
+        for (_, scene) in self.scenes() {
+            if scene.tree.nodes.is_empty() {
+                continue;
+            }
+            let lo = [0, 1, 2].map(|k| scene.tree.min[k] + scene.shift[k]);
+            let hi = [0, 1, 2].map(|k| scene.tree.max[k] + scene.shift[k]);
+            bounds = Some(match bounds {
+                None => (lo, hi),
+                Some((min, max)) => ([0, 1, 2].map(|k| min[k].min(lo[k])), [0, 1, 2].map(|k| max[k].max(hi[k]))),
+            });
+        }
+        bounds
+    }
+
+    // --- per frame ----------------------------------------------------------
+
+    /// Work out what this frame draws and what is still missing. Call once
+    /// per frame, before drawing.
+    pub fn update(&mut self, aspect: f32, viewport_h: f32) {
+        self.frame += 1;
+        self.draw.clear();
+        self.candidates.clear();
+        self.drawn_points = 0;
+        let mut left = self.budget;
+        for (id, slot) in self.scenes.iter_mut().enumerate() {
+            let Some(scene) = slot else {
+                continue;
+            };
+            // The camera as this scene's own coordinates see it.
+            let mut camera = self.camera.clone();
+            camera.target -= Vec3::from(scene.shift);
+            let view = LodView::new(&camera, aspect, viewport_h);
+            octree::select(&scene.tree, &view, left, self.min_px, &mut scene.selected);
+            for &node in &scene.selected {
+                let count = u64::from(scene.tree.nodes[node as usize].count);
+                left = left.saturating_sub(count);
+                match scene.loaded.get_mut(&node) {
+                    Some(loaded) => {
+                        loaded.last_used = self.frame;
+                        self.draw.push(key_of(id as u32, node));
+                        self.drawn_points += count;
+                    }
+                    None if !scene.pending.contains(&node) => self.candidates.push((id as u32, node)),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// Renderer keys to draw this frame, parents before children.
+    pub fn draw_keys(&self) -> &[u32] {
+        &self.draw
+    }
+
+    pub fn drawn_points(&self) -> u64 {
+        self.drawn_points
+    }
+
+    // --- fetching nodes -----------------------------------------------------
+
+    fn in_flight(&self) -> usize {
+        self.scenes.iter().flatten().map(|s| s.pending.len()).sum()
+    }
+
+    /// `(scene, node)` pairs to fetch now, most important first. They count
+    /// as on their way until `node_load` or `node_failed` answers each.
+    pub fn node_wanted(&mut self) -> Vec<(u32, u32)> {
+        let room = MAX_IN_FLIGHT.saturating_sub(self.in_flight()).min(self.candidates.len());
+        let wanted: Vec<(u32, u32)> = self.candidates.drain(..room).collect();
+        for &(scene, node) in &wanted {
+            if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
+                s.pending.insert(node);
+            }
+        }
+        wanted
+    }
+
+    /// A node's points arrived. Data that does not fit the tree is dropped.
+    pub fn node_load(&mut self, scene: u32, node: u32, points: Points) {
+        let Some(Some(s)) = self.scenes.get_mut(scene as usize) else {
+            return;
+        };
+        s.pending.remove(&node);
+        let Some(meta) = s.tree.nodes.get(node as usize) else {
+            return;
+        };
+        if points.len() != meta.count as usize || points.index.len() != points.len() {
+            return;
+        }
+        let bytes = points.bytes();
+        if let Some(old) = s.loaded.insert(node, Loaded { points, bytes, last_used: self.frame }) {
+            self.cpu_bytes = self.cpu_bytes.saturating_sub(old.bytes);
+        }
+        self.cpu_bytes += bytes;
+        let key = key_of(scene, node);
+        if !self.uploads.contains(&key) {
+            self.uploads.push(key);
+        }
+        self.enforce_limit();
+    }
+
+    /// A node could not be fetched; it may be asked for again.
+    pub fn node_failed(&mut self, scene: u32, node: u32) {
+        if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
+            s.pending.remove(&node);
+        }
+    }
+
+    pub fn node(&self, key: u32) -> Option<NodeView<'_>> {
+        let (scene, node) = split_key(key);
+        let s = self.scene(scene)?;
+        let loaded = s.loaded.get(&node)?;
+        Some(NodeView { points: &loaded.points, base: s.tree.nodes.get(node as usize)?.min, shift: s.shift, bytes: loaded.bytes })
+    }
+
+    /// Every node held in memory, for uploading again after the GPU context
+    /// was lost.
+    pub fn loaded_keys(&self) -> Vec<u32> {
+        let mut keys: Vec<u32> = self.scenes().flat_map(|(id, s)| s.loaded.keys().map(move |&node| key_of(id, node))).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Nodes that arrived since the last call and need uploading.
+    pub fn take_uploads(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.uploads)
+    }
+
+    /// Nodes dropped from memory since the last call.
+    pub fn take_evictions(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.evictions)
+    }
+
+    // --- memory -------------------------------------------------------------
+
+    pub fn cpu_bytes(&self) -> usize {
+        self.cpu_bytes
+    }
+
+    pub fn set_cpu_limit(&mut self, bytes: usize) {
+        self.cpu_limit = bytes;
+        self.enforce_limit();
+    }
+
+    /// Drop nodes until memory fits: least recently drawn first, and never a
+    /// node drawn in the current frame.
+    fn enforce_limit(&mut self) {
+        if self.cpu_bytes <= self.cpu_limit {
+            return;
+        }
+        let mut idle: Vec<(u64, u32, u32, usize)> = Vec::new();
+        for (id, scene) in self.scenes.iter().enumerate() {
+            let Some(scene) = scene else {
+                continue;
+            };
+            idle.extend(scene.loaded.iter().filter(|(_, l)| l.last_used < self.frame).map(|(&node, l)| (l.last_used, id as u32, node, l.bytes)));
+        }
+        idle.sort_unstable();
+        for (_, scene, node, bytes) in idle {
+            if self.cpu_bytes <= self.cpu_limit {
+                break;
+            }
+            if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
+                s.loaded.remove(&node);
+            }
+            self.cpu_bytes = self.cpu_bytes.saturating_sub(bytes);
+            let key = key_of(scene, node);
+            self.uploads.retain(|&k| k != key);
+            self.evictions.push(key);
+        }
+    }
+}

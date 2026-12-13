@@ -11,6 +11,18 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
 MODE=--release
 if [ "$1" = "--dev" ]; then MODE=--dev; fi
 wasm-pack build crates/datum-wasm --target web $MODE --out-dir ../../apps/web/src/wasm/pkg --out-name datum_wasm --no-pack
+
+# The glue calls WebGL methods such as gl.useProgram(). A dev-mode bundler takes
+# any call shaped like x.useSomething() for a React hook and wraps the caller,
+# which leaves the import undefined inside a worker. Writing the call as
+# x["useSomething"]() is the same call, and the bundler leaves it alone.
+GLUE=apps/web/src/wasm/pkg/datum_wasm.js
+sed -i -E 's/\.(use[A-Z][A-Za-z0-9]*)\(/["\1"](/g' "$GLUE"
+if grep -qE '\.use[A-Z][A-Za-z0-9]*\(' "$GLUE"; then
+  echo "build-wasm: the glue still has hook-shaped calls" >&2
+  exit 1
+fi
+
 mkdir -p apps/web/public/wasm
 cp apps/web/src/wasm/pkg/datum_wasm_bg.wasm apps/web/public/wasm/datum_wasm_bg.wasm
 rm -f apps/web/src/wasm/pkg/.gitignore

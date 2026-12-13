@@ -6,6 +6,9 @@ export interface Stats {
   frame_ms: number;
   loaded: number;
   lost: boolean;
+  scenes: number;
+  total: number;
+  held_mb: number;
 }
 
 /** Wait until the Rust engine is up. */

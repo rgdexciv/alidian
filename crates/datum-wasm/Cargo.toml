@@ -20,7 +20,7 @@ console_error_panic_hook = "0.1.7"
 
 [dependencies.web-sys]
 version = "0.3.107"
-features = ["HtmlCanvasElement", "WebGl2RenderingContext"]
+features = ["Blob", "File", "FileReaderSync", "HtmlCanvasElement", "WebGl2RenderingContext"]
 
 # Current Rust emits bulk-memory and friends for wasm32 by default; wasm-opt
 # must be told to accept them.
