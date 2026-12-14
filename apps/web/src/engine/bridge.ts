@@ -20,6 +20,11 @@ export function photoUrl(path: string): string | null {
   return url;
 }
 
+/** Images and world files, taken as an orthophoto rather than a cloud. */
+const ORTHO = /\.(png|jpe?g|tiff?|jgw|jpgw|jpegw|pgw|pngw|tfw|wld)$/i;
+/** World files: an image comes as an orthophoto only with one of these. */
+const WORLD = /\.(jgw|jpgw|jpegw|pgw|pngw|tfw|wld)$/i;
+
 export class Bridge {
   private workers = new Map<number, Worker>();
   private reading = new Set<Worker>();
@@ -31,9 +36,29 @@ export class Bridge {
   private queue: Array<{ file: File; job?: number; columns?: string[] }> = [];
   /** Each job's file, so a text file can be read again with other columns. */
   private files = new Map<number, File>();
+  /** Orthophoto files picked, by name: the engine names the one a job needs. */
+  private images = new Map<string, File>();
   private disposed = false;
 
   constructor(private engine: Engine) {}
+
+  /**
+   * Files dropped or picked together. An orthophoto (an image with its world
+   * file, or anything picked as one) colours the open cloud; the rest open
+   * as clouds or projects.
+   */
+  openMany(files: File[], orthophoto = false) {
+    const ortho = orthophoto || files.some((file) => WORLD.test(file.name)) ? files.filter((file) => ORTHO.test(file.name)) : [];
+    if (ortho.length) void this.orthophoto(ortho);
+    for (const file of files) if (!ortho.includes(file)) this.open(file);
+  }
+
+  /** Hand an orthophoto's files to the engine: names, and the text of the small ones. */
+  private async orthophoto(files: File[]) {
+    for (const file of files) this.images.set(file.name, file);
+    const listed = await Promise.all(files.map(async (file) => ({ name: file.name, text: file.size <= 4096 ? await file.text() : undefined })));
+    this.engine.run("analysis.colour", JSON.stringify({ files: listed }));
+  }
 
   open(file: File, job?: number, columns?: string[]) {
     // A project file holds drawings and measurements, not points.
@@ -239,8 +264,11 @@ export class Bridge {
     // Analyses go to the worker that holds their cloud.
     for (const [job, scene, spec] of JSON.parse(this.engine.take_analyses()) as Array<[number, number, string]>) {
       const worker = this.workers.get(scene);
-      if (worker) worker.postMessage({ type: "analyse", job, spec } satisfies ToWorker);
-      else this.engine.analysis_failed(job, "That cloud is no longer open.");
+      const named = this.engine.analysis_image(job);
+      const image = named ? this.images.get(named) : undefined;
+      if (!worker) this.engine.analysis_failed(job, "That cloud is no longer open.");
+      else if (named && !image) this.engine.analysis_failed(job, "The orthophoto is no longer open: pick it again.");
+      else worker.postMessage({ type: "analyse", job, spec, image } satisfies ToWorker);
     }
     // Text files the engine wants read again, with the columns chosen.
     for (const [job, roles] of JSON.parse(this.engine.take_rereads()) as Array<[number, string[]]>) {

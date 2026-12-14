@@ -38,7 +38,8 @@ interface Store {
   engine: Engine | null;
   topics: Partial<Topics>;
   /** Hand files to the importer. */
-  openFiles: (files: File[]) => void;
+  /** Open files; `orthophoto` when they were picked as an orthophoto. */
+  openFiles: (files: File[], orthophoto?: boolean) => void;
   /** Write a scene's points to a file of the given kind. */
   exportScene: (scene: number, name: string, format: string) => void;
   /** Hand a recording folder to its reader: each file with its place in the folder. */

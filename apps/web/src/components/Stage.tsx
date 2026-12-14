@@ -72,7 +72,7 @@ export function Stage() {
         undo.push(() => bridge.dispose());
         attach(
           made,
-          (files) => files.forEach((file) => bridge.open(file)),
+          (files, orthophoto) => bridge.openMany(files, orthophoto),
           (scene, name, format) => bridge.export(scene, name, format),
           (files, paths) => bridge.openFolder(files, paths),
         );

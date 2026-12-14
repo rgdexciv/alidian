@@ -14,6 +14,10 @@ export class Engine {
      */
     analysis_failed(job: number, why: string): void;
     /**
+     * The image to hand the worker with an analysis (an orthophoto), by name.
+     */
+    analysis_image(job: number): string | undefined;
+    /**
      * Draw `frames` frames back to back, waiting for the GPU after each.
      * The caller times this to get the raw cost of a frame, free of vsync.
      */
@@ -258,6 +262,12 @@ export class Importer {
      */
     cache_name(): string;
     /**
+     * Colour every point from an orthophoto the page decoded (four bytes a
+     * pixel, row by row): each point takes the pixel under it, points outside
+     * keep their colour. The old colours are kept for undoing when they fit.
+     */
+    colour(spec: string, rgba: Uint8Array | number[], width: number, height: number, on_progress: Function): string;
+    /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
      * `Engine.clips_json`.
@@ -351,6 +361,12 @@ export class Sequencer {
     node(index: number, id: number): Uint8Array;
 }
 
+/**
+ * An image's width and height from its first bytes, refused when it is not
+ * PNG or JPEG or holds more than 64 megapixels.
+ */
+export function image_size(head: Uint8Array | number[]): Uint32Array;
+
 export function start(): void;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -362,6 +378,7 @@ export interface InitOutput {
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
     readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_analysis_image: (a: number, b: number) => [number, number];
     readonly engine_bench_draw: (a: number, b: number) => void;
     readonly engine_bench_fill: (a: number, b: number) => [number, number];
     readonly engine_bench_spin: (a: number, b: number) => void;
@@ -422,9 +439,11 @@ export interface InitOutput {
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];
     readonly engine_wheel: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly image_size: (a: number, b: number) => [number, number, number, number];
     readonly importer_analyse: (a: number, b: number, c: number, d: any) => [number, number, number, number];
     readonly importer_analyse_large: (a: number, b: number, c: number, d: any, e: any, f: any) => [number, number, number, number];
     readonly importer_cache_name: (a: number) => [number, number];
+    readonly importer_colour: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number, number];
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
     readonly importer_files_for: (a: number, b: number, c: number) => [number, number];

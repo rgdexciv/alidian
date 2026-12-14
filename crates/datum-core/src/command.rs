@@ -175,6 +175,8 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.run", "Run an analysis over a whole cloud", "Survey", &[], false),
     spec("analysis.register", "Register one cloud onto another", "Survey", &[], false),
     spec("analysis.apply", "Apply a result's move to its cloud", "Survey", &[], false),
+    spec("analysis.colour", "Colour a cloud from an orthophoto", "Survey", &[], false),
+    spec("analysis.undo", "Put back what a result changed", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),
     spec("georef.pick", "Pair the last Point mark with a pasted control point", "Survey", &[], false),

@@ -37,6 +37,8 @@ enum Follow {
     Onto { fixed: String },
     /// A move applying a result's.
     Apply { result: u32 },
+    /// Putting back what a result changed.
+    Undo { result: u32 },
 }
 
 /// The analyses waiting, running and done.
@@ -93,7 +95,7 @@ impl Session {
         let result = match id {
             "analysis.run" => (|| {
                 let job: Job = args.get("job").cloned().map(serde_json::from_value).transpose().map_err(|_| "There is no such analysis.".to_string())?.ok_or("This needs the \"job\" to run.")?;
-                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. }) {
+                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. } | Job::Colour { .. }) {
                     return Err(format!("{} is run from its own tool.", job.title()));
                 }
                 let scene = self.analysis_scene(args)?;
@@ -115,6 +117,33 @@ impl Session {
                 let number = self.analysis_queue(fixed, Job::Sample { voxel, most: super::register::MOST_SAMPLE })?;
                 self.analyses.follow.insert(number, Follow::Register { moving, voxel });
                 self.say(&format!("Registering {} onto {}: sampling {}.", name_of(self, moving), name_of(self, fixed), name_of(self, fixed)));
+                Ok(())
+            })(),
+            "analysis.colour" => (|| {
+                let files: Vec<(String, Option<String>)> = args
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .ok_or("Pick the orthophoto with its world file.")?
+                    .iter()
+                    .take(64)
+                    .filter_map(|f| Some((f.get("name")?.as_str()?.to_string(), f.get("text").and_then(Value::as_str).map(str::to_string))))
+                    .collect();
+                let (world, image) = super::colour::orthophoto(&files)?;
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Colour { world, image: image.clone() })?;
+                self.say(&format!("Colouring {} from {image}: working.", name_of(self, scene)));
+                Ok(())
+            })(),
+            "analysis.undo" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to undo.")?;
+                let found = self.analyses.results.iter().find(|r| u64::from(r.id) == id).cloned().ok_or("There is no such result.")?;
+                let kept = found.undo.ok_or("That result has nothing to undo.")?;
+                if self.scene(found.scene).is_none() {
+                    return Err(format!("{} is no longer open.", found.cloud));
+                }
+                let number = self.analysis_queue(found.scene, Job::Undo { id: kept })?;
+                self.analyses.follow.insert(number, Follow::Undo { result: found.id });
+                self.say(&format!("Undoing {} on {}.", found.title, found.cloud));
                 Ok(())
             })(),
             "analysis.apply" => (|| {
@@ -139,6 +168,14 @@ impl Session {
             self.touch("analysis");
         }
         Some(result)
+    }
+
+    /// The image the page hands the worker with a job (an orthophoto's), by name.
+    pub fn analysis_image(&self, job: u32) -> Option<String> {
+        match self.analyses.running.get(&job) {
+            Some((_, Job::Colour { image, .. })) => Some(image.clone()),
+            _ => None,
+        }
     }
 
     /// Analyses for the page to hand to the clouds' workers: job number,
@@ -200,6 +237,12 @@ impl Session {
                 }
             }
         }
+        // An undo, done, cannot be done again.
+        if let (Some(Follow::Undo { result }), None) = (&follow, &failure) {
+            if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == *result) {
+                r.undo = None;
+            }
+        }
         let title = spec.title();
         let failed = failure.is_some();
         let mut message = failure.as_deref().map_or_else(|| format!("{}{note}", outcome.message), |why| format!("{title} failed: {why}"));
@@ -210,6 +253,9 @@ impl Session {
         self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform, applied: false });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
+        }
+        if outcome.colours_added {
+            self.scene_attrs_add(scene, crate::cloud::Attrs::RGB);
         }
         if !outcome.changed.is_empty() {
             self.drop_parts(scene, &outcome.changed);

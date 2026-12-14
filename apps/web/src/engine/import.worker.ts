@@ -2,7 +2,7 @@
 // Reads and indexes one file, away from the view's thread. All the work is in
 // Rust; this file only carries messages.
 
-import init, { Importer, Sequencer } from "@/wasm/pkg/datum_wasm.js";
+import init, { Importer, Sequencer, image_size } from "@/wasm/pkg/datum_wasm.js";
 
 export type ToWorker =
   | { type: "open"; file: File; largeAbove: number; columns?: string[] }
@@ -10,7 +10,7 @@ export type ToWorker =
   | { type: "frame"; index: number }
   | { type: "frame-node"; index: number; id: number }
   | { type: "node"; id: number } | { type: "export"; job: number; format: string; clips: string; painted: Uint8Array }
-  | { type: "analyse"; job: number; spec: string };
+  | { type: "analyse"; job: number; spec: string; image?: File };
 export type FromWorker =
   | { type: "progress"; value: number }
   | { type: "ready"; tree: Uint8Array; points: number; warnings: string[]; format: string; note: string; layout: string }
@@ -84,6 +84,26 @@ async function moveLarge(importer: Importer, base: string, spec: string, progres
   }
 }
 
+/**
+ * Colour the cloud from an orthophoto. Rust reads the image's size from its
+ * first bytes (refusing ones too large before they are decoded); the browser
+ * decodes it; Rust colours the points.
+ */
+async function colourFrom(importer: Importer, spec: string, image: File, progress: (value: number) => void): Promise<string> {
+  const [width, height] = image_size(new Uint8Array(await image.slice(0, 1 << 18).arrayBuffer()));
+  const bitmap = await createImageBitmap(image);
+  try {
+    if (bitmap.width !== width || bitmap.height !== height) throw new Error("The image did not decode to the size it says it has.");
+    const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("This browser cannot read images in a worker.");
+    context.drawImage(bitmap, 0, 0);
+    const rgba = context.getImageData(0, 0, width, height).data;
+    return importer.colour(spec, new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength), width, height, progress);
+  } finally {
+    bitmap.close();
+  }
+}
+
 /** Bytes a finished index ends with (crates/datum-core/src/octree/store.rs). */
 const SEALED = "DATUMLOG";
 
@@ -142,7 +162,11 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
         const progress = (value: number) => send({ type: "analyse-progress", job, value });
         // A large cloud is moved into storage files of its own; Rust names them.
         const files = importer.files_for(message.spec);
-        const outcome = files ? await moveLarge(importer, files, message.spec, progress) : importer.analyse(message.spec, progress);
+        const outcome = message.image
+          ? await colourFrom(importer, message.spec, message.image, progress)
+          : files
+            ? await moveLarge(importer, files, message.spec, progress)
+            : importer.analyse(message.spec, progress);
         const tree = importer.take_moved();
         send({ type: "analysed", job, outcome, tree }, tree ? [tree.buffer] : []);
       } catch (reason) {

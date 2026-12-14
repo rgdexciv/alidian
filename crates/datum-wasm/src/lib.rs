@@ -539,6 +539,11 @@ impl Engine {
         }
     }
 
+    /// The image to hand the worker with an analysis (an orthophoto), by name.
+    pub fn analysis_image(&self, job: u32) -> Option<String> {
+        self.session.analysis_image(job)
+    }
+
     /// An analysis could not be done in its worker.
     pub fn analysis_failed(&mut self, job: u32, why: &str) {
         self.session.analysis_failed(job, why);

@@ -97,6 +97,8 @@ test("a file of a kind Datum does not read is refused with the list of kinds it 
   await ready(page);
   await pick(page, "photo.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   await expect(page.getByTestId("job").getByRole("alert")).toContainText("LAS, LAZ, PLY, PCD, E57");
+  // An image alone is not an orthophoto: it needs its world file with it.
+  await expect(page.getByTestId("job").getByRole("alert")).toContainText("world file");
 });
 
 test("a file cut short opens with a warning", async ({ page }) => {

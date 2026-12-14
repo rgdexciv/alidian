@@ -45,6 +45,20 @@ export class Engine {
         wasm.engine_analysis_failed(this.__wbg_ptr, val2, ptr0, len0);
     }
     /**
+     * The image to hand the worker with an analysis (an orthophoto), by name.
+     * @param {number} job
+     * @returns {string | undefined}
+     */
+    analysis_image(job) {
+        const ret = wasm.engine_analysis_image(this.__wbg_ptr, job);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * Draw `frames` frames back to back, waiting for the GPU after each.
      * The caller times this to get the raw cost of a frame, free of vsync.
      * @param {number} frames
@@ -923,6 +937,48 @@ export class Importer {
         }
     }
     /**
+     * Colour every point from an orthophoto the page decoded (four bytes a
+     * pixel, row by row): each point takes the pixel under it, points outside
+     * keep their colour. The old colours are kept for undoing when they fit.
+     * @param {string} spec
+     * @param {Uint8Array | number[]} rgba
+     * @param {number} width
+     * @param {number} height
+     * @param {Function} on_progress
+     * @returns {string}
+     */
+    colour(spec, rgba, width, height, on_progress) {
+        let deferred6_0;
+        let deferred6_1;
+        try {
+            const val3 = +width;
+            const val4 = +height;
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(spec, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray8ToWasm0(rgba, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.importer_colour(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, on_progress);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
+            if (ret[3]) {
+                ptr5 = 0; len5 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
+        } finally {
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+        }
+    }
+    /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
      * `Engine.clips_json`.
@@ -1231,6 +1287,24 @@ export class Sequencer {
     }
 }
 if (Symbol.dispose) Sequencer.prototype[Symbol.dispose] = Sequencer.prototype.free;
+
+/**
+ * An image's width and height from its first bytes, refused when it is not
+ * PNG or JPEG or holds more than 64 megapixels.
+ * @param {Uint8Array | number[]} head
+ * @returns {Uint32Array}
+ */
+export function image_size(head) {
+    const ptr0 = passArray8ToWasm0(head, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.image_size(ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v2;
+}
 
 export function start() {
     wasm.start();

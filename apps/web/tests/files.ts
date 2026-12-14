@@ -61,3 +61,29 @@ export function csvSlope(n: number): Buffer {
   }
   return Buffer.from(rows.join("\n"), "utf8");
 }
+
+/** A PNG image, `pixel` giving each pixel's red, green, blue and alpha (rows from the top). */
+export function pngImage(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]): Buffer {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const zlib = require("node:zlib") as typeof import("node:zlib");
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(body) >>> 0);
+    return Buffer.concat([head, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bits a channel
+  header[9] = 6; // red, green, blue and alpha
+  const rows = Buffer.alloc(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const at = y * (1 + width * 4);
+    for (let x = 0; x < width; x++) rows.set(pixel(x, y), at + 1 + x * 4);
+  }
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([signature, chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}

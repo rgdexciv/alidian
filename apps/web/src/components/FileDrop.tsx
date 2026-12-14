@@ -20,6 +20,11 @@ export function choosePackages() {
   document.querySelector<HTMLInputElement>('[data-testid="packages-input"]')?.click();
 }
 
+/** Open the file picker for an orthophoto and its world file. */
+export function chooseOrthophoto() {
+  document.querySelector<HTMLInputElement>('[data-testid="ortho-input"]')?.click();
+}
+
 export function chooseProject() {
   document.querySelector<HTMLInputElement>('[data-testid="project-input"]')?.click();
 }
@@ -159,6 +164,19 @@ export function FileDrop() {
             (texts) => useStore.getState().engine?.merge_packages(JSON.stringify(texts)),
             () => useStore.getState().engine?.say("A package could not be read."),
           );
+          e.target.value = "";
+        }}
+      />
+      <input
+        type="file"
+        accept=".png,.jpg,.jpeg,.jgw,.jpgw,.pgw,.pngw,.wld,.tif,.tiff,.tfw"
+        multiple
+        className="hidden"
+        data-testid="ortho-input"
+        onChange={(e) => {
+          // An orthophoto and its world file, to colour the open cloud.
+          const files = [...(e.target.files ?? [])];
+          if (files.length) latest.current(files, true);
           e.target.value = "";
         }}
       />

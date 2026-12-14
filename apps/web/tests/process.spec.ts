@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { lasHills } from "./files";
-import { hillsFromAbove, run, stats, topic } from "./helpers";
+import { lasHills, pngImage } from "./files";
+import { hillsFromAbove, pixel, run, stats, topic } from "./helpers";
 
 interface Analysis {
   running: Array<{ job: number }>;
@@ -79,5 +79,36 @@ test("one cloud is registered onto another and moved there", async ({ page }) =>
   const after = (await topic<Scenes>(page, "scene")).scenes.find((s) => s.id === moving.id)!;
   for (let k = 0; k < 3; k++) expect(Math.abs(after.low[k] - (moving.low[k] + shift[k]))).toBeLessThan(0.05);
   await expect.poll(async () => (await stats(page)).points, { timeout: 30_000 }).toBeGreaterThan(100_000);
+  expect(errors).toEqual([]);
+});
+
+test("a cloud is coloured from an orthophoto and its world file, and put back", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await hillsFromAbove(page);
+  // 200 by 200 pixels of half a metre over the hills' 100 m square: red to the west, blue to the east.
+  const image = pngImage(200, 200, (x) => (x < 100 ? [230, 20, 20, 255] : [20, 20, 230, 255]));
+  const world = [0.5, 0, 0, -0.5, 0.25, 99.75].join(String.fromCharCode(10));
+  await page.getByTestId("ortho-input").setInputFiles([
+    { name: "ortho.png", mimeType: "image/png", buffer: image },
+    { name: "ortho.pgw", mimeType: "text/plain", buffer: Buffer.from(world) },
+  ]);
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(1);
+  const result = (await topic<Analysis>(page, "analysis")).results[0];
+  expect(result.failed, result.message).toBe(false);
+  // Points exactly on the image's far edges (100.000 m) fall just outside it.
+  const [, coloured, outside] = result.message.match(/^Coloured (\d+) points from ortho.png; (\d+) lay outside/)!.map(Number);
+  expect(coloured + outside).toBe(120000);
+  expect(outside).toBeLessThan(50);
+  await run(page, "color.mode", { mode: "rgb" });
+  const west = async () => pixel(page, 0.3, 0.5);
+  const east = async () => pixel(page, 0.7, 0.5);
+  await expect.poll(async () => { const [r, , b] = await west(); return r > b + 60; }, { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => { const [r, , b] = await east(); return b > r + 60; }, { timeout: 30_000 }).toBe(true);
+  // Put back: the hills' own colours return.
+  await run(page, "analysis.undo", { result: result.id });
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(2);
+  expect((await topic<Analysis>(page, "analysis")).results[1].message).toMatch(/^Put back the colours of \d{6} points/);
+  await expect.poll(async () => { const [r, , b] = await east(); return r >= b; }, { timeout: 30_000 }).toBe(true);
   expect(errors).toEqual([]);
 });

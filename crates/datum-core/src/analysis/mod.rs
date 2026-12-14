@@ -224,6 +224,9 @@ pub enum Job {
     Move { transform: [f64; 16] },
     /// A move solved from control points (with scale, or a turn and shift only).
     Georef { scale: bool },
+    /// Colour each point from an orthophoto: the image the page hands the
+    /// worker, placed by its world file's six numbers.
+    Colour { world: [f64; 6], image: String },
     Classify {
         /// The ground grid's cell, in metres.
         #[serde(default = "one")]
@@ -279,6 +282,7 @@ impl Job {
             Job::Register { .. } => "Registration",
             Job::Move { .. } => "Move",
             Job::Georef { .. } => "Georeference",
+            Job::Colour { .. } => "Colour",
         }
     }
 
@@ -316,6 +320,8 @@ pub struct Outcome {
     pub transform: Option<[f64; 16]>,
     /// The cloud has classes now, where it had none.
     pub classes_added: bool,
+    /// The cloud has colours now, where it had none.
+    pub colours_added: bool,
     /// A sample of the cloud's points, for another cloud's registration.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<[f64; 3]>,
@@ -361,6 +367,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Register { fixed, voxel } => register::register(cloud, fixed, *voxel, progress),
         Job::Move { .. } => Err("Moving a cloud is done by its worker, which builds its index again.".into()),
         Job::Georef { .. } => Err("Georeferencing is solved from control points, not run over the cloud.".into()),
+        Job::Colour { .. } => Err("Colouring needs its image, which the cloud's worker is handed.".into()),
     }
 }
 
@@ -381,6 +388,7 @@ fn summary(cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Outcome {
 }
 
 pub mod classify;
+pub mod colour;
 pub mod denoise;
 pub mod georef;
 pub mod register;
