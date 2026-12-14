@@ -1,0 +1,342 @@
+//! Inspection: how far points stand from what was meant (a level, a plane
+//! typed or fitted to the points inside a polygon, a surface grid), with
+//! figures, a histogram, and the colours the Deviation mode draws them in.
+
+use super::chart::Chart;
+use super::classify::eigen_sym3;
+use super::volume::inside;
+use super::{Cloud, Grid, Outcome, Table};
+use serde::{Deserialize, Serialize};
+
+/// Bins in the histogram, each a tenth of the tolerance wide (four tolerances each side).
+const BINS: usize = 80;
+/// The narrowest tolerance taken (a tenth of a millimetre) and the widest, in metres.
+pub const LEAST_TOLERANCE: f64 = 0.0001;
+pub const MOST_TOLERANCE: f64 = 100.0;
+
+/// What deviations are measured from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reference {
+    /// A level: a point's deviation is its height above it.
+    Level { z: f64 },
+    /// A plane through `at`: a point's deviation is how far it stands on the
+    /// side its normal points to (the normal need not be of unit length).
+    Plane { at: [f64; 3], normal: [f64; 3] },
+    /// The plane fitted to the cloud's points inside a polygon (in plan);
+    /// the worker fits it and measures from the plane.
+    Fit { polygon: Vec<[f64; 2]> },
+    /// A grid the engine keeps (a result's grid): height above it; points
+    /// off the grid, or over its holes, have no deviation.
+    Grid { result: u32, grid: usize },
+}
+
+/// A reference ready to measure with.
+pub struct Ruler<'a> {
+    kind: RulerKind<'a>,
+}
+
+enum RulerKind<'a> {
+    Level(f64),
+    Plane([f64; 3], [f64; 3]),
+    Grid(&'a Grid),
+    Nothing,
+}
+
+fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    (len.is_finite() && len > 1e-12).then(|| v.map(|c| c / len))
+}
+
+impl Reference {
+    /// Measure with this reference; a grid reference reads `surface`.
+    pub fn ruler<'a>(&self, surface: Option<&'a Grid>) -> Ruler<'a> {
+        let kind = match self {
+            Reference::Level { z } if z.is_finite() => RulerKind::Level(*z),
+            Reference::Plane { at, normal } if at.iter().all(|v| v.is_finite()) => unit(*normal).map_or(RulerKind::Nothing, |n| RulerKind::Plane(*at, n)),
+            Reference::Grid { .. } => surface.map_or(RulerKind::Nothing, RulerKind::Grid),
+            _ => RulerKind::Nothing,
+        };
+        Ruler { kind }
+    }
+
+    /// A point's signed deviation; `None` where it cannot be measured.
+    pub fn distance(&self, p: [f64; 3]) -> Option<f64> {
+        self.ruler(None).distance(p)
+    }
+
+    /// The reference in words, as the message names it.
+    pub fn words(&self) -> String {
+        match self {
+            Reference::Level { z } => format!("the level {z:.3} m"),
+            Reference::Plane { at, normal } => {
+                let n = unit(*normal).unwrap_or([0.0, 0.0, 1.0]);
+                format!("the plane through ({:.3}, {:.3}, {:.3}), {:.2}° from level", at[0], at[1], at[2], tilt(n))
+            }
+            Reference::Fit { .. } => "a plane fitted inside a polygon".into(),
+            Reference::Grid { .. } => "the grid".into(),
+        }
+    }
+}
+
+impl Ruler<'_> {
+    pub fn distance(&self, p: [f64; 3]) -> Option<f64> {
+        let d = match &self.kind {
+            RulerKind::Level(z) => p[2] - z,
+            RulerKind::Plane(at, n) => (p[0] - at[0]) * n[0] + (p[1] - at[1]) * n[1] + (p[2] - at[2]) * n[2],
+            RulerKind::Grid(g) => p[2] - f64::from(g.sample(p[0], p[1])?),
+            RulerKind::Nothing => return None,
+        };
+        d.is_finite().then_some(d)
+    }
+}
+
+/// How far a plane with unit normal `n` leans from level, in degrees.
+fn tilt(n: [f64; 3]) -> f64 {
+    n[2].abs().clamp(0.0, 1.0).acos().to_degrees()
+}
+
+fn is_noise(class: Option<u8>) -> bool {
+    matches!(class, Some(7 | 18))
+}
+
+/// The direction a symmetric 3x3 matrix spreads least in: the eigenvector
+/// of its eigenvalue `l`, from the rows of `m - l I`.
+fn least_axis(m: [[f64; 3]; 3], l: f64) -> Option<[f64; 3]> {
+    let row = |i: usize| -> [f64; 3] { [0, 1, 2].map(|j| m[i][j] - if i == j { l } else { 0.0 }) };
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let (r0, r1, r2) = (row(0), row(1), row(2));
+    let norm = |v: &[f64; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    let best = [cross(r0, r1), cross(r0, r2), cross(r1, r2)].into_iter().max_by(|a, b| norm(a).total_cmp(&norm(b)))?;
+    unit(best)
+}
+
+/// A plane's normal turned to point up, or for a wall (within about six
+/// degrees of upright) east or north, whichever it faces more.
+fn orient(n: [f64; 3]) -> [f64; 3] {
+    let k = if n[2].abs() >= 0.1 {
+        2
+    } else if n[0].abs() >= n[1].abs() {
+        0
+    } else {
+        1
+    };
+    if n[k] < 0.0 {
+        n.map(|v| -v)
+    } else {
+        n
+    }
+}
+
+/// The plane fitted to a cloud's points inside a polygon (noise left out):
+/// through their middle, square to the way they spread least. Gives the
+/// plane and how many points it was fitted to.
+pub fn fit_plane(cloud: &dyn Cloud, polygon: &[[f64; 2]]) -> Result<(Reference, usize), String> {
+    if polygon.len() < 3 || polygon.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("A plane is fitted inside a polygon of three corners or more.".into());
+    }
+    let ring: Vec<[f64; 3]> = polygon.iter().map(|p| [p[0], p[1], 0.0]).collect();
+    let (mut lo, mut hi) = ([f64::MAX, f64::MAX, f64::MIN], [f64::MIN, f64::MIN, f64::MAX]);
+    for p in polygon {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    // Sums taken from the first point found, so far-off coordinates keep their precision.
+    let mut base: Option<[f64; 3]> = None;
+    let (mut n, mut s, mut ss) = (0usize, [0.0f64; 3], [[0.0f64; 3]; 3]);
+    cloud.each_in(lo, hi, &mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], &ring) {
+                continue;
+            }
+            let b = *base.get_or_insert(*w);
+            let d = [w[0] - b[0], w[1] - b[1], w[2] - b[2]];
+            n += 1;
+            for a in 0..3 {
+                s[a] += d[a];
+                for e in 0..3 {
+                    ss[a][e] += d[a] * d[e];
+                }
+            }
+        }
+        true
+    });
+    if n < 3 {
+        return Err(format!("The polygon holds {n} points of the cloud; a plane needs at least 3."));
+    }
+    let count = n as f64;
+    let mean = s.map(|v| v / count);
+    let mut cov = [[0.0f64; 3]; 3];
+    for a in 0..3 {
+        for e in 0..3 {
+            cov[a][e] = ss[a][e] / count - mean[a] * mean[e];
+        }
+    }
+    let [most, middle, least] = eigen_sym3(cov);
+    if !(most > 0.0) || middle <= most * 1e-10 {
+        return Err("The points in the polygon lie along a line: they give no plane.".into());
+    }
+    let normal = orient(least_axis(cov, least).ok_or("The points in the polygon give no plane.")?);
+    let b = base.unwrap_or_default();
+    Ok((Reference::Plane { at: [b[0] + mean[0], b[1] + mean[1], b[2] + mean[2]], normal }, n))
+}
+
+/// A length in metres to three places, or four when three would round it.
+fn metres(v: f64) -> String {
+    if ((v * 1000.0) - (v * 1000.0).round()).abs() < 1e-9 {
+        format!("{v:.3}")
+    } else {
+        format!("{v:.4}")
+    }
+}
+
+/// Every point's deviation from a reference (noise left out): how many were
+/// measured, how many lie within the tolerance, the mean, spread, RMS and
+/// extremes, and a histogram over four tolerances each side. A `Fit`
+/// reference is fitted first; a `Grid` reference reads `surface`.
+pub fn deviation(cloud: &dyn Cloud, against: &Reference, tolerance: f64, surface: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    if !(LEAST_TOLERANCE..=MOST_TOLERANCE).contains(&tolerance) {
+        return Err(format!("A tolerance is between {LEAST_TOLERANCE} m and {MOST_TOLERANCE} m."));
+    }
+    if let Some(g) = surface {
+        g.check()?;
+    }
+    let (reference, fitted) = match against {
+        Reference::Fit { polygon } => {
+            let (plane, n) = fit_plane(cloud, polygon)?;
+            (plane, Some(n))
+        }
+        Reference::Grid { .. } if surface.is_none() => return Err("This grid reference came without its grid: measure again from the grid.".into()),
+        other => (other.clone(), None),
+    };
+    let ruler = reference.ruler(surface);
+    if matches!(ruler.kind, RulerKind::Nothing) {
+        return Err("The reference has no level, or no direction: nothing can be measured from it.".into());
+    }
+    let width = tolerance / 10.0;
+    let start = -(BINS as f64 / 2.0) * width;
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut noise, mut unknown, mut within) = (0u64, 0u64, 0u64, 0u64);
+    let (mut n, mut mean, mut m2, mut squares) = (0u64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut bins, mut below, mut above) = ([0u64; BINS], 0u64, 0u64);
+    let mut told = 0.0f32;
+    cloud.each(&mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) {
+                noise += 1;
+                continue;
+            }
+            let Some(d) = ruler.distance(*w) else {
+                unknown += 1;
+                continue;
+            };
+            n += 1;
+            let step = d - mean;
+            mean += step / n as f64;
+            m2 += step * (d - mean);
+            squares += d * d;
+            lowest = lowest.min(d);
+            highest = highest.max(d);
+            if d.abs() <= tolerance {
+                within += 1;
+            }
+            let k = ((d - start) / width).floor();
+            if k < 0.0 {
+                below += 1;
+            } else if k >= BINS as f64 {
+                above += 1;
+            } else if let Some(bin) = bins.get_mut(k as usize) {
+                *bin += 1;
+            }
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.01 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    if n == 0 {
+        return Err(match reference {
+            Reference::Grid { .. } => "No point of the cloud lies over the grid.".into(),
+            _ => "The cloud has no points to measure (noise is left out).".into(),
+        });
+    }
+    let count = n as f64;
+    let spread = (m2 / count).max(0.0).sqrt();
+    let rms = (squares / count).sqrt();
+    let share = 100.0 * within as f64 / count;
+    let what = match (fitted, &reference) {
+        (Some(k), Reference::Plane { normal, .. }) => format!("a plane fitted to {k} points in the polygon ({:.2}° from level)", tilt(*normal)),
+        _ => reference.words(),
+    };
+    let tol = metres(tolerance);
+    let mut message = format!("Deviation of {n} points from {what}: mean {mean:+.4} m, σ {spread:.4} m; {share:.1}% within ±{tol} m");
+    if unknown > 0 {
+        message.push_str(&format!("; {unknown} off the reference"));
+    }
+    if noise > 0 {
+        message.push_str(&format!("; {noise} noise points left out"));
+    }
+    message.push('.');
+    let edge = metres(4.0 * tolerance);
+    let mut rows = vec![
+        vec!["Points".to_string(), (n + unknown).to_string()],
+        vec!["Measured".to_string(), n.to_string()],
+        vec!["Off the reference".to_string(), unknown.to_string()],
+        vec![format!("Within ±{tol} m"), format!("{within} ({share:.1}%)")],
+        vec!["Mean".to_string(), format!("{mean:+.4} m")],
+        vec!["Standard deviation".to_string(), format!("{spread:.4} m")],
+        vec!["RMS".to_string(), format!("{rms:.4} m")],
+        vec!["Lowest".to_string(), format!("{lowest:+.4} m")],
+        vec!["Highest".to_string(), format!("{highest:+.4} m")],
+        vec![format!("Below -{edge} m"), below.to_string()],
+        vec![format!("Above +{edge} m"), above.to_string()],
+    ];
+    match &reference {
+        Reference::Level { z } => rows.push(vec!["Level".into(), format!("{z:.3} m")]),
+        Reference::Plane { at, normal } => {
+            let u = unit(*normal).unwrap_or([0.0, 0.0, 1.0]);
+            rows.push(vec!["Plane through".into(), format!("{:.3}, {:.3}, {:.3}", at[0], at[1], at[2])]);
+            rows.push(vec!["Plane normal".into(), format!("{:.6}, {:.6}, {:.6}", u[0], u[1], u[2])]);
+            rows.push(vec!["Plane from level".into(), format!("{:.3}°", tilt(u))]);
+        }
+        _ => {}
+    }
+    if noise > 0 {
+        rows.push(vec!["Noise left out".into(), noise.to_string()]);
+    }
+    let table = Table { title: "Deviation".into(), columns: vec!["Measure".into(), "Value".into()], rows };
+    let mut line = Vec::with_capacity(BINS * 2);
+    for (k, points) in bins.iter().enumerate() {
+        let from = start + k as f64 * width;
+        line.push([from, *points as f64]);
+        line.push([from + width, *points as f64]);
+    }
+    let chart = Chart { title: "Deviations".into(), x: "Deviation (m)".into(), y: "Points".into(), line, breaks: Vec::new(), dots: Vec::new() };
+    Ok(Outcome { message, tables: vec![table], charts: vec![chart], reference: Some(reference), ..Outcome::default() })
+}
+
+/// The colour a point is drawn in under the Deviation mode: grey at the
+/// reference, tinting toward pale blue (below) or red (above) up to the
+/// tolerance, full blue or red past it, deepening out to three tolerances;
+/// a darker grey where it has no deviation.
+pub fn deviation_colour(d: Option<f64>, tolerance: f64) -> [u8; 4] {
+    const NEUTRAL: [f64; 3] = [200.0, 202.0, 206.0];
+    const UNKNOWN: [u8; 4] = [96, 100, 108, 255];
+    const BLUE: [[f64; 3]; 3] = [[150.0, 176.0, 226.0], [40.0, 100.0, 235.0], [18.0, 40.0, 140.0]];
+    const RED: [[f64; 3]; 3] = [[228.0, 160.0, 150.0], [232.0, 58.0, 44.0], [128.0, 18.0, 14.0]];
+    let Some(d) = d.filter(|d| d.is_finite()) else {
+        return UNKNOWN;
+    };
+    let t = d / tolerance.max(1e-12);
+    let [pale, full, deep] = if t < 0.0 { BLUE } else { RED };
+    let mix = |a: [f64; 3], b: [f64; 3], f: f64| [0, 1, 2].map(|k| (a[k] + (b[k] - a[k]) * f).round().clamp(0.0, 255.0) as u8);
+    let a = t.abs();
+    let [r, g, b] = if a <= 1.0 { mix(NEUTRAL, pale, a) } else { mix(full, deep, ((a - 1.0) / 2.0).min(1.0)) };
+    [r, g, b, 255]
+}

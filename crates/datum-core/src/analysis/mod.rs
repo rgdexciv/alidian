@@ -260,6 +260,14 @@ pub enum Job {
     Slope,
     Drainage { threshold: usize },
     Flood { level: f64 },
+    /// Each point's signed distance to a reference, with figures and a histogram.
+    Deviation {
+        against: inspect::Reference,
+        tolerance: f64,
+        /// The grid of a grid reference, sent along by the engine.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<Grid>,
+    },
     /// A DSM: the highest point a cell, noise left out.
     Dsm {
         #[serde(default = "one")]
@@ -338,6 +346,7 @@ impl Job {
             Job::Slope => "Slope",
             Job::Drainage { .. } => "Drainage",
             Job::Flood { .. } => "Flood",
+            Job::Deviation { .. } => "Deviation",
         }
     }
 
@@ -345,6 +354,7 @@ impl Job {
     pub fn light(&self) -> Job {
         match self {
             Job::Register { voxel, .. } => Job::Register { fixed: Vec::new(), voxel: *voxel },
+            Job::Deviation { against, tolerance, .. } => Job::Deviation { against: against.clone(), tolerance: *tolerance, surface: None },
             other => other.clone(),
         }
     }
@@ -451,6 +461,9 @@ pub struct Outcome {
     /// Charts the analysis made.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub charts: Vec<chart::Chart>,
+    /// What deviations were measured from, as resolved (a fitted plane).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<inspect::Reference>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -505,6 +518,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Dtm { cell, fill, breaklines } => terrain::dtm(cloud, *cell, *fill, breaklines, progress),
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
         Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
+        Job::Deviation { against, tolerance, surface } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
@@ -536,6 +550,8 @@ pub mod georef;
 pub mod lines;
 pub mod panels;
 pub mod engineering;
+pub mod inspect;
+pub mod inspection;
 pub mod register;
 pub mod slope;
 pub mod surface;

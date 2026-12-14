@@ -185,9 +185,9 @@ impl Engine {
                 None => self.renderer.set_surface(None),
             }
         }
-        // Painted labels are coloured as points go to the GPU: when they
-        // change, or the mode does, the nodes go over again.
-        let label_rev = self.session.label_paint_rev();
+        // Painted labels and deviations are coloured as points go to the
+        // GPU: when they change, or the mode does, the nodes go over again.
+        let label_rev = self.session.painted_rev();
         if label_rev != self.label_rev {
             self.label_rev = label_rev;
             for key in self.session.loaded_keys() {
@@ -283,7 +283,7 @@ impl Engine {
             return;
         };
         let (mut pos, mut rgba, mut aux) = (node.points.pos.clone(), node.points.gpu_rgba(), node.points.gpu_aux());
-        if let Some(painted) = self.session.label_rgba(key, &rgba) {
+        if let Some(painted) = self.session.painted_rgba(key, &rgba) {
             rgba = painted;
         }
         if self.session.needs_cpu_clip() {

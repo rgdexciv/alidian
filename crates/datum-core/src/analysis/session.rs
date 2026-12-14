@@ -34,6 +34,8 @@ pub struct AnalysisResult {
     pub grids: Vec<KeptGrid>,
     /// Charts it made.
     pub charts: Vec<super::chart::Chart>,
+    /// What a deviation was measured from.
+    pub reference: Option<super::inspect::Reference>,
 }
 
 /// A result's grid: its cells, or only its size when it was too large to
@@ -113,6 +115,8 @@ struct SavedResult {
     grids: Vec<SavedGrid>,
     #[serde(default)]
     charts: Vec<super::chart::Chart>,
+    #[serde(default)]
+    reference: Option<super::inspect::Reference>,
 }
 
 /// Results read from a project file, checked; their clouds are found again by name.
@@ -135,7 +139,7 @@ pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, Str
                 })
                 .collect();
             let title = r.job.title();
-            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() }
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job.light(), reference: r.reference, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() }
         })
         .collect())
 }
@@ -177,6 +181,9 @@ pub struct Analyses {
     shown: Option<(u32, usize)>,
     /// Counts changes to what the surface shows.
     surface_rev: u32,
+    /// The deviation the Deviation colour mode shows, and a count of its changes.
+    pub(crate) deviation: Option<u32>,
+    pub(crate) deviation_rev: u32,
 }
 
 impl Analyses {
@@ -209,7 +216,7 @@ impl Session {
         let id = self.analyses.next_result_id();
         let title = job.title();
         let points = self.scene(scene).map_or(0, |s| s.tree.total);
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts, reference: None });
         self.say(&message);
         self.touch_all(&["analysis", "status"]);
         id
@@ -245,7 +252,7 @@ impl Session {
     }
 
     /// Hand a job to a cloud's worker; one at a time per cloud.
-    fn analysis_queue(&mut self, scene: u32, job: Job) -> Result<u32, String> {
+    pub(crate) fn analysis_queue(&mut self, scene: u32, job: Job) -> Result<u32, String> {
         if let Some((_, (_, busy))) = self.analyses.running.iter().find(|(_, (s, _))| *s == scene) {
             let name = self.scene(scene).map(|s| s.name.clone()).unwrap_or_default();
             return Err(format!("{name} is busy with {}: wait for it to finish.", busy.title()));
@@ -341,6 +348,7 @@ impl Session {
                 if self.analyses.shown.is_some_and(|(r, _)| r == removed.id) {
                     self.surface_show(None);
                 }
+                self.deviation_check();
                 Ok(())
             })(),
             "analysis.show" => (|| {
@@ -427,7 +435,7 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new() });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new(), reference: None });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
@@ -532,7 +540,11 @@ impl Session {
         }
         let id = self.analyses.next_result_id();
         let points = self.scene(scene).map_or(0, |s| s.tree.total);
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect(), reference: if failed { None } else { outcome.reference } });
+        // A deviation is shown as soon as it is measured.
+        if matches!(spec, Job::Deviation { .. }) && !failed {
+            self.deviation_show(id);
+        }
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
@@ -614,7 +626,7 @@ impl Session {
             .take(200)
             .map(|r| {
                 let grids: Vec<Value> = r.grids.iter().map(|g| json!({ "name": g.name, "cols": g.cols, "rows": g.rows, "cell": g.cell, "grid": g.grid.as_ref().filter(|x| x.values.len() <= KEEP_CELLS) })).collect();
-                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "points": r.points, "grids": grids, "charts": r.charts })
+                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "points": r.points, "grids": grids, "charts": r.charts, "reference": r.reference })
             })
             .collect();
         json!(list)
@@ -625,8 +637,10 @@ impl Session {
         self.analyses.last_result = results.iter().map(|r| r.id).max().unwrap_or(0).max(self.analyses.last_result);
         self.analyses.results = results;
         self.analyses.refill_failed.clear();
-        // The surface shown was another project's.
+        // The surface and the deviation shown were another project's.
         self.surface_show(None);
+        self.analyses.deviation = None;
+        self.deviation_check();
         let open: Vec<u32> = self.scenes().map(|(id, _)| id).collect();
         for id in open {
             self.analysis_cloud_opened(id);

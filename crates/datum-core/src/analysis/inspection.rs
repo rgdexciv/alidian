@@ -1,0 +1,135 @@
+//! Inspection in the session: measuring a cloud's deviation from a
+//! reference, and the Deviation colour mode that shows it. Points are
+//! coloured from their positions as their parts go to the GPU, so nothing
+//! is written into the cloud.
+
+use super::inspect::{deviation_colour, Reference, LEAST_TOLERANCE, MOST_TOLERANCE};
+use super::{Grid, Job};
+use crate::color::Mode;
+use crate::session::{split_key, Session};
+use serde_json::Value;
+
+/// Three finite numbers.
+fn triple(v: Option<&Value>) -> Option<[f64; 3]> {
+    let a: [f64; 3] = serde_json::from_value(v?.clone()).ok()?;
+    a.iter().all(|x| x.is_finite()).then_some(a)
+}
+
+impl Session {
+    pub(crate) fn inspection_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
+        match id {
+            "analysis.deviation" => Some(self.deviation_command(args)),
+            "analysis.deviation_show" => Some((|| {
+                let id = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"result\" to show.")?;
+                let r = self.analyses.results.iter().find(|r| r.id == id).ok_or("There is no such result.")?;
+                if r.reference.is_none() || !matches!(r.job, Job::Deviation { .. }) {
+                    return Err("That result is not a deviation.".into());
+                }
+                self.deviation_show(id);
+                Ok(())
+            })()),
+            _ => None,
+        }
+    }
+
+    /// Queue a deviation: from a level, a plane, a plane fitted inside the
+    /// selected polygon, or a kept grid, within a tolerance.
+    fn deviation_command(&mut self, args: &Value) -> Result<(), String> {
+        let tolerance = args.get("tolerance").and_then(Value::as_f64).unwrap_or(0.02);
+        if !(LEAST_TOLERANCE..=MOST_TOLERANCE).contains(&tolerance) {
+            return Err(format!("A tolerance is between {LEAST_TOLERANCE} m and {MOST_TOLERANCE} m."));
+        }
+        let (against, surface): (Reference, Option<Grid>) = if let Some(level) = args.get("level") {
+            let z = level.as_f64().filter(|z| z.is_finite()).ok_or("A level is a height in metres.")?;
+            (Reference::Level { z }, None)
+        } else if let Some(plane) = args.get("plane") {
+            let at = triple(plane.get("at")).ok_or("A plane needs a point it passes through, \"at\".")?;
+            let normal = triple(plane.get("normal")).filter(|n| n.iter().any(|v| v.abs() > 1e-12)).ok_or("A plane needs the direction it faces, \"normal\".")?;
+            (Reference::Plane { at, normal }, None)
+        } else if args.get("polygon").and_then(Value::as_bool) == Some(true) {
+            let (_, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select a polygon to fit the plane in.")?;
+            (Reference::Fit { polygon: ring.iter().map(|p| [p[0], p[1]]).collect() }, None)
+        } else if let Some(result) = args.get("result").and_then(Value::as_u64) {
+            let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let r = self.analyses.results.iter().find(|r| u64::from(r.id) == result).ok_or("There is no such result.")?;
+            let g = r.grids.get(k).ok_or("That result has no such grid.")?;
+            let grid = g.grid.clone().ok_or_else(|| format!("{} is not held now: open its cloud to make it again.", g.name))?;
+            (Reference::Grid { result: r.id, grid: k }, Some(grid))
+        } else {
+            return Err("Say what to measure from: a level, a plane, the selected polygon or a grid.".into());
+        };
+        let scene = self.analysis_scene(args)?;
+        self.analysis_queue(scene, Job::Deviation { against, tolerance, surface })?;
+        self.touch("analysis");
+        Ok(())
+    }
+
+    /// Show a deviation in the Deviation colour mode.
+    pub(crate) fn deviation_show(&mut self, result: u32) {
+        self.analyses.deviation = Some(result);
+        self.analyses.deviation_rev = self.analyses.deviation_rev.wrapping_add(1);
+        self.set_mode(Mode::Deviation);
+        self.touch_all(&["analysis", "settings"]);
+    }
+
+    /// After results go: a deviation no longer there is not shown, and its mode gives way.
+    pub(crate) fn deviation_check(&mut self) {
+        if self.analyses.deviation.is_some_and(|id| !self.analyses.results.iter().any(|r| r.id == id)) {
+            self.analyses.deviation = None;
+        }
+        self.analyses.deviation_rev = self.analyses.deviation_rev.wrapping_add(1);
+        if self.color_mode() == Mode::Deviation && !self.mode_available(Mode::Deviation) {
+            self.pick_mode();
+            self.touch("look");
+        }
+    }
+
+    /// The deviation shown: the chosen one, else the newest. Its result, the
+    /// reference, the tolerance, and the grid a grid reference reads.
+    pub(crate) fn deviation_shown(&self) -> Option<(u32, &Reference, f64, Option<&Grid>)> {
+        let usable = |r: &&super::session::AnalysisResult| !r.failed && r.reference.is_some() && matches!(r.job, Job::Deviation { .. });
+        let results = &self.analyses.results;
+        let r = self.analyses.deviation.and_then(|id| results.iter().find(|r| r.id == id)).filter(usable).or_else(|| results.iter().rev().find(usable))?;
+        let reference = r.reference.as_ref()?;
+        let Job::Deviation { tolerance, .. } = r.job else {
+            return None;
+        };
+        let surface = match reference {
+            Reference::Grid { result, grid } => results.iter().find(|g| g.id == *result).and_then(|g| g.grids.get(*grid)).and_then(|g| g.grid.as_ref()),
+            _ => None,
+        };
+        Some((r.id, reference, tolerance, surface))
+    }
+
+    /// Changes when the colours points are drawn in, in place of their own,
+    /// change: painted labels or deviations. Zero in other modes.
+    pub fn painted_rev(&self) -> u64 {
+        match self.color_mode() {
+            Mode::Label => self.label_paint_rev(),
+            Mode::Deviation => {
+                let (id, held) = self.deviation_shown().map_or((0, false), |(id, _, _, grid)| (id, grid.is_some()));
+                (u64::from(self.analyses.deviation_rev) << 40) | (u64::from(id) << 8) | (u64::from(held) << 4) | 2
+            }
+            _ => 0,
+        }
+    }
+
+    /// The colours a part's points are drawn in, in place of `own`: their
+    /// painted labels, or their deviations. `None` in other modes.
+    pub fn painted_rgba(&self, key: u32, own: &[[u8; 4]]) -> Option<Vec<[u8; 4]>> {
+        match self.color_mode() {
+            Mode::Label => self.label_rgba(key, own),
+            Mode::Deviation => self.deviation_rgba(key),
+            _ => None,
+        }
+    }
+
+    fn deviation_rgba(&self, key: u32) -> Option<Vec<[u8; 4]>> {
+        let (_, reference, tolerance, surface) = self.deviation_shown()?;
+        let ruler = reference.ruler(surface);
+        let (scene, _) = split_key(key);
+        let origin = self.scene(scene)?.tree.origin;
+        let held = self.node(key)?;
+        Some(held.points.pos.iter().map(|p| deviation_colour(ruler.distance([0, 1, 2].map(|k| origin[k] + f64::from(p[k]))), tolerance)).collect())
+    }
+}

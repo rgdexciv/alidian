@@ -16,10 +16,12 @@ pub enum Mode {
     Single,
     /// The labels painted on points; the rest in their own colour.
     Label,
+    /// How far each point stands from the reference of a deviation measured.
+    Deviation,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 8] = [Mode::Rgb, Mode::Intensity, Mode::Height, Mode::Class, Mode::Return, Mode::Distance, Mode::Single, Mode::Label];
+    pub const ALL: [Mode; 9] = [Mode::Rgb, Mode::Intensity, Mode::Height, Mode::Class, Mode::Return, Mode::Distance, Mode::Single, Mode::Label, Mode::Deviation];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -31,6 +33,7 @@ impl Mode {
             Mode::Distance => "distance",
             Mode::Single => "single",
             Mode::Label => "label",
+            Mode::Deviation => "deviation",
         }
     }
 
@@ -44,6 +47,7 @@ impl Mode {
             Mode::Distance => "Distance",
             Mode::Single => "One colour",
             Mode::Label => "Painted labels",
+            Mode::Deviation => "Deviation",
         }
     }
 
@@ -58,7 +62,7 @@ impl Mode {
             Mode::Intensity => Some(Attrs::INTENSITY),
             Mode::Class => Some(Attrs::CLASS),
             Mode::Return => Some(Attrs::RETURNS),
-            Mode::Height | Mode::Distance | Mode::Single | Mode::Label => None,
+            Mode::Height | Mode::Distance | Mode::Single | Mode::Label | Mode::Deviation => None,
         }
     }
 
@@ -69,6 +73,7 @@ impl Mode {
             Mode::Intensity => "This cloud has no intensity.",
             Mode::Class => "This cloud has no classes.",
             Mode::Return => "This cloud has no return numbers.",
+            Mode::Deviation => "Measure a deviation first: Survey, Inspection.",
             _ => "",
         }
     }
@@ -88,8 +93,8 @@ impl Mode {
 
     /// The number the point shader knows this mode by.
     pub fn shader_id(self) -> i32 {
-        // Painted labels are drawn as true colour, from colours worked out per point.
-        let shown = if self == Mode::Label { Mode::Rgb } else { self };
+        // Painted labels and deviations are drawn as true colour, from colours worked out per point.
+        let shown = if matches!(self, Mode::Label | Mode::Deviation) { Mode::Rgb } else { self };
         Mode::ALL.iter().position(|m| *m == shown).unwrap_or(0) as i32
     }
 }

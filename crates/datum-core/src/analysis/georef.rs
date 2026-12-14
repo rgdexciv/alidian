@@ -318,6 +318,7 @@ impl Session {
             applied: false,
             stale: false,
             points: self.scene(scene).map_or(0, |s| s.tree.total),
+            reference: None,
             grids: Vec::new(),
             charts: Vec::new(),
         });

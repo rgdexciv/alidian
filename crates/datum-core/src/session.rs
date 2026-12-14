@@ -532,6 +532,9 @@ impl Session {
 
     /// Whether any open cloud carries what a mode needs.
     pub fn mode_available(&self, mode: Mode) -> bool {
+        if mode == Mode::Deviation {
+            return self.deviation_shown().is_some();
+        }
         match mode.needs() {
             None => true,
             Some(attr) => self.scenes().any(|(_, s)| s.tree.attrs.contains(attr)),
@@ -540,7 +543,7 @@ impl Session {
 
     /// Choose the mode that suits the open clouds, unless the user has
     /// chosen one that still works.
-    fn pick_mode(&mut self) {
+    pub(crate) fn pick_mode(&mut self) {
         if !self.mode_auto && self.mode_available(self.mode) {
             return;
         }
@@ -587,7 +590,7 @@ impl Session {
                 let (dist, span) = (f64::from(self.camera.dist), f64::from(self.camera.span));
                 return [(dist - span).max(0.0), dist + span];
             }
-            Mode::Rgb | Mode::Class | Mode::Single | Mode::Label => return [0.0, 1.0],
+            Mode::Rgb | Mode::Class | Mode::Single | Mode::Label | Mode::Deviation => return [0.0, 1.0],
         }
         if lo.is_finite() && hi.is_finite() && hi > lo {
             [lo, hi]
