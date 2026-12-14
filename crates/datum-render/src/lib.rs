@@ -8,6 +8,7 @@ mod context;
 mod edl;
 mod lines;
 mod points;
+mod surface;
 
 use datum_core::clip::GpuClips;
 use datum_core::gizmo::Overlay;
@@ -16,6 +17,7 @@ use glam::{Mat4, Vec3};
 use glow::HasContext;
 use lines::OverlayPass;
 use points::PointPass;
+use surface::SurfacePass;
 
 pub use points::{interleave, VERTEX_BYTES};
 
@@ -69,6 +71,8 @@ pub struct ViewDraw<'a> {
     pub under: Option<&'a Overlay>,
     /// Drawn last and never hidden by the cloud: measurements and drawings.
     pub over: Option<&'a Overlay>,
+    /// Whether the surface (a grid shown in the view) is drawn here.
+    pub surface: bool,
     pub inset: Option<Inset<'a>>,
 }
 
@@ -83,6 +87,15 @@ struct Passes {
     points: PointPass,
     overlay: OverlayPass,
     edl: EdlPass,
+    surface: SurfacePass,
+}
+
+/// The surface's mesh, kept to upload again when the context comes back.
+struct SurfaceData {
+    pos: Vec<[f32; 3]>,
+    rgba: Vec<[u8; 4]>,
+    index: Vec<u32>,
+    base: [f32; 3],
 }
 
 pub struct Renderer {
@@ -91,10 +104,11 @@ pub struct Renderer {
     height: i32,
     /// `None` while the GL context is lost.
     passes: Option<Passes>,
+    surface: Option<SurfaceData>,
 }
 
 fn passes(gl: &glow::Context) -> Result<Passes, String> {
-    Ok(Passes { points: PointPass::new(gl)?, overlay: OverlayPass::new(gl)?, edl: EdlPass::new(gl)? })
+    Ok(Passes { points: PointPass::new(gl)?, overlay: OverlayPass::new(gl)?, edl: EdlPass::new(gl)?, surface: SurfacePass::new(gl)? })
 }
 
 /// The line between split views: a step away from the background, lighter on
@@ -107,7 +121,7 @@ fn divider(background: [f32; 3]) -> [f32; 3] {
 impl Renderer {
     pub fn new(gl: glow::Context) -> Result<Renderer, String> {
         let passes = passes(&gl)?;
-        Ok(Renderer { gl, width: 1, height: 1, passes: Some(passes) })
+        Ok(Renderer { gl, width: 1, height: 1, passes: Some(passes), surface: None })
     }
 
     /// Size of the drawing buffer in device pixels.
@@ -162,6 +176,22 @@ impl Renderer {
 
     /// Clear the canvas and draw every view. `edl` is the strength of the
     /// depth shading, 0 for none.
+    /// The surface to draw (a grid shown in the view), or none.
+    pub fn set_surface(&mut self, mesh: Option<(&[[f32; 3]], &[[u8; 4]], &[u32], [f32; 3])>) {
+        self.surface = mesh.map(|(pos, rgba, index, base)| SurfaceData { pos: pos.to_vec(), rgba: rgba.to_vec(), index: index.to_vec(), base });
+        self.upload_surface();
+    }
+
+    fn upload_surface(&mut self) {
+        let Some(passes) = self.passes.as_mut() else {
+            return;
+        };
+        match &self.surface {
+            Some(s) => passes.surface.upload(&self.gl, &s.pos, &s.rgba, &s.index, s.base),
+            None => passes.surface.clear(),
+        }
+    }
+
     pub fn draw_views(&mut self, views: &[ViewDraw<'_>], edl: f32, background: [f32; 3]) -> DrawStats {
         let mut stats = DrawStats::default();
         let rects: Vec<[i32; 4]> = views.iter().map(|v| self.gl_rect(v.rect)).collect();
@@ -208,6 +238,9 @@ impl Renderer {
                 let drawn = passes.points.draw(gl, &view.frame, view.keys, view.sizes);
                 stats.points += drawn.points;
                 stats.draws += drawn.draws;
+                if view.surface {
+                    passes.surface.draw(gl, &(view.frame.proj * view.frame.view_rot), view.frame.eye);
+                }
                 if let Some(under) = view.under {
                     gl.enable(glow::BLEND);
                     gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
@@ -280,6 +313,7 @@ impl Renderer {
     pub fn on_context_restored(&mut self, gl: glow::Context) -> Result<(), String> {
         self.gl = gl;
         self.passes = Some(passes(&self.gl)?);
+        self.upload_surface();
         Ok(())
     }
 }

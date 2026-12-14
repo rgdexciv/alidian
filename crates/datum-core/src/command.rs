@@ -179,6 +179,8 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.apply", "Apply a result's move to its cloud", "Survey", &[], false),
     spec("analysis.colour", "Colour a cloud from an orthophoto", "Survey", &[], false),
     spec("analysis.dtm", "Make a DTM from the ground points", "Survey", &[], false),
+    spec("analysis.show", "Show a result's grid as a surface in the view", "Survey", &[], false),
+    spec("analysis.hide", "Hide the surface shown in the view", "Survey", &[], false),
     spec("analysis.undo", "Put back what a result changed", "Survey", &[], false),
     spec("analysis.remove", "Remove a result from the list", "Survey", &[], false),
     spec("survey.block", "Show a block's tools in the Survey panel", "Survey", &[], false),

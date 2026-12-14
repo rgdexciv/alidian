@@ -426,4 +426,5 @@ pub mod denoise;
 pub mod georef;
 pub mod panels;
 pub mod register;
+pub mod surface;
 pub mod terrain;

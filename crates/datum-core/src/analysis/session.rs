@@ -154,6 +154,10 @@ pub struct Analyses {
     pub results: Vec<AnalysisResult>,
     /// The last result's number: numbers are never used twice, even after a removal.
     last_result: u32,
+    /// The grid shown in the view as a surface: its result and its place in it.
+    shown: Option<(u32, usize)>,
+    /// Counts changes to what the surface shows.
+    surface_rev: u32,
 }
 
 impl Analyses {
@@ -165,6 +169,11 @@ impl Analyses {
     /// The title of the analysis running on a cloud, if one is.
     pub(crate) fn running_on(&self, scene: u32) -> Option<&'static str> {
         self.running.values().find(|(s, _)| *s == scene).map(|(_, job)| job.title())
+    }
+
+    /// The grid shown in the view: its result and its place in it.
+    pub(crate) fn shown(&self) -> Option<(u32, usize)> {
+        self.shown
     }
 
     /// Each running analysis: its cloud, title and how far it has come.
@@ -280,9 +289,28 @@ impl Session {
             "analysis.remove" => (|| {
                 let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to remove.")?;
                 let at = self.analyses.results.iter().position(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
-                self.analyses.results.remove(at);
+                let removed = self.analyses.results.remove(at);
+                if self.analyses.shown.is_some_and(|(r, _)| r == removed.id) {
+                    self.surface_show(None);
+                }
                 Ok(())
             })(),
+            "analysis.show" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to show.")?;
+                let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let r = self.analyses.results.iter().find(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
+                let g = r.grids.get(k).ok_or("That result has no such grid.")?;
+                if g.grid.is_none() {
+                    return Err(format!("{} is made again when {} opens; it can be shown then.", g.name, r.cloud));
+                }
+                let shown = (r.id, k);
+                self.surface_show(Some(shown));
+                Ok(())
+            })(),
+            "analysis.hide" => {
+                self.surface_show(None);
+                Ok(())
+            }
             "analysis.apply" => (|| {
                 let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to apply.")?;
                 let found = self.analyses.results.iter().find(|r| u64::from(r.id) == id).cloned().ok_or("There is no such result.")?;
@@ -361,6 +389,9 @@ impl Session {
                 None => {
                     if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == result) {
                         r.grids = outcome.grids.into_iter().take(16).map(KeptGrid::of).collect();
+                    }
+                    if self.analyses.shown.is_some_and(|(r, _)| r == result) {
+                        self.analyses.surface_rev = self.analyses.surface_rev.wrapping_add(1);
                     }
                     self.say(&format!("Made the grids of {} on {cloud} again.", spec.title()));
                     self.analysis_cloud_opened(scene);
@@ -490,6 +521,30 @@ impl Session {
         self.touch("analysis");
     }
 
+    fn surface_show(&mut self, shown: Option<(u32, usize)>) {
+        self.analyses.shown = shown;
+        self.analyses.surface_rev = self.analyses.surface_rev.wrapping_add(1);
+        self.touch_all(&["analysis", "scene"]);
+    }
+
+    /// Changes when the surface to draw changes (what is shown, or the colour ramp).
+    pub fn surface_key(&self) -> u64 {
+        (u64::from(self.analyses.surface_rev) << 32) | u64::from(self.revision("look"))
+    }
+
+    /// The surface to draw, and where its base is in session coordinates.
+    pub fn surface_draw(&self) -> Option<(super::surface::Mesh, [f32; 3])> {
+        let (id, k) = self.analyses.shown?;
+        let grid = self.analyses.results.iter().find(|r| r.id == id)?.grids.get(k)?.grid.as_ref()?;
+        let mesh = super::surface::mesh(grid, &self.paint().ramp, 512);
+        if mesh.index.is_empty() {
+            return None;
+        }
+        let o = self.origin();
+        let base = [(mesh.base[0] - o[0]) as f32, (mesh.base[1] - o[1]) as f32, (mesh.base[2] - o[2]) as f32];
+        Some((mesh, base))
+    }
+
     /// A result's grid as an ESRI ASCII grid, for saving.
     pub fn result_grid_ascii(&self, result: u32, k: usize) -> Option<String> {
         let r = self.analyses.results.iter().find(|r| r.id == result)?;
@@ -516,6 +571,6 @@ impl Session {
 
     pub(crate) fn analysis_snapshot(&self) -> Value {
         let running: Vec<Value> = self.analyses.running.iter().map(|(job, (scene, spec))| json!({ "job": job, "scene": scene, "title": spec.title() })).collect();
-        json!({ "running": running, "results": self.analyses.results, "controls": self.georef_snapshot() })
+        json!({ "running": running, "results": self.analyses.results, "controls": self.georef_snapshot(), "shown": self.analyses.shown })
     }
 }

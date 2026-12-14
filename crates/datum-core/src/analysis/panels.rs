@@ -283,7 +283,15 @@ impl Session {
                     Some(grid) => {
                         let st = grid.stats();
                         let span = if st.cells > 0 { format!(", {:.2} to {:.2} m", st.min, st.max) } else { ", no cell known".to_string() };
-                        items.push(crate::panel::row(&g.name, vec![text(format!("{size}{span}"), "dim"), action("Save grid", "grid-ascii", json!({ "result": r.id, "grid": k }), false)]));
+                        let shown = self.analyses.shown() == Some((r.id, k));
+                        let toggle = if shown { button("Hide", &format!("Hide {} in the view", g.name), run("analysis.hide", Value::Null)) } else { button("Show", &format!("Show {} in the view", g.name), run("analysis.show", json!({ "result": r.id, "grid": k }))) };
+                        items.push(crate::panel::row(&g.name, vec![text(format!("{size}{span}"), "dim"), toggle, action("Save grid", "grid-ascii", json!({ "result": r.id, "grid": k }), false)]));
+                        if shown {
+                            // The legend: the ramp from the lowest to the highest.
+                            let stops = crate::ramp::find(&self.ramp, &self.ramps).map(|r| r.stops().to_vec()).unwrap_or_default();
+                            items.push(Widget::Gradient { stops });
+                            items.push(text(format!("Coloured by height: {:.2} m to {:.2} m. The ramp is chosen in the Look panel.", st.min, st.max), "dim"));
+                        }
                     }
                     None => items.push(crate::panel::row(&g.name, vec![text(format!("{size}: too large to keep in the project file; made again when {} opens.", r.cloud), "warn")])),
                 }

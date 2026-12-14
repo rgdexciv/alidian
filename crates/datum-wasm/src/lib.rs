@@ -48,6 +48,8 @@ pub struct Engine {
     spin: bool,
     /// The look revision the renderer's colour tables were made from.
     tables_rev: u32,
+    /// What the surface uploaded last shows.
+    surface_key: u64,
     /// The clip revision the uploaded nodes were filtered with, and whether
     /// any clip was being applied on the CPU then.
     clip_rev: u32,
@@ -105,6 +107,7 @@ impl Engine {
             bench_keys: Vec::new(),
             spin: false,
             tables_rev: 0,
+            surface_key: 0,
             clip_rev: 0,
             label_rev: 0,
             cpu_clipped: false,
@@ -172,6 +175,15 @@ impl Engine {
         if look != self.tables_rev {
             self.renderer.set_tables(&paint.ramp, &paint.classes);
             self.tables_rev = look;
+        }
+        // A grid shown as a surface goes to the GPU once, when it changes.
+        let surface = self.session.surface_key();
+        if surface != self.surface_key {
+            self.surface_key = surface;
+            match self.session.surface_draw() {
+                Some((mesh, base)) => self.renderer.set_surface(Some((&mesh.pos, &mesh.rgba, &mesh.index, base))),
+                None => self.renderer.set_surface(None),
+            }
         }
         // Painted labels are coloured as points go to the GPU: when they
         // change, or the mode does, the nodes go over again.
@@ -248,6 +260,7 @@ impl Engine {
                     sizes: if bench { &[] } else { &port.sizes },
                     under: grids[index].as_ref(),
                     over: overs.get(index).filter(|o| !o.tris.is_empty() || !o.lines.is_empty()),
+                    surface: !bench,
                     inset: cube.as_ref().filter(|_| index == 0).map(|(rect, camera, overlay)| Inset { rect: *rect, view_rot: camera.view_rot(), proj: camera.proj(1.0), overlay }),
                 }
             })

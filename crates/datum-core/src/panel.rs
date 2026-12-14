@@ -574,7 +574,7 @@ impl Session {
             Panel { id: "review", title: self.review_title(), widgets: self.review_panel() },
             Panel { id: "metrics", title: "Metrics".into(), widgets: self.metrics_panel() },
             Panel { id: "survey", title: "Survey".into(), widgets: self.survey_panel() },
-            Panel { id: "results", title: format!("Results ({})", self.analyses.results.len()), widgets: self.results_panel() },
+            Panel { id: "results", title: "Results".into(), widgets: self.results_panel() },
         ]
     }
 
