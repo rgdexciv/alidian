@@ -8,7 +8,7 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// The blocks of spec section 10 that are built, in their order.
-const BLOCKS: [(&str, &str); 2] = [("processing", "Processing"), ("terrain", "Terrain")];
+const BLOCKS: [(&str, &str); 3] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering")];
 
 /// The Survey panel's choices: the block shown, the cloud its tools work on,
 /// and each tool's settings.
@@ -29,11 +29,21 @@ pub struct Survey {
     pub degrees: f64,
     /// The grid contours and breaklines are made from: a result and its place in it.
     pub grid: Option<(u32, usize)>,
+    /// Engineering: the second surface, a profile's width, sections (every, width),
+    /// the volume's level, the streams' threshold, the flood's level and whether
+    /// it spreads from the last Point mark.
+    pub second: Option<(u32, usize)>,
+    pub profile_width: f64,
+    pub sections: [f64; 2],
+    pub level: f64,
+    pub threshold: f64,
+    pub flood: f64,
+    pub flood_from_mark: bool,
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false }
     }
 }
 
@@ -52,6 +62,10 @@ fn setting(key: &str) -> Option<(f64, f64)> {
         "dtm.fill" => (0.0, 1000.0),
         "contours.minor" | "contours.major" => (0.01, 1000.0),
         "breaklines.degrees" => (1.0, 89.0),
+        "profile.width" => (0.05, 1000.0),
+        "sections.every" | "sections.width" => (0.1, 10_000.0),
+        "volume.level" | "flood.level" => (-20_000.0, 20_000.0),
+        "drainage.threshold" => (2.0, 1e9),
         _ => return None,
     })
 }
@@ -129,6 +143,10 @@ impl Session {
                     self.survey.scale = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.scale);
                     return Ok(());
                 }
+                if key == "flood.from_mark" {
+                    self.survey.flood_from_mark = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.flood_from_mark);
+                    return Ok(());
+                }
                 let (lo, hi) = setting(key).ok_or("There is no such setting.")?;
                 let value = args.get("value").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).filter(|v: &f64| v.is_finite()).ok_or("Type a number.")?;
                 let value = value.clamp(lo, hi);
@@ -147,8 +165,23 @@ impl Session {
                     "contours.minor" => s.contours[0] = value,
                     "contours.major" => s.contours[1] = value,
                     "breaklines.degrees" => s.degrees = value,
+                    "profile.width" => s.profile_width = value,
+                    "sections.every" => s.sections[0] = value,
+                    "sections.width" => s.sections[1] = value,
+                    "volume.level" => s.level = value,
+                    "flood.level" => s.flood = value,
+                    "drainage.threshold" => s.threshold = value.round(),
                     _ => s.voxel = value,
                 }
+                Ok(())
+            })(),
+            "survey.second" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"result\".")?;
+                let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if !self.survey_grids().iter().any(|(r, g, _)| *r == id && *g == k) {
+                    return Err("There is no such grid.".to_string());
+                }
+                self.survey.second = Some((id, k));
                 Ok(())
             })(),
             "survey.grid" => (|| {
@@ -203,6 +236,10 @@ impl Session {
         }
         if self.survey.block == "terrain" {
             out.extend(self.terrain_tools(scene, &name, busy.is_some()));
+            return out;
+        }
+        if self.survey.block == "engineering" {
+            out.extend(self.engineering_tools());
             return out;
         }
         let go = |label: &str, title: &str, job: Job| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: run("analysis.run", json!({ "scene": scene, "job": job })) }, busy.is_some());
@@ -350,6 +387,76 @@ impl Session {
         }
         out.push(tool("Contours", "Lines of equal height, labelled with their elevation; every so many a major one.", contours));
         out.push(tool("Breaklines", "Lines where the ground's slope turns sharply: ridges, kerbs, the tops and toes of banks.", edges));
+        out
+    }
+
+    /// The Engineering block's tools: each works from the chosen grid and
+    /// says what else it needs (a line, polygons, a second surface).
+    fn engineering_tools(&self) -> Vec<Widget> {
+        let primary = |label: &str, title: &str, r: crate::panel::Run| Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: r };
+        let mut out = Vec::new();
+        let grids = self.survey_grids();
+        let chosen = self.survey.grid.filter(|(r, k)| grids.iter().any(|(gr, gk, _)| gr == r && gk == k)).or_else(|| grids.first().map(|(r, k, _)| (*r, *k)));
+        let Some((r, k)) = chosen else {
+            out.push(text("Needs a DTM: make one in the Terrain block.", "warn"));
+            return out;
+        };
+        out.push(Widget::Choice { label: "From".into(), columns: 1, options: grids.iter().map(|(gr, gk, label)| option(label, &format!("Use {label}"), chosen == Some((*gr, *gk)), run("survey.grid", json!({ "result": gr, "grid": gk })))).collect() });
+        let line = self.chosen_line(&Value::Null).ok();
+        let polygons = self.chosen_polygons(&Value::Null).ok();
+        let need_line = || text("Select a line (draw one with the line tool).", "warn");
+        let need_polygon = || text("Select a polygon, or several (draw them with the polygon tool).", "warn");
+        let mut profile = vec![number("Points within (m)", self.survey.profile_width, "profile.width")];
+        match &line {
+            Some((name, _)) => profile.push(primary("Make profile", &format!("Make a profile along {name}"), run("analysis.profile", json!({ "result": r, "grid": k, "width": self.survey.profile_width })))),
+            None => profile.push(need_line()),
+        }
+        out.push(tool("Profile", "Height along the selected line, with the cloud's points near it.", profile));
+        let [every, width] = self.survey.sections;
+        let mut sections = vec![number("Every (m)", every, "sections.every"), number("Width (m)", width, "sections.width")];
+        match &line {
+            Some((name, _)) => sections.push(primary("Make sections", &format!("Make cross-sections across {name}"), run("analysis.sections", json!({ "result": r, "grid": k, "every": every, "width": width })))),
+            None => sections.push(need_line()),
+        }
+        out.push(tool("Sections", "Cross-sections across the selected line, every so far.", sections));
+        let mut volume = vec![number("Level (m)", self.survey.level, "volume.level")];
+        let mut piles = Vec::new();
+        match &polygons {
+            Some(list) => {
+                volume.push(primary("Measure volume", &format!("Measure the volume within {} polygon(s) against the level", list.len()), run("analysis.volume", json!({ "result": r, "grid": k, "level": self.survey.level }))));
+                piles.push(primary("Measure stockpiles", &format!("Measure {} stockpile(s) above their edges", list.len()), run("analysis.stockpiles", json!({ "result": r, "grid": k }))));
+            }
+            None => {
+                volume.push(need_polygon());
+                piles.push(need_polygon());
+            }
+        }
+        out.push(tool("Volume", "Cut and fill within the selected polygons against a level.", volume));
+        out.push(tool("Stockpiles", "Each selected polygon's pile, above a base fitted to its edge.", piles));
+        let others: Vec<&(u32, usize, String)> = grids.iter().filter(|(gr, gk, _)| (*gr, *gk) != (r, k)).collect();
+        let second = self.survey.second.filter(|s| others.iter().any(|(gr, gk, _)| (*gr, *gk) == *s)).or_else(|| others.first().map(|(gr, gk, _)| (*gr, *gk)));
+        let mut cut = Vec::new();
+        match second {
+            None => cut.push(text("Needs a second surface: make another DTM or DSM.", "warn")),
+            Some((r2, k2)) => {
+                cut.push(Widget::Choice { label: "Against".into(), columns: 1, options: others.iter().map(|(gr, gk, label)| option(label, &format!("Against {label}"), (*gr, *gk) == (r2, k2), run("survey.second", json!({ "result": gr, "grid": gk })))).collect() });
+                cut.push(primary("Compare surfaces", "The chosen surface against the second, cell by cell", run("analysis.cutfill", json!({ "a": { "result": r, "grid": k }, "b": { "result": r2, "grid": k2 } }))));
+            }
+        }
+        out.push(tool("Cut/fill", "One surface against another, cell by cell, with the volumes between them.", cut));
+        out.push(tool("Slope", "Slope (degrees) and aspect (the way the ground faces) as grids.", vec![primary("Make slope and aspect", "Make slope and aspect grids", run("analysis.slope", json!({ "result": r, "grid": k })))]));
+        out.push(tool(
+            "Drainage",
+            "Sinks filled, water followed downhill; streams where enough gathers.",
+            vec![number("Stream from (cells)", self.survey.threshold, "drainage.threshold"), primary("Trace streams", "Trace where water flows and gathers", run("analysis.drainage", json!({ "result": r, "grid": k, "threshold": self.survey.threshold })))],
+        ));
+        let mut flood = vec![number("Water level (m)", self.survey.flood, "flood.level"), Widget::Check { label: "From the last Point mark".into(), on: self.survey.flood_from_mark, run: run("survey.set", json!({ "key": "flood.from_mark", "value": !self.survey.flood_from_mark })) }];
+        let mut args = json!({ "result": r, "grid": k, "level": self.survey.flood });
+        if self.survey.flood_from_mark {
+            args["from"] = json!("mark");
+        }
+        flood.push(primary("Flood", "Flood the ground to the water level", run("analysis.flood", args)));
+        out.push(tool("Flood", "The ground under a water level: its area and volume.", flood));
         out
     }
 

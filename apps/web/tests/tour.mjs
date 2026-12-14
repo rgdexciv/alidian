@@ -177,6 +177,22 @@ async function tour(browser, theme) {
   await run(page, "view.iso");
   await settle(page);
   await shoot(page, theme, "15-terrain");
+
+  // Engineering: a road across the site, its profile in Results, the Engineering tools.
+  const scene = JSON.parse(await page.evaluate(() => window.__datum.snapshot("scene"))).scenes[0];
+  const midY = (scene.low[1] + scene.high[1]) / 2;
+  const kept = JSON.parse(await page.evaluate(() => window.__datum.project_json()));
+  kept.objects = [...(kept.objects ?? []), { id: "tour-road", name: "Road", shape: { kind: "polyline", points: [[scene.low[0] + 10, midY, 0], [scene.high[0] - 10, midY, 0]] } }];
+  await page.evaluate((text) => window.__datum.project_open(text), JSON.stringify(kept));
+  await run(page, "draw.select", { id: "tour-road" });
+  await run(page, "survey.block", { block: "engineering" });
+  await run(page, "analysis.profile", { result: dtm.id, width: 2 });
+  await page.waitForTimeout(1500);
+  await run(page, "layout.show_survey");
+  await run(page, "layout.show_results");
+  await run(page, "view.top");
+  await settle(page);
+  await shoot(page, theme, "16-engineering");
   await page.close();
 }
 

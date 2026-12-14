@@ -126,3 +126,39 @@ fn the_terrain_tools_say_what_they_need() {
     assert_eq!(button(&survey, "Make DTM").unwrap()["args"]["cell"], 1.0);
     assert!(button(&survey, "Draw a breakline").is_some());
 }
+
+#[test]
+fn the_engineering_tools_say_what_they_need() {
+    use datum_core::analysis::{Grid, NamedGrid, Outcome};
+    let mut s = Session::new();
+    let a = cloud(&mut s, "a.las");
+    s.run("survey.block", &json!({ "block": "engineering" })).unwrap();
+    assert!(says(&s, "survey", "Needs a DTM"));
+    s.run("analysis.run", &json!({ "scene": a, "job": { "kind": "dtm" } })).unwrap();
+    let job = s.take_analyses()[0].0;
+    let mut g = Grid::new([0.0, 0.0], [20.0, 20.0], 1.0).unwrap();
+    g.values.iter_mut().for_each(|v| *v = 1.0);
+    let outcome = Outcome { message: "A DTM.".into(), grids: vec![NamedGrid { name: "DTM".into(), grid: g }], ..Outcome::default() };
+    s.analysis_done(job, &serde_json::to_string(&outcome).unwrap()).unwrap();
+    assert!(says(&s, "survey", "Select a line"), "profiles and sections need a line");
+    assert!(says(&s, "survey", "Select a polygon"), "volumes need a polygon");
+    assert!(says(&s, "survey", "Needs a second surface"), "cut/fill needs two grids");
+    let survey = panel(&s, "survey");
+    assert_eq!(button(&survey, "Trace streams").unwrap()["args"], json!({ "result": 1, "grid": 0, "threshold": 500.0 }));
+    assert_eq!(button(&survey, "Make slope and aspect").unwrap()["args"], json!({ "result": 1, "grid": 0 }));
+    assert!(button(&survey, "Make profile").is_none(), "no line yet");
+    // A line and a polygon drawn and selected: their tools are ready.
+    let mut v: Value = serde_json::from_str(&s.project_json()).unwrap();
+    v["objects"] = json!([
+        { "id": "l", "name": "Road", "shape": { "kind": "polyline", "points": [[1.0, 5.0, 0.0], [18.0, 5.0, 0.0]] } },
+        { "id": "p", "name": "Pad", "shape": { "kind": "polygon", "points": [[2.0, 2.0, 0.0], [8.0, 2.0, 0.0], [8.0, 8.0, 0.0], [2.0, 8.0, 0.0]] } }
+    ]);
+    s.project_load(&v.to_string(), false).unwrap();
+    s.run("draw.select", &json!({ "id": "l" })).unwrap();
+    s.run("draw.select", &json!({ "id": "p", "add": true })).unwrap();
+    s.run("survey.set", &json!({ "key": "volume.level", "value": 0.5 })).unwrap();
+    let survey = panel(&s, "survey");
+    assert_eq!(button(&survey, "Make profile").unwrap()["args"]["result"], 1);
+    assert_eq!(button(&survey, "Measure volume").unwrap()["args"]["level"], 0.5);
+    assert!(button(&survey, "Measure stockpiles").is_some());
+}

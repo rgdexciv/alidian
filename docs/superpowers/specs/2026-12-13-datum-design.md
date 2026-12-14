@@ -215,8 +215,9 @@ Product source only: hand-written Rust in `crates/*/src` against TypeScript, TSX
 | End of Workflow (hats, tasks and ownership, packages and merge, review and rework, the permanent log, metrics; the project kept in IndexedDB) | 22,302 | 2,172 | 91.1% |
 | End of Processing (denoising and hiding noise, classification, registration and moves, georeferencing, colour from an orthophoto; the Survey and Results panels) | 25,618 | 2,322 | 91.7% |
 | End of Terrain (grids in results and the project file, DTM and DSM, the surface in the view, contours, breaklines; the Terrain tools) | 27,457 | 2,325 | 92.2% |
+| End of Engineering (charts and profiles, cross-sections, volumes and stockpiles, cut and fill, slope and aspect, drainage and floods; the Engineering tools) | 28,689 | 2,334 | 92.5% |
 
-Over the 90% target since the end of Annotation. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The section 10 blocks are mostly Rust, with their panels as data; the share is measured again at the end of each block. Alongside: 212 lines of GLSL shaders, 12,065 lines of Rust tests, 2,725 lines of browser tests (at the end of Terrain).
+Over the 90% target since the end of Annotation. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The section 10 blocks are mostly Rust, with their panels as data; the share is measured again at the end of each block. Alongside: 212 lines of GLSL shaders, 12,726 lines of Rust tests, 2,802 lines of browser tests (at the end of Engineering).
 
 ## 10. Later blocks (not in the first build)
 
