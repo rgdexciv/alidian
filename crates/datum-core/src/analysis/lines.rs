@@ -22,6 +22,7 @@ struct Kind {
 
 const CONTOUR: Kind = Kind { id: "contour", name: "Contour", color: [176, 132, 82], style: LineStyle::Solid, elevation: true };
 const MAJOR: Kind = Kind { id: "contour_major", name: "Major contour", color: [122, 82, 44], style: LineStyle::Solid, elevation: true };
+const STREAM: Kind = Kind { id: "stream", name: "Stream", color: [72, 140, 214], style: LineStyle::Solid, elevation: false };
 const BREAKLINE: Kind = Kind { id: super::terrain::BREAKLINE, name: "Breakline", color: [214, 92, 97], style: LineStyle::Dashed, elevation: false };
 
 impl Session {
@@ -83,6 +84,11 @@ impl Session {
             self.step(step, changes)?;
         }
         Ok(made)
+    }
+
+    /// Make streams as drawn lines with the Stream label, in one step.
+    pub(crate) fn stream_lines(&mut self, lines: Vec<Vec<[f64; 3]>>) -> Result<usize, String> {
+        self.survey_lines("Streams", lines.into_iter().map(|l| (&STREAM, l, None)).collect())
     }
 
     pub(crate) fn lines_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {

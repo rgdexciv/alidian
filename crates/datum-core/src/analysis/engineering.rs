@@ -4,7 +4,9 @@
 
 use super::chart::{profile, sections};
 use super::volume::{stockpile, volume, Against, Volume};
-use super::Table;
+use super::drainage::{drainage, flood};
+use super::slope::{aspect, cut_fill, slope};
+use super::{NamedGrid, Table};
 use super::Job;
 use crate::draw::Shape;
 use crate::session::Session;
@@ -129,6 +131,79 @@ impl Session {
                 let (scene, cloud) = self.grid_source(args);
                 let job = if piles { Job::Stockpiles } else { Job::Volume { level } };
                 self.engine_result(scene, cloud, job, message, vec![Table { title: if piles { "Stockpiles".into() } else { "Volume".into() }, columns, rows }], Vec::new(), Vec::new());
+                Ok(())
+            })(),
+            "analysis.cutfill" => (|| {
+                let a = self.named_grid(args.get("a").ok_or("This needs the first surface, \"a\".")?)?;
+                let b = self.named_grid(args.get("b").ok_or("This needs the second surface, \"b\".")?)?;
+                let d = cut_fill(&a, &b)?;
+                let area = d.cell * d.cell;
+                let (mut cut, mut fill, mut cut_area, mut fill_area, mut unknown) = (0.0, 0.0, 0.0, 0.0, 0usize);
+                for v in &d.values {
+                    match f64::from(*v) {
+                        x if x.is_nan() => unknown += 1,
+                        x if x > 0.0 => {
+                            cut += x * area;
+                            cut_area += area;
+                        }
+                        x if x < 0.0 => {
+                            fill -= x * area;
+                            fill_area += area;
+                        }
+                        _ => {}
+                    }
+                }
+                let table = Table { title: "Cut/fill".into(), columns: vec!["Measure".into(), "Value".into()], rows: vec![vec!["Cut".into(), format!("{cut:.3} m³")], vec!["Fill".into(), format!("{fill:.3} m³")], vec!["Net".into(), format!("{:.3} m³", cut - fill)], vec!["Cut area".into(), format!("{cut_area:.2} m²")], vec!["Fill area".into(), format!("{fill_area:.2} m²")], vec!["Unknown cells".into(), unknown.to_string()]] };
+                let (scene, cloud) = self.grid_source(args.get("a").unwrap_or(&Value::Null));
+                let message = format!("The first surface stands above the second by {cut:.2} m³ (cut) and below it by {fill:.2} m³ (fill); net {:.2} m³.", cut - fill);
+                self.engine_result(scene, cloud, Job::CutFill, message, vec![table], vec![NamedGrid { name: "Cut/fill".into(), grid: d }], Vec::new());
+                Ok(())
+            })(),
+            "analysis.slope" => (|| {
+                let grid = self.named_grid(args)?;
+                let (s, a) = (slope(&grid), aspect(&grid));
+                let st = s.stats();
+                let steep = s.values.iter().filter(|v| !v.is_nan() && **v > 30.0).count();
+                let share = if st.cells > 0 { 100.0 * steep as f64 / st.cells as f64 } else { 0.0 };
+                let table = Table { title: "Slope".into(), columns: vec!["Measure".into(), "Value".into()], rows: vec![vec!["Mean slope".into(), format!("{:.2}°", st.mean)], vec!["Steepest".into(), format!("{:.2}°", st.max)], vec!["Steeper than 30°".into(), format!("{share:.1}%")]] };
+                let (scene, cloud) = self.grid_source(args);
+                let message = format!("Slope: mean {:.1}°, steepest {:.1}°; {share:.1}% steeper than 30°. Aspect: the way the ground faces.", st.mean, st.max);
+                self.engine_result(scene, cloud, Job::Slope, message, vec![table], vec![NamedGrid { name: "Slope".into(), grid: s }, NamedGrid { name: "Aspect".into(), grid: a }], Vec::new());
+                Ok(())
+            })(),
+            "analysis.drainage" => (|| {
+                let grid = self.named_grid(args)?;
+                let threshold = number("threshold", 500.0).clamp(2.0, 1e9) as usize;
+                let d = drainage(&grid, threshold)?;
+                let made = self.stream_lines(d.streams)?;
+                let largest = d.outlets.iter().map(|(c, r)| d.accumulation.get(*c, *r).map_or(0.0, f64::from)).fold(0.0, f64::max) * grid.cell * grid.cell;
+                let table = Table { title: "Drainage".into(), columns: vec!["Measure".into(), "Value".into()], rows: vec![vec!["Streams".into(), made.to_string()], vec!["Outlets".into(), d.outlets.len().to_string()], vec!["Largest catchment".into(), format!("{largest:.0} m²")]] };
+                let (scene, cloud) = self.grid_source(args);
+                let message = format!("{made} streams where water from {threshold} cells or more gathers; the largest catchment is {largest:.0} m².");
+                self.engine_result(scene, cloud, Job::Drainage { threshold }, message, vec![table], vec![NamedGrid { name: "Flow".into(), grid: d.accumulation }], Vec::new());
+                Ok(())
+            })(),
+            "analysis.flood" => (|| {
+                let grid = self.named_grid(args)?;
+                let level = args.get("level").and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or("Give the water level.")?;
+                // From a place: the last Point mark.
+                let from = match args.get("from").and_then(Value::as_str) {
+                    Some("mark") => Some(self.measures.iter().rev().find(|m| m.kind == crate::measure::Kind::Point).and_then(|m| m.points.first()).map(|p| [p[0], p[1]]).ok_or("Mark the place with the Point tool first.")?),
+                    _ => None,
+                };
+                let f = flood(&grid, level, from)?;
+                let st = grid.stats();
+                let words = if f.area == 0.0 {
+                    format!("The water level {level} m is below all the ground: nothing floods.")
+                } else if f.depth.stats().cells == st.cells && from.is_none() {
+                    format!("The water level {level} m is above all the ground: the whole grid floods, {:.1} m² holding {:.2} m³.", f.area, f.volume)
+                } else {
+                    format!("Water to {level} m covers {:.1} m² and holds {:.2} m³{}.", f.area, f.volume, if from.is_some() { " where it reaches from the mark" } else { "" })
+                };
+                let table = Table { title: "Flood".into(), columns: vec!["Measure".into(), "Value".into()], rows: vec![vec!["Level".into(), format!("{level} m")], vec!["Area".into(), format!("{:.2} m²", f.area)], vec!["Volume".into(), format!("{:.3} m³", f.volume)]] };
+                let (scene, cloud) = self.grid_source(args);
+                let grids = if f.area > 0.0 { vec![NamedGrid { name: "Flood depth".into(), grid: f.depth }] } else { Vec::new() };
+                self.engine_result(scene, cloud, Job::Flood { level }, words, vec![table], grids, Vec::new());
                 Ok(())
             })(),
             _ => return None,

@@ -255,6 +255,11 @@ pub enum Job {
     Volume { level: Option<f64> },
     /// Stockpiles within polygons, above bases fitted to their edges.
     Stockpiles,
+    /// One surface minus another, slope and aspect, drainage, a flood: grids from grids.
+    CutFill,
+    Slope,
+    Drainage { threshold: usize },
+    Flood { level: f64 },
     /// A DSM: the highest point a cell, noise left out.
     Dsm {
         #[serde(default = "one")]
@@ -329,6 +334,10 @@ impl Job {
             Job::Sections { .. } => "Sections",
             Job::Volume { .. } => "Volume",
             Job::Stockpiles => "Stockpiles",
+            Job::CutFill => "Cut/fill",
+            Job::Slope => "Slope",
+            Job::Drainage { .. } => "Drainage",
+            Job::Flood { .. } => "Flood",
         }
     }
 
@@ -496,7 +505,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Dtm { cell, fill, breaklines } => terrain::dtm(cloud, *cell, *fill, breaklines, progress),
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
         Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
-        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles => Err("This is worked out from a grid, in the engine.".into()),
+        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
 
@@ -521,12 +530,14 @@ pub mod classify;
 pub mod colour;
 pub mod contour;
 pub mod denoise;
+pub mod drainage;
 pub mod edges;
 pub mod georef;
 pub mod lines;
 pub mod panels;
 pub mod engineering;
 pub mod register;
+pub mod slope;
 pub mod surface;
 pub mod terrain;
 pub mod volume;
