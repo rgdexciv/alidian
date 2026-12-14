@@ -20,6 +20,11 @@ export function choosePackages() {
   document.querySelector<HTMLInputElement>('[data-testid="packages-input"]')?.click();
 }
 
+/** Open the file picker for a list of control points (CSV or text). */
+export function chooseControls() {
+  document.querySelector<HTMLInputElement>('[data-testid="controls-input"]')?.click();
+}
+
 /** Open the file picker for an orthophoto and its world file. */
 export function chooseOrthophoto() {
   document.querySelector<HTMLInputElement>('[data-testid="ortho-input"]')?.click();
@@ -163,6 +168,21 @@ export function FileDrop() {
           Promise.all(files.map((file) => file.text())).then(
             (texts) => useStore.getState().engine?.merge_packages(JSON.stringify(texts)),
             () => useStore.getState().engine?.say("A package could not be read."),
+          );
+          e.target.value = "";
+        }}
+      />
+      <input
+        type="file"
+        accept=".csv,.txt"
+        className="hidden"
+        data-testid="controls-input"
+        onChange={(e) => {
+          // Control points' coordinates, a line a point.
+          const file = e.target.files?.[0];
+          file?.text().then(
+            (text) => useStore.getState().engine?.run("georef.paste", JSON.stringify({ text })),
+            () => useStore.getState().engine?.say(`${file.name} could not be read.`),
           );
           e.target.value = "";
         }}

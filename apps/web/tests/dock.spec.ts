@@ -92,7 +92,7 @@ test("a tab dropped on a panel's middle joins its tabs; dropped on the view's ed
   await open(page);
   // Clip onto the middle of Look (Labels shares its stack): one stack, Clip in front.
   await dragTab(page, "clip", ...(await centre(page.getByTestId("look-panel"))));
-  await expect.poll(async () => stacks((await topic<Layout>(page, "layout")).dock.root)).toContainEqual(["look", "labels", "photo", "clip"]);
+  await expect.poll(async () => stacks((await topic<Layout>(page, "layout")).dock.root)).toContainEqual(["look", "labels", "photo", "results", "clip"]);
   await expect(page.getByTestId("clip-panel")).toBeVisible();
   await expect(page.getByTestId("look-panel")).toHaveCount(0);
   await page.getByTestId("tab-look").click();
@@ -127,7 +127,7 @@ test("a closed panel comes back from the + menu, and the layout is remembered", 
   await page.getByRole("menuitem", { name: "Look" }).click();
   await expect(page.getByTestId("look-panel")).toBeVisible();
   const layout = await topic<Layout>(page, "layout");
-  expect(stacks(layout.dock.root)).toContainEqual(["files", "frames", "tasks", "metrics", "keys", "settings", "look"]);
+  expect(stacks(layout.dock.root)).toContainEqual(["files", "frames", "survey", "tasks", "metrics", "keys", "settings", "look"]);
 
   await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"settings","look"'));
   await ready(page, true);

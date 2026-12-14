@@ -150,6 +150,7 @@ export class Bridge {
           engine.analysis_failed(message.job, message.message);
           break;
         case "analyse-progress":
+          engine.analysis_progress(message.job, message.value);
           break;
         case "node-error":
           engine.node_failed(scene, message.id);

@@ -18,6 +18,10 @@ export class Engine {
      */
     analysis_image(job: number): string | undefined;
     /**
+     * How far an analysis has come in its worker, 0 to 1.
+     */
+    analysis_progress(job: number, value: number): void;
+    /**
      * Draw `frames` frames back to back, waiting for the GPU after each.
      * The caller times this to get the raw cost of a frame, free of vsync.
      */
@@ -175,6 +179,10 @@ export class Engine {
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
      */
     resize(css_w: number, css_h: number, dpr: number): void;
+    /**
+     * A result's tables as CSV, for saving.
+     */
+    result_csv(id: number): string | undefined;
     /**
      * Changes whenever the topic's snapshot would.
      */
@@ -379,6 +387,7 @@ export interface InitOutput {
     readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;
     readonly engine_analysis_image: (a: number, b: number) => [number, number];
+    readonly engine_analysis_progress: (a: number, b: number, c: number) => void;
     readonly engine_bench_draw: (a: number, b: number) => void;
     readonly engine_bench_fill: (a: number, b: number) => [number, number];
     readonly engine_bench_spin: (a: number, b: number) => void;
@@ -422,6 +431,7 @@ export interface InitOutput {
     readonly engine_recording_active: (a: number) => number;
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
+    readonly engine_result_csv: (a: number, b: number) => [number, number];
     readonly engine_revision: (a: number, b: number, c: number) => number;
     readonly engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly engine_say: (a: number, b: number, c: number) => void;

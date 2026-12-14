@@ -154,6 +154,17 @@ async function tour(browser, theme) {
   await run(page, "layout.show_metrics");
   await settle(page);
   await shoot(page, theme, "13-review-and-metrics");
+
+  // Processing: the Survey panel's tools; the cloud classified, shown by class, and its result.
+  await run(page, "who.set", { name: "Ana", role: "lead" });
+  await run(page, "task.close");
+  await run(page, "layout.show_survey");
+  await run(page, "analysis.run", { job: { kind: "classify" } });
+  await page.waitForFunction(() => JSON.parse(window.__datum.snapshot("analysis")).results.length > 0, null, { timeout: 120_000 });
+  await run(page, "color.mode", { mode: "class" });
+  await run(page, "layout.show_results");
+  await settle(page);
+  await shoot(page, theme, "14-survey-and-results");
   await page.close();
 }
 

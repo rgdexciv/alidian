@@ -172,11 +172,19 @@ static COMMANDS: &[Spec] = &[
     spec("task.merge_pick", "Merge one copy of a task that came back twice", "Work", &[], false),
     spec("layout.show_review", "Show the Review panel", "Layout", &[], true),
     spec("layout.show_metrics", "Show the Metrics panel", "Layout", &[], true),
+    spec("layout.show_survey", "Show the Survey panel", "Layout", &[], true),
+    spec("layout.show_results", "Show the Results panel", "Layout", &[], true),
     spec("analysis.run", "Run an analysis over a whole cloud", "Survey", &[], false),
     spec("analysis.register", "Register one cloud onto another", "Survey", &[], false),
     spec("analysis.apply", "Apply a result's move to its cloud", "Survey", &[], false),
     spec("analysis.colour", "Colour a cloud from an orthophoto", "Survey", &[], false),
     spec("analysis.undo", "Put back what a result changed", "Survey", &[], false),
+    spec("analysis.remove", "Remove a result from the list", "Survey", &[], false),
+    spec("survey.block", "Show a block's tools in the Survey panel", "Survey", &[], false),
+    spec("survey.cloud", "Choose the cloud the Survey tools work on", "Survey", &[], false),
+    spec("survey.onto", "Choose the cloud to register onto", "Survey", &[], false),
+    spec("survey.set", "Change a Survey tool's setting", "Survey", &[], false),
+    spec("georef.add_text", "Pair the last Point mark with typed coordinates", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),
     spec("georef.pick", "Pair the last Point mark with a pasted control point", "Survey", &[], false),
@@ -586,7 +594,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

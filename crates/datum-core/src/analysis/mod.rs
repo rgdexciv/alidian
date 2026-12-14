@@ -391,4 +391,5 @@ pub mod classify;
 pub mod colour;
 pub mod denoise;
 pub mod georef;
+pub mod panels;
 pub mod register;

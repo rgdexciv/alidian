@@ -1,6 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { lasHills, pngImage } from "./files";
-import { hillsFromAbove, pixel, run, stats, topic } from "./helpers";
+import { hillsFromAbove, pixel, ready, run, stats, topic } from "./helpers";
 
 interface Analysis {
   running: Array<{ job: number }>;
@@ -110,5 +111,46 @@ test("a cloud is coloured from an orthophoto and its world file, and put back", 
   await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(2);
   expect((await topic<Analysis>(page, "analysis")).results[1].message).toMatch(/^Put back the colours of \d{6} points/);
   await expect.poll(async () => { const [r, , b] = await east(); return r >= b; }, { timeout: 30_000 }).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a noisy cloud is cleaned and classified from the Survey panel, and put back from Results", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await ready(page);
+  await run(page, "view.motion", { on: false });
+  await page.getByTestId("file-input").setInputFiles({ name: "noisy.las", mimeType: "application/octet-stream", buffer: lasHills(60_000, [0, 0, 0], 400) });
+  await expect.poll(async () => (await stats(page)).total, { timeout: 60_000 }).toBe(60_000);
+  await run(page, "layout.show_survey");
+  await page.getByRole("button", { name: "Mark the cloud's noise" }).click();
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(1);
+  const cleaned = (await topic<Analysis>(page, "analysis")).results[0];
+  expect(cleaned.failed, cleaned.message).toBe(false);
+  // The 150 stray returns, 30 m up, are found.
+  expect(Number(cleaned.message.match(/(\d+)/)![1])).toBeGreaterThanOrEqual(150);
+  await page.getByRole("switch", { name: "Hide noise" }).click();
+  expect((await topic<{ hide_noise: boolean }>(page, "clip")).hide_noise).toBe(true);
+  await page.getByRole("button", { name: "Classify the cloud's points" }).click();
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 90_000 }).toBe(2);
+  await run(page, "layout.show_results");
+  await expect(page.getByTestId("result")).toHaveCount(2);
+  await expect(page.getByTestId("result").first()).toContainText("Classified:");
+  // Put back from its card.
+  await page.getByRole("button", { name: "Put back what Classify changed" }).click();
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(3);
+  expect((await topic<Analysis>(page, "analysis")).results[2].message).toMatch(/^Put back \d+ points/);
+  await expect(page.getByRole("button", { name: "Put back what Classify changed" })).toHaveCount(0);
+  // A result's table saves as CSV.
+  await run(page, "layout.show_survey");
+  await page.getByRole("button", { name: "Count the points in each class" }).click();
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 60_000 }).toBe(4);
+  await run(page, "layout.show_results");
+  const saved = page.waitForEvent("download");
+  await page.getByTestId("result").first().getByRole("button", { name: "Save CSV" }).click();
+  const csv = await readFile((await (await saved).path())!, "utf8");
+  expect(csv).toContain("Class,Points,Share");
+  // Control points come from a file, a line a point, and wait for their marks.
+  await page.getByTestId("controls-input").setInputFiles({ name: "controls.csv", mimeType: "text/csv", buffer: Buffer.from("name,E,N,H\nCP1,512000.5,4649000.5,101.2\nCP2,512040.0,4649001.0,101.9\n") });
+  await expect.poll(async () => (await topic<{ controls: Array<{ name: string; source: unknown }> }>(page, "analysis")).controls.map((c) => c.name)).toEqual(["CP1", "CP2"]);
   expect(errors).toEqual([]);
 });

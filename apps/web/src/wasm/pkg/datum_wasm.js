@@ -59,6 +59,14 @@ export class Engine {
         return v1;
     }
     /**
+     * How far an analysis has come in its worker, 0 to 1.
+     * @param {number} job
+     * @param {number} value
+     */
+    analysis_progress(job, value) {
+        wasm.engine_analysis_progress(this.__wbg_ptr, job, value);
+    }
+    /**
      * Draw `frames` frames back to back, waiting for the GPU after each.
      * The caller times this to get the raw cost of a frame, free of vsync.
      * @param {number} frames
@@ -609,6 +617,20 @@ export class Engine {
      */
     resize(css_w, css_h, dpr) {
         wasm.engine_resize(this.__wbg_ptr, css_w, css_h, dpr);
+    }
+    /**
+     * A result's tables as CSV, for saving.
+     * @param {number} id
+     * @returns {string | undefined}
+     */
+    result_csv(id) {
+        const ret = wasm.engine_result_csv(this.__wbg_ptr, id);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
     }
     /**
      * Changes whenever the topic's snapshot would.

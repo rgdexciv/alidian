@@ -544,6 +544,16 @@ impl Engine {
         self.session.analysis_image(job)
     }
 
+    /// How far an analysis has come in its worker, 0 to 1.
+    pub fn analysis_progress(&mut self, job: u32, value: f32) {
+        self.session.analysis_progress(job, value);
+    }
+
+    /// A result's tables as CSV, for saving.
+    pub fn result_csv(&self, id: u32) -> Option<String> {
+        self.session.result_csv(id)
+    }
+
     /// An analysis could not be done in its worker.
     pub fn analysis_failed(&mut self, job: u32, why: &str) {
         self.session.analysis_failed(job, why);

@@ -2,7 +2,7 @@
 
 import { save } from "@/engine/bridge";
 import { run, useStore, useTopic } from "@/engine/store";
-import { chooseFiles, chooseFolder, chooseLabels, choosePackages, chooseProject } from "./FileDrop";
+import { chooseControls, chooseFiles, chooseFolder, chooseLabels, chooseOrthophoto, choosePackages, chooseProject } from "./FileDrop";
 import { Plot, type PlotWidget } from "./Plot";
 import { PhotoView, type PhotoWidget } from "./PhotoView";
 
@@ -110,6 +110,12 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "datum-labels.json");
   else if (what === "labels-import") chooseLabels();
   else if (what === "merge-packages") choosePackages();
+  else if (what === "ortho") chooseOrthophoto();
+  else if (what === "controls") chooseControls();
+  else if (what === "result-csv" && engine && args) {
+    const csv = engine.result_csv(Number(args.result));
+    if (csv) save(new Blob([csv], { type: "text/csv" }), `datum-result-${Number(args.result)}.csv`);
+  }
   else if (what === "metrics-csv" && engine) save(new Blob([engine.metrics_csv()], { type: "text/csv" }), "datum-metrics.csv");
   else if (what === "save-package" && engine && args) {
     try {

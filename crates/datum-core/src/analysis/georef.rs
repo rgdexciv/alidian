@@ -213,7 +213,7 @@ impl Controls {
 }
 
 /// The numbers and the leading name of a pasted line.
-fn line_of(line: &str) -> (Option<String>, Vec<f64>) {
+pub(crate) fn line_of(line: &str) -> (Option<String>, Vec<f64>) {
     let parts: Vec<&str> = line.split([',', ';', '\t', ' ']).map(str::trim).filter(|p| !p.is_empty()).collect();
     let mut numbers = Vec::new();
     let mut name = None;
@@ -266,7 +266,7 @@ impl Session {
             found.turn
         );
         let table = Table { title: "Control points".into(), columns: vec!["Point".into(), "dX (m)".into(), "dY (m)".into(), "dZ (m)".into(), "Miss (m)".into()], rows };
-        let id = self.analyses.results.len() as u32 + 1;
+        let id = self.analyses.next_result_id();
         self.analyses.results.push(AnalysisResult {
             id,
             scene,

@@ -1,7 +1,10 @@
 // Small point-cloud files made on the spot, so no binary fixtures live in git.
 
-/** Rolling hills over a 100 m square: `n` points as a LAS 1.2 file with colour. */
-export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0]): Buffer {
+/**
+ * Rolling hills over a 100 m square: `n` points as a LAS 1.2 file with
+ * colour. With `noiseEvery`, every so many points is a stray return 30 m up.
+ */
+export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0], noiseEvery = 0): Buffer {
   const header = Buffer.alloc(227);
   header.write("LASF", 0, "latin1");
   header[24] = 1;
@@ -28,7 +31,8 @@ export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0]
   for (let i = 0; i < n; i++) {
     const x = random() * 100;
     const y = random() * 100;
-    const z = 6 * Math.sin(x * 0.08) * Math.cos(y * 0.07) + 2 * Math.sin(x * 0.31 + y * 0.23);
+    const ground = 6 * Math.sin(x * 0.08) * Math.cos(y * 0.07) + 2 * Math.sin(x * 0.31 + y * 0.23);
+    const z = noiseEvery > 0 && i % noiseEvery === 0 ? ground + 30 : ground;
     const at = i * 26;
     const p = [x, y, z];
     for (let axis = 0; axis < 3; axis++) {
@@ -39,7 +43,7 @@ export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0]
     body.writeUInt16LE(Math.floor(random() * 65535), at + 12);
     body[at + 14] = 1 | (1 << 3);
     body[at + 15] = 2;
-    const shade = Math.round(((z + 8) / 16) * 200) + 40;
+    const shade = Math.round(((ground + 8) / 16) * 200) + 40;
     body.writeUInt16LE(shade * 256, at + 20);
     body.writeUInt16LE((shade + 10) * 256, at + 22);
     body.writeUInt16LE((shade - 20) * 256, at + 24);

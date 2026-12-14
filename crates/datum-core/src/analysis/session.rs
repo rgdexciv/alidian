@@ -49,8 +49,29 @@ pub struct Analyses {
     queue: Vec<(u32, u32, String)>,
     /// Handed to a worker: job number to its scene and job.
     running: BTreeMap<u32, (u32, Job)>,
+    /// How far each running analysis has come, 0 to 1.
+    progress: BTreeMap<u32, f32>,
     follow: BTreeMap<u32, Follow>,
     pub results: Vec<AnalysisResult>,
+    /// The last result's number: numbers are never used twice, even after a removal.
+    last_result: u32,
+}
+
+impl Analyses {
+    pub(crate) fn next_result_id(&mut self) -> u32 {
+        self.last_result = self.last_result.wrapping_add(1).max(1);
+        self.last_result
+    }
+
+    /// The title of the analysis running on a cloud, if one is.
+    pub(crate) fn running_on(&self, scene: u32) -> Option<&'static str> {
+        self.running.values().find(|(s, _)| *s == scene).map(|(_, job)| job.title())
+    }
+
+    /// Each running analysis: its cloud, title and how far it has come.
+    pub(crate) fn running_list(&self) -> Vec<(u32, &'static str, f32)> {
+        self.running.iter().map(|(n, (scene, job))| (*scene, job.title(), self.progress.get(n).copied().unwrap_or(0.0))).collect()
+    }
 }
 
 impl Session {
@@ -146,6 +167,12 @@ impl Session {
                 self.say(&format!("Undoing {} on {}.", found.title, found.cloud));
                 Ok(())
             })(),
+            "analysis.remove" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to remove.")?;
+                let at = self.analyses.results.iter().position(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
+                self.analyses.results.remove(at);
+                Ok(())
+            })(),
             "analysis.apply" => (|| {
                 let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to apply.")?;
                 let found = self.analyses.results.iter().find(|r| u64::from(r.id) == id).cloned().ok_or("There is no such result.")?;
@@ -186,6 +213,7 @@ impl Session {
 
     fn analysis_result(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>, tree: Option<Octree>) -> Result<(), String> {
         let (scene, spec) = self.analyses.running.remove(&job).ok_or("That analysis is not running.")?;
+        self.analyses.progress.remove(&job);
         let follow = self.analyses.follow.remove(&job);
         let cloud = self.scene(scene).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
         let outcome = outcome.unwrap_or_default();
@@ -207,7 +235,7 @@ impl Session {
                     self.touch("analysis");
                 }
                 Err(why) => {
-                    let id = self.analyses.results.len() as u32 + 1;
+                    let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
                     self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false });
@@ -249,7 +277,7 @@ impl Session {
         if let (Some(Follow::Onto { fixed }), false) = (&follow, failed) {
             message = format!("{cloud} onto {fixed}: {message}");
         }
-        let id = self.analyses.results.len() as u32 + 1;
+        let id = self.analyses.next_result_id();
         self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform, applied: false });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
@@ -274,6 +302,19 @@ impl Session {
     pub fn analysis_done_with(&mut self, job: u32, outcome: &str, tree: Option<Octree>) -> Result<(), String> {
         let outcome: Outcome = serde_json::from_str(outcome).map_err(|e| format!("The analysis gave an answer that could not be read: {e}"))?;
         self.analysis_result(job, Some(outcome), None, tree)
+    }
+
+    /// How far a running analysis has come, 0 to 1, as its worker says.
+    pub fn analysis_progress(&mut self, job: u32, value: f32) {
+        if !self.analyses.running.contains_key(&job) || !value.is_finite() {
+            return;
+        }
+        let value = value.clamp(0.0, 1.0);
+        let before = self.analyses.progress.insert(job, value).unwrap_or(0.0);
+        // The panels follow in steps of a hundredth, not every message.
+        if (value - before).abs() >= 0.01 {
+            self.touch("analysis");
+        }
     }
 
     /// An analysis could not be done; why is said.

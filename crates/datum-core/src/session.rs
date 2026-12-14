@@ -175,6 +175,8 @@ pub struct Session {
     pub(crate) analyses: crate::analysis::session::Analyses,
     /// Control points for georeferencing.
     pub(crate) georef: crate::analysis::georef::Controls,
+    /// The Survey panel's choices and settings.
+    pub(crate) survey: crate::analysis::panels::Survey,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -258,6 +260,7 @@ impl Session {
             work: crate::workflow::Work::default(),
             analyses: crate::analysis::session::Analyses::default(),
             georef: crate::analysis::georef::Controls::default(),
+            survey: crate::analysis::panels::Survey::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }
