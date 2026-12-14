@@ -165,6 +165,18 @@ async function tour(browser, theme) {
   await run(page, "layout.show_results");
   await settle(page);
   await shoot(page, theme, "14-survey-and-results");
+
+  // Terrain: the DTM shown as a lit surface, with its contours, and the Terrain tools.
+  await run(page, "survey.block", { block: "terrain" });
+  await run(page, "analysis.dtm", {});
+  await page.waitForFunction(() => JSON.parse(window.__datum.snapshot("analysis")).results.length > 1, null, { timeout: 120_000 });
+  const done = JSON.parse(await page.evaluate(() => window.__datum.snapshot("analysis"))).results;
+  const dtm = done[done.length - 1];
+  await run(page, "analysis.show", { result: dtm.id, grid: 0 });
+  await run(page, "analysis.contours", { result: dtm.id, minor: 1, major: 5 });
+  await run(page, "view.iso");
+  await settle(page);
+  await shoot(page, theme, "15-terrain");
   await page.close();
 }
 

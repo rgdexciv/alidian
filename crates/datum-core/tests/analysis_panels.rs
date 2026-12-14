@@ -102,3 +102,27 @@ fn results_show_their_message_tables_and_actions() {
     let topic: Value = serde_json::from_str(&s.snapshot("analysis")).unwrap();
     assert_eq!(topic["results"][0]["id"], 2);
 }
+
+#[test]
+fn the_terrain_tools_say_what_they_need() {
+    use datum_core::analysis::{Grid, NamedGrid, Outcome};
+    let mut s = Session::new();
+    let a = cloud(&mut s, "a.las");
+    s.run("survey.block", &json!({ "block": "terrain" })).unwrap();
+    assert!(says(&s, "survey", "Needs ground points"), "the cloud has no classes yet");
+    assert!(says(&s, "survey", "Needs a DTM"), "contours need a grid");
+    assert!(button(&panel(&s, "survey"), "Make contours").is_none());
+    // A DTM made: contours and breaklines offer it.
+    s.run("analysis.run", &json!({ "scene": a, "job": { "kind": "summary" } })).unwrap();
+    let job = s.take_analyses()[0].0;
+    let mut g = Grid::new([0.0, 0.0], [10.0, 10.0], 1.0).unwrap();
+    g.set(0, 0, 1.0);
+    let outcome = Outcome { message: "A DTM.".into(), grids: vec![NamedGrid { name: "DTM".into(), grid: g }], ..Outcome::default() };
+    s.analysis_done(job, &serde_json::to_string(&outcome).unwrap()).unwrap();
+    s.run("survey.set", &json!({ "key": "contours.minor", "value": 0.5 })).unwrap();
+    let survey = panel(&s, "survey");
+    assert_eq!(button(&survey, "Make contours").unwrap()["args"], json!({ "result": 1, "grid": 0, "minor": 0.5, "major": 5.0 }));
+    assert_eq!(button(&survey, "Trace breaklines").unwrap()["args"]["result"], 1);
+    assert_eq!(button(&survey, "Make DTM").unwrap()["args"]["cell"], 1.0);
+    assert!(button(&survey, "Draw a breakline").is_some());
+}

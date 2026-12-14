@@ -8,7 +8,7 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// The blocks of spec section 10 that are built, in their order.
-const BLOCKS: [(&str, &str); 1] = [("processing", "Processing")];
+const BLOCKS: [(&str, &str); 2] = [("processing", "Processing"), ("terrain", "Terrain")];
 
 /// The Survey panel's choices: the block shown, the cloud its tools work on,
 /// and each tool's settings.
@@ -21,11 +21,19 @@ pub struct Survey {
     pub onto: Option<u32>,
     pub voxel: f64,
     pub scale: bool,
+    /// DTM cell and fill, DSM cell, in metres.
+    pub dtm: [f64; 2],
+    pub dsm: f64,
+    /// Contour intervals (minor, major) and the breaklines' angle.
+    pub contours: [f64; 2],
+    pub degrees: f64,
+    /// The grid contours and breaklines are made from: a result and its place in it.
+    pub grid: Option<(u32, usize)>,
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None }
     }
 }
 
@@ -40,6 +48,10 @@ fn setting(key: &str) -> Option<(f64, f64)> {
         "classify.window" => (3.0, 500.0),
         "classify.tolerance" => (0.01, 5.0),
         "register.voxel" => (0.01, 100.0),
+        "dtm.cell" | "dsm.cell" => (0.05, 100.0),
+        "dtm.fill" => (0.0, 1000.0),
+        "contours.minor" | "contours.major" => (0.01, 1000.0),
+        "breaklines.degrees" => (1.0, 89.0),
         _ => return None,
     })
 }
@@ -129,8 +141,23 @@ impl Session {
                     "classify.slope" => s.classify[1] = value,
                     "classify.window" => s.classify[2] = value,
                     "classify.tolerance" => s.classify[3] = value,
+                    "dtm.cell" => s.dtm[0] = value,
+                    "dtm.fill" => s.dtm[1] = value,
+                    "dsm.cell" => s.dsm = value,
+                    "contours.minor" => s.contours[0] = value,
+                    "contours.major" => s.contours[1] = value,
+                    "breaklines.degrees" => s.degrees = value,
                     _ => s.voxel = value,
                 }
+                Ok(())
+            })(),
+            "survey.grid" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"result\".")?;
+                let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
+                if !self.survey_grids().iter().any(|(r, g, _)| *r == id && *g == k) {
+                    return Err("There is no such grid.".to_string());
+                }
+                self.survey.grid = Some((id, k));
                 Ok(())
             })(),
             "georef.add_text" => (|| {
@@ -173,6 +200,10 @@ impl Session {
         let busy = self.analyses_running_on(scene);
         if let Some(title) = &busy {
             out.push(text(format!("{name} is busy with {title}: its tools wait for it."), "warn"));
+        }
+        if self.survey.block == "terrain" {
+            out.extend(self.terrain_tools(scene, &name, busy.is_some()));
+            return out;
         }
         let go = |label: &str, title: &str, job: Job| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: run("analysis.run", json!({ "scene": scene, "job": job })) }, busy.is_some());
         let [k, sigma, radius] = self.survey.denoise;
@@ -254,6 +285,74 @@ impl Session {
         out
     }
 
+    /// Grids that lines can be made from: result, place, and a name to show.
+    fn survey_grids(&self) -> Vec<(u32, usize, String)> {
+        self.analyses
+            .results
+            .iter()
+            .rev()
+            .flat_map(|r| r.grids.iter().enumerate().filter(|(_, g)| g.grid.is_some()).map(move |(k, g)| (r.id, k, format!("{} of {} (result {})", g.name, r.cloud, r.id))))
+            .take(20)
+            .collect()
+    }
+
+    /// The Terrain block's tools.
+    fn terrain_tools(&self, scene: u32, name: &str, busy: bool) -> Vec<Widget> {
+        let primary = |label: &str, title: String, r: crate::panel::Run, off: bool| unless(Widget::Button { label: label.to_string(), title, pressed: None, disabled: false, primary: true, run: r }, off);
+        let mut out = Vec::new();
+        let [cell, fill] = self.survey.dtm;
+        let classed = self.scene(scene).is_some_and(|s| s.tree.attrs.contains(crate::cloud::Attrs::CLASS));
+        let drawn = self.drawing.objects.iter().filter(|o| o.label.as_deref() == Some(super::terrain::BREAKLINE)).count();
+        let mut dtm = vec![number("Cell (m)", cell, "dtm.cell"), number("Fill gaps up to (m)", fill, "dtm.fill")];
+        if !classed {
+            dtm.push(text(format!("Needs ground points: classify {name} first (Processing)."), "warn"));
+        }
+        dtm.push(text(
+            match drawn {
+                0 => "No breaklines drawn: draw one to hold the ground's edges.".to_string(),
+                1 => "1 drawn breakline will be burned in.".to_string(),
+                n => format!("{n} drawn breaklines will be burned in."),
+            },
+            "dim",
+        ));
+        dtm.push(primary("Make DTM", format!("Make a DTM of {name} from its ground points"), run("analysis.dtm", json!({ "scene": scene, "cell": cell, "fill": fill })), busy || !classed));
+        dtm.push(button("Draw a breakline", "Draw a line with the Breakline label", run("survey.breakline", Value::Null)));
+        out.push(tool("DTM", "The bare ground: each cell the mean height of its ground points at its middle, drawn breaklines burned in, gaps filled so far.", dtm));
+        out.push(tool(
+            "DSM",
+            "The tops: the highest point in each cell, noise left out.",
+            vec![number("Cell (m)", self.survey.dsm, "dsm.cell"), primary("Make DSM", format!("Make a DSM of {name}"), run("analysis.run", json!({ "scene": scene, "job": { "kind": "dsm", "cell": self.survey.dsm } })), busy)],
+        ));
+        let grids = self.survey_grids();
+        let chosen = self.survey.grid.filter(|(r, k)| grids.iter().any(|(gr, gk, _)| gr == r && gk == k)).or_else(|| grids.first().map(|(r, k, _)| (*r, *k)));
+        let pick = |grids: &[(u32, usize, String)]| Widget::Choice {
+            label: "From".into(),
+            columns: 1,
+            options: grids.iter().map(|(r, k, label)| option(label, &format!("Use {label}"), chosen == Some((*r, *k)), run("survey.grid", json!({ "result": r, "grid": k })))).collect(),
+        };
+        let [minor, major] = self.survey.contours;
+        let mut contours = Vec::new();
+        let mut edges = Vec::new();
+        match chosen {
+            None => {
+                contours.push(text("Needs a DTM: make one above.", "warn"));
+                edges.push(text("Needs a DTM: make one above.", "warn"));
+            }
+            Some((r, k)) => {
+                contours.push(pick(&grids));
+                contours.push(number("Every (m)", minor, "contours.minor"));
+                contours.push(number("Major every (m)", major, "contours.major"));
+                contours.push(primary("Make contours", "Make contour lines from the chosen grid".into(), run("analysis.contours", json!({ "result": r, "grid": k, "minor": minor, "major": major })), false));
+                edges.push(pick(&grids));
+                edges.push(number("Turn of slope (°)", self.survey.degrees, "breaklines.degrees"));
+                edges.push(primary("Trace breaklines", "Trace breaklines where the chosen grid's slope turns sharply".into(), run("analysis.breaklines", json!({ "result": r, "grid": k, "degrees": self.survey.degrees })), false));
+            }
+        }
+        out.push(tool("Contours", "Lines of equal height, labelled with their elevation; every so many a major one.", contours));
+        out.push(tool("Breaklines", "Lines where the ground's slope turns sharply: ridges, kerbs, the tops and toes of banks.", edges));
+        out
+    }
+
     /// The title of the analysis running on a cloud, if one is.
     fn analyses_running_on(&self, scene: u32) -> Option<String> {
         self.analyses.running_on(scene).map(str::to_string)
@@ -285,7 +384,8 @@ impl Session {
                         let span = if st.cells > 0 { format!(", {:.2} to {:.2} m", st.min, st.max) } else { ", no cell known".to_string() };
                         let shown = self.analyses.shown() == Some((r.id, k));
                         let toggle = if shown { button("Hide", &format!("Hide {} in the view", g.name), run("analysis.hide", Value::Null)) } else { button("Show", &format!("Show {} in the view", g.name), run("analysis.show", json!({ "result": r.id, "grid": k }))) };
-                        items.push(crate::panel::row(&g.name, vec![text(format!("{size}{span}"), "dim"), toggle, action("Save grid", "grid-ascii", json!({ "result": r.id, "grid": k }), false)]));
+                        items.push(text(format!("{}: {size}{span}", g.name), "dim"));
+                        items.push(group("", vec![toggle, action("Save grid", "grid-ascii", json!({ "result": r.id, "grid": k }), false)]));
                         if shown {
                             // The legend: the ramp from the lowest to the highest.
                             let stops = crate::ramp::find(&self.ramp, &self.ramps).map(|r| r.stops().to_vec()).unwrap_or_default();
@@ -293,7 +393,7 @@ impl Session {
                             items.push(text(format!("Coloured by height: {:.2} m to {:.2} m. The ramp is chosen in the Look panel.", st.min, st.max), "dim"));
                         }
                     }
-                    None => items.push(crate::panel::row(&g.name, vec![text(format!("{size}: too large to keep in the project file; made again when {} opens.", r.cloud), "warn")])),
+                    None => items.push(text(format!("{}: {size}: too large to keep in the project file; made again when {} opens.", g.name, r.cloud), "warn")),
                 }
             }
             let mut buttons = Vec::new();

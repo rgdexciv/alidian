@@ -38,3 +38,23 @@ test("a dtm is shown in the view and saved as a grid", async ({ page }) => {
   expect(text).toContain("NODATA_value -9999");
   expect(errors).toEqual([]);
 });
+
+test("a classified cloud becomes a dtm with contours, from the Survey panel", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await hillsFromAbove(page);
+  await run(page, "layout.show_survey");
+  await page.getByRole("button", { name: "Classify the cloud's points" }).click();
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 90_000 }).toBe(1);
+  await page.getByRole("radio", { name: "Terrain" }).click();
+  await page.getByRole("button", { name: "Make a DTM of hills.las from its ground points" }).click();
+  await expect.poll(async () => (await topic<Analysis>(page, "analysis")).results.length, { timeout: 90_000 }).toBe(2);
+  expect((await topic<Analysis>(page, "analysis")).results[1].message).toMatch(/^DTM of/);
+  await page.getByRole("button", { name: "Make contour lines from the chosen grid" }).click();
+  const drawn = async () => (await topic<{ objects: Array<{ label?: string }> }>(page, "draw")).objects;
+  await expect.poll(async () => (await drawn()).filter((o) => o.label === "contour" || o.label === "contour_major").length, { timeout: 10_000 }).toBeGreaterThan(5);
+  // The lines are one step to take back.
+  await run(page, "edit.undo");
+  await expect.poll(async () => (await drawn()).length).toBe(0);
+  expect(errors).toEqual([]);
+});

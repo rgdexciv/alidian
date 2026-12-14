@@ -190,6 +190,7 @@ static COMMANDS: &[Spec] = &[
     spec("survey.cloud", "Choose the cloud the Survey tools work on", "Survey", &[], false),
     spec("survey.onto", "Choose the cloud to register onto", "Survey", &[], false),
     spec("survey.set", "Change a Survey tool's setting", "Survey", &[], false),
+    spec("survey.grid", "Choose the grid contours and breaklines are made from", "Survey", &[], false),
     spec("georef.add_text", "Pair the last Point mark with typed coordinates", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),
