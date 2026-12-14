@@ -493,8 +493,11 @@ fn summary(cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Outcome {
 
 pub mod classify;
 pub mod colour;
+pub mod contour;
 pub mod denoise;
+pub mod edges;
 pub mod georef;
+pub mod lines;
 pub mod panels;
 pub mod register;
 pub mod surface;

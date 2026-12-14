@@ -7,8 +7,8 @@ use super::Grid;
 use std::collections::HashMap;
 
 /// The most contour lines, and points in them all, one run may make.
-pub const MOST_LINES: usize = 20_000;
-pub const MOST_POINTS: usize = 2_000_000;
+pub const MOST_LINES: usize = 5_000;
+pub const MOST_POINTS: usize = 500_000;
 
 /// One contour line: its height, whether it is a major one, its points
 /// (the first repeated at the end when the line is a ring).
@@ -70,7 +70,7 @@ fn pieces(v: [f64; 4], level: f64, c: usize, r: usize) -> Vec<(Side, Side)> {
 
 /// Keep the points of a line that matter to within `tolerance` in plan
 /// (Douglas–Peucker, without recursion).
-fn simplify(points: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
+pub(crate) fn simplify(points: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
     if points.len() < 3 {
         return points.to_vec();
     }
