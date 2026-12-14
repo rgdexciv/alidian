@@ -2,7 +2,7 @@
 //! cloud's worker, the outcome comes back as a result, and parts whose
 //! points changed are read again.
 
-use super::{Grid, Job, NamedGrid, Outcome, Table};
+use super::{Grid, GridStats, Job, NamedGrid, Outcome, Table};
 use crate::octree::Octree;
 use crate::session::Session;
 use serde::Serialize;
@@ -28,6 +28,8 @@ pub struct AnalysisResult {
     pub applied: bool,
     /// Its move was found before the cloud last moved, so it no longer fits.
     pub stale: bool,
+    /// How many points its cloud had: a cloud of the same name and size is its cloud.
+    pub points: u64,
     /// Grids it made.
     pub grids: Vec<KeptGrid>,
     /// Charts it made.
@@ -43,11 +45,14 @@ pub struct KeptGrid {
     pub rows: usize,
     pub cell: f64,
     pub grid: Option<Grid>,
+    /// What it holds, worked out once.
+    pub stats: GridStats,
 }
 
 impl KeptGrid {
     fn of(g: NamedGrid) -> KeptGrid {
-        KeptGrid { name: g.name, cols: g.grid.cols, rows: g.grid.rows, cell: g.grid.cell, grid: Some(g.grid) }
+        let stats = g.grid.stats();
+        KeptGrid { name: g.name, cols: g.grid.cols, rows: g.grid.rows, cell: g.grid.cell, grid: Some(g.grid), stats }
     }
 }
 
@@ -55,7 +60,7 @@ impl KeptGrid {
 impl Serialize for KeptGrid {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let stats = self.grid.as_ref().map(Grid::stats);
+        let stats = self.grid.as_ref().map(|_| self.stats);
         let mut st = s.serialize_struct("KeptGrid", 7)?;
         st.serialize_field("name", &self.name)?;
         st.serialize_field("cols", &self.cols)?;
@@ -103,6 +108,8 @@ struct SavedResult {
     #[serde(default)]
     stale: bool,
     #[serde(default)]
+    points: u64,
+    #[serde(default)]
     grids: Vec<SavedGrid>,
     #[serde(default)]
     charts: Vec<super::chart::Chart>,
@@ -124,11 +131,11 @@ pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, Str
                 .take(16)
                 .map(|g| match g.grid {
                     Some(grid) => KeptGrid::of(NamedGrid { name: g.name, grid }),
-                    None => KeptGrid { name: g.name, cols: g.cols, rows: g.rows, cell: g.cell, grid: None },
+                    None => KeptGrid { name: g.name, cols: g.cols, rows: g.rows, cell: g.cell, grid: None, stats: GridStats::default() },
                 })
                 .collect();
             let title = r.job.title();
-            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, grids, charts: r.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() }
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() }
         })
         .collect())
 }
@@ -164,6 +171,8 @@ pub struct Analyses {
     pub results: Vec<AnalysisResult>,
     /// The last result's number: numbers are never used twice, even after a removal.
     last_result: u32,
+    /// Results whose grids could not be made again this visit: not tried again.
+    refill_failed: std::collections::BTreeSet<u32>,
     /// The grid shown in the view as a surface: its result and its place in it.
     shown: Option<(u32, usize)>,
     /// Counts changes to what the surface shows.
@@ -199,7 +208,8 @@ impl Session {
     pub(crate) fn engine_result(&mut self, scene: u32, cloud: String, job: Job, message: String, tables: Vec<Table>, grids: Vec<NamedGrid>, charts: Vec<super::chart::Chart>) -> u32 {
         let id = self.analyses.next_result_id();
         let title = job.title();
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts });
+        let points = self.scene(scene).map_or(0, |s| s.tree.total);
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts });
         self.say(&message);
         self.touch_all(&["analysis", "status"]);
         id
@@ -417,7 +427,7 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, grids: Vec::new(), charts: Vec::new() });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new() });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
@@ -442,6 +452,9 @@ impl Session {
                 None => {
                     if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == result) {
                         r.grids = outcome.grids.into_iter().take(16).map(KeptGrid::of).collect();
+                        // What it says now is what this run gave.
+                        r.message = outcome.message.clone();
+                        r.tables = outcome.tables.clone();
                     }
                     if self.analyses.shown.is_some_and(|(r, _)| r == result) {
                         self.analyses.surface_rev = self.analyses.surface_rev.wrapping_add(1);
@@ -449,7 +462,12 @@ impl Session {
                     self.say(&format!("Made the grids of {} on {cloud} again.", spec.title()));
                     self.analysis_cloud_opened(scene);
                 }
-                Some(why) => self.say(&format!("The grids of {} on {cloud} could not be made again: {why}", spec.title())),
+                Some(why) => {
+                    self.analyses.refill_failed.insert(result);
+                    self.say(&format!("The grids of {} on {cloud} could not be made again: {why}", spec.title()));
+                    // The others still are.
+                    self.analysis_cloud_opened(scene);
+                }
             }
             self.touch_all(&["analysis", "status"]);
             return Ok(());
@@ -513,7 +531,8 @@ impl Session {
             }
         }
         let id = self.analyses.next_result_id();
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() });
+        let points = self.scene(scene).map_or(0, |s| s.tree.total);
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
@@ -545,13 +564,22 @@ impl Session {
         let Some(name) = self.scene(scene).map(|s| s.name.clone()) else {
             return;
         };
-        for r in self.analyses.results.iter_mut().filter(|r| r.scene == NO_SCENE && r.cloud == name) {
+        let total = self.scene(scene).map_or(0, |s| s.tree.total);
+        // A cloud of the same name and size is the result's cloud (an unknown size, from an older file, goes by name).
+        for r in self.analyses.results.iter_mut().filter(|r| r.scene == NO_SCENE && r.cloud == name && (r.points == 0 || r.points == total)) {
             r.scene = scene;
         }
         if self.analyses.running.values().any(|(s, _)| *s == scene) {
             return;
         }
-        let next = self.analyses.results.iter().find(|r| r.scene == scene && !r.failed && r.grids.iter().any(|g| g.grid.is_none())).map(|r| (r.id, r.job.clone()));
+        // Only a DTM's or a DSM's grids are made again: a saved file never starts any other job.
+        let failed = &self.analyses.refill_failed;
+        let next = self
+            .analyses
+            .results
+            .iter()
+            .find(|r| r.scene == scene && !r.failed && !failed.contains(&r.id) && matches!(r.job, Job::Dtm { .. } | Job::Dsm { .. }) && r.grids.iter().any(|g| g.grid.is_none()))
+            .map(|r| (r.id, r.job.clone()));
         if let Some((id, job)) = next {
             if let Ok(number) = self.analysis_queue(scene, job) {
                 self.analyses.follow.insert(number, Follow::Refill { result: id });
@@ -586,7 +614,7 @@ impl Session {
             .take(200)
             .map(|r| {
                 let grids: Vec<Value> = r.grids.iter().map(|g| json!({ "name": g.name, "cols": g.cols, "rows": g.rows, "cell": g.cell, "grid": g.grid.as_ref().filter(|x| x.values.len() <= KEEP_CELLS) })).collect();
-                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "grids": grids, "charts": r.charts })
+                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "points": r.points, "grids": grids, "charts": r.charts })
             })
             .collect();
         json!(list)
@@ -596,6 +624,9 @@ impl Session {
     pub(crate) fn results_replace(&mut self, results: Vec<AnalysisResult>) {
         self.analyses.last_result = results.iter().map(|r| r.id).max().unwrap_or(0).max(self.analyses.last_result);
         self.analyses.results = results;
+        self.analyses.refill_failed.clear();
+        // The surface shown was another project's.
+        self.surface_show(None);
         let open: Vec<u32> = self.scenes().map(|(id, _)| id).collect();
         for id in open {
             self.analysis_cloud_opened(id);
@@ -611,7 +642,15 @@ impl Session {
 
     /// Changes when the surface to draw changes (what is shown, or the colour ramp).
     pub fn surface_key(&self) -> u64 {
-        (u64::from(self.analyses.surface_rev) << 32) | u64::from(self.revision("look"))
+        // The colours come from the ramp alone: other Look changes keep the mesh.
+        let ramp = self.paint().ramp;
+        let hash = ramp.iter().flatten().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193));
+        (u64::from(self.analyses.surface_rev) << 32) | u64::from(hash)
+    }
+
+    /// Whether a result's grids are being made again now.
+    pub(crate) fn refilling(&self, result: u32) -> bool {
+        self.analyses.follow.values().any(|f| matches!(f, Follow::Refill { result: r } if *r == result))
     }
 
     /// The surface to draw, and where its base is in session coordinates.

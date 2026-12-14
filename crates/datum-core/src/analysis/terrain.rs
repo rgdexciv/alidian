@@ -25,8 +25,24 @@ fn noise(class: Option<&u8>) -> bool {
 }
 
 /// An empty grid over the cloud's plan.
-fn grid_over(cloud: &dyn Cloud, cell: f64) -> Result<Grid, String> {
-    let (lo, hi) = cloud.bounds().ok_or("The cloud has no points.")?;
+/// Where the points a grid is made from lie in plan (the DTM's ground,
+/// the DSM's points without noise), so far stray points do not stretch it.
+fn bounds_where(cloud: &dyn Cloud, keep: &dyn Fn(Option<&u8>) -> bool) -> Option<([f64; 2], [f64; 2])> {
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    cloud.each(&mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if keep(c.class.get(i)) && w[0].is_finite() && w[1].is_finite() {
+                lo = [lo[0].min(w[0]), lo[1].min(w[1])];
+                hi = [hi[0].max(w[0]), hi[1].max(w[1])];
+            }
+        }
+        true
+    });
+    (lo[0] <= hi[0] && lo[1] <= hi[1]).then_some((lo, hi))
+}
+
+fn grid_over(cloud: &dyn Cloud, cell: f64, keep: &dyn Fn(Option<&u8>) -> bool, none: &str) -> Result<Grid, String> {
+    let (lo, hi) = bounds_where(cloud, keep).ok_or_else(|| none.to_string())?;
     let need = ((hi[0] - lo[0]) / cell).ceil().max(1.0) * ((hi[1] - lo[1]) / cell).ceil().max(1.0);
     if need > super::grid::MOST_CELLS as f64 {
         let fits = (((hi[0] - lo[0]) * (hi[1] - lo[1])) / super::grid::MOST_CELLS as f64).sqrt();
@@ -161,7 +177,7 @@ pub fn burn(grid: &mut Grid, line: &[[f64; 3]]) -> usize {
 pub fn dtm(cloud: &dyn Cloud, cell: f64, fill: f64, breaklines: &[Vec<[f64; 3]>], progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
     let cell = sane_cell(cell);
     let fill = if fill.is_finite() { fill.clamp(0.0, 1000.0) } else { 10.0 };
-    let mut grid = grid_over(cloud, cell)?;
+    let mut grid = grid_over(cloud, cell, &|c| c == Some(&2), "Classify the cloud first: the DTM is made from its ground points (class 2), and this cloud has none.")?;
     let (cols, rows, n) = (grid.cols, grid.rows, grid.values.len());
     // Each cell's ground points: how many, and their mean height and place in the cell.
     let mut count = vec![0u32; n];
@@ -206,7 +222,8 @@ pub fn dtm(cloud: &dyn Cloud, cell: f64, fill: f64, breaklines: &[Vec<[f64; 3]>]
                 match (a, b) {
                     (Some((pa, oa)), Some((pb, ob))) => {
                         let run = (ob + f64::from(pb[axis])) - (oa + f64::from(pa[axis]));
-                        if run.abs() > 1e-9 {
+                        // Means closer than half a cell make noise into slope.
+                        if run.abs() >= cell * 0.5 {
                             f64::from(pb[2] - pa[2]) / run
                         } else {
                             0.0
@@ -223,6 +240,8 @@ pub fn dtm(cloud: &dyn Cloud, cell: f64, fill: f64, breaklines: &[Vec<[f64; 3]>]
                 }
                 at(cc as usize, rr as usize).map(|p| (p, (if axis == 0 { dc } else { dr }) as f64 * cell))
             };
+            // A slope is carried from both sides where it can be, else from
+            // one; either way only across means at least half a cell apart.
             let pick = |a: Option<([f32; 3], f64)>, b: Option<([f32; 3], f64)>, axis: usize| match (a, b) {
                 (Some(_), Some(_)) => slope(a, b, axis),
                 (None, Some(_)) => slope(here, b, axis),
@@ -260,7 +279,7 @@ pub fn dtm(cloud: &dyn Cloud, cell: f64, fill: f64, breaklines: &[Vec<[f64; 3]>]
 
 pub fn dsm(cloud: &dyn Cloud, cell: f64, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
     let cell = sane_cell(cell);
-    let mut grid = grid_over(cloud, cell)?;
+    let mut grid = grid_over(cloud, cell, &|c| !noise(c), "The cloud has no points but noise.")?;
     let cols = grid.cols;
     let total = cloud.count().max(1);
     let mut seen = 0u64;

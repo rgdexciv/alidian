@@ -10,6 +10,10 @@ use crate::draw::{Object, ObjectId, Shape};
 use crate::session::Session;
 use serde_json::{json, Value};
 
+/// Lines made from grids (contours, slope breaks, streams) the drawing holds at most, and their points.
+const MOST_GRID_LINES: usize = 10_000;
+const MOST_GRID_POINTS: usize = 500_000;
+
 /// A label lines are made with: its id, name and colour, and whether it
 /// carries an elevation.
 struct Kind {
@@ -23,6 +27,8 @@ struct Kind {
 const CONTOUR: Kind = Kind { id: "contour", name: "Contour", color: [176, 132, 82], style: LineStyle::Solid, elevation: true };
 const MAJOR: Kind = Kind { id: "contour_major", name: "Major contour", color: [122, 82, 44], style: LineStyle::Solid, elevation: true };
 const STREAM: Kind = Kind { id: "stream", name: "Stream", color: [72, 140, 214], style: LineStyle::Solid, elevation: false };
+/// Lines traced from a DTM where its slope turns: not burned into later DTMs.
+const TRACED: Kind = Kind { id: "slope_break", name: "Slope break", color: [232, 152, 74], style: LineStyle::Dashed, elevation: false };
 const BREAKLINE: Kind = Kind { id: super::terrain::BREAKLINE, name: "Breakline", color: [214, 92, 97], style: LineStyle::Dashed, elevation: false };
 
 impl Session {
@@ -54,8 +60,19 @@ impl Session {
         g.grid.clone().ok_or_else(|| format!("{} is made again when {} opens; it can be used then.", g.name, r.cloud))
     }
 
-    /// Make lines as drawn objects, in one step named `step`.
+    /// Make lines as drawn objects, in one step named `step`. Lines made
+    /// from grids are bounded across runs, since the drawing is drawn and
+    /// kept whole with every change.
     fn survey_lines(&mut self, step: &str, lines: Vec<(&Kind, Vec<[f64; 3]>, Option<f64>)>) -> Result<usize, String> {
+        let made_from_grids = |o: &&Object| matches!(o.label.as_deref(), Some("contour" | "contour_major" | "slope_break" | "stream"));
+        let (have_lines, have_points) = self.drawing.objects.iter().filter(made_from_grids).fold((0usize, 0usize), |(l, p), o| (l + 1, p + o.shape.points().len()));
+        let new_points: usize = lines.iter().map(|(_, p, _)| p.len()).sum();
+        if have_lines + lines.len() > MOST_GRID_LINES || have_points + new_points > MOST_GRID_POINTS {
+            return Err(format!(
+                "The drawing already holds {have_lines} lines made from grids ({have_points} points); these {} more would pass {MOST_GRID_LINES} lines or {MOST_GRID_POINTS} points. Remove some contours or streams first, or use a wider interval.",
+                lines.len()
+            ));
+        }
         let mut kinds: Vec<&Kind> = Vec::new();
         for (k, _, _) in &lines {
             if !kinds.iter().any(|x| x.id == k.id) {
@@ -107,11 +124,13 @@ impl Session {
                 let grid = self.named_grid(args)?;
                 let degrees = number("degrees", 20.0);
                 let found = breaklines(&grid, degrees);
-                let lines = found.into_iter().map(|l| (&BREAKLINE, l, None)).collect();
-                let made = self.survey_lines("Breaklines", lines)?;
-                self.say(&match made {
-                    0 => format!("No place turns by more than {degrees}°: no breaklines."),
-                    n => format!("{n} breaklines where the ground turns by more than {degrees}°."),
+                let capped = found.len() >= super::edges::MOST_LINES;
+                let lines = found.into_iter().map(|l| (&TRACED, l, None)).collect();
+                let made = self.survey_lines("Slope breaks", lines)?;
+                self.say(&match (made, capped) {
+                    (0, _) => format!("No place turns by more than {degrees}°: no slope breaks."),
+                    (n, false) => format!("{n} slope breaks where the ground turns by more than {degrees}°. They are not burned into DTMs; draw a breakline for that."),
+                    (n, true) => format!("{n} slope breaks, the most one run makes: the ground turns by more than {degrees}° in many places; try a larger angle."),
                 });
                 Ok(())
             })(),

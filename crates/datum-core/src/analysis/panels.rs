@@ -380,7 +380,8 @@ impl Session {
                 let size = format!("{} × {} cells of {} m", g.cols, g.rows, g.cell);
                 match &g.grid {
                     Some(grid) => {
-                        let st = grid.stats();
+                        let st = g.stats;
+                        let _ = grid;
                         let span = if st.cells > 0 { format!(", {:.2} to {:.2} m", st.min, st.max) } else { ", no cell known".to_string() };
                         let shown = self.analyses.shown() == Some((r.id, k));
                         let toggle = if shown { button("Hide", &format!("Hide {} in the view", g.name), run("analysis.hide", Value::Null)) } else { button("Show", &format!("Show {} in the view", g.name), run("analysis.show", json!({ "result": r.id, "grid": k }))) };
@@ -393,7 +394,9 @@ impl Session {
                             items.push(text(format!("Coloured by height: {:.2} m to {:.2} m. The ramp is chosen in the Look panel.", st.min, st.max), "dim"));
                         }
                     }
-                    None => items.push(text(format!("{}: {size}: too large to keep in the project file; made again when {} opens.", g.name, r.cloud), "warn")),
+                    None if self.refilling(r.id) => items.push(text(format!("{}: {size}: being made again.", g.name), "dim")),
+                    None if matches!(r.job, Job::Dtm { .. } | Job::Dsm { .. }) => items.push(text(format!("{}: {size}: too large to keep in the project file; made again when {} opens.", g.name, r.cloud), "warn")),
+                    None => items.push(text(format!("{}: {size}: too large to keep in the project file; make it again from its DTM.", g.name), "warn")),
                 }
             }
             for c in r.charts.iter().take(3) {

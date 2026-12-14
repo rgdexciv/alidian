@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { lasHills, pngImage } from "./files";
-import { hillsFromAbove, pixel, ready, run, stats, topic } from "./helpers";
+import { hillsFromAbove, keptProject, pixel, ready, run, stats, topic } from "./helpers";
 
 interface Analysis {
   running: Array<{ job: number }>;
@@ -23,6 +23,8 @@ test("an analysis runs in the cloud's worker and comes back as a result", async 
   expect(result.message).toContain("120000 points");
   expect(result.tables[0].rows.length).toBeGreaterThan(0);
   expect((await topic<Analysis>(page, "analysis")).running).toHaveLength(0);
+  // The result is kept by the page with the project, so a reload keeps it.
+  await expect.poll(() => keptProject(page), { timeout: 10_000 }).toContain("Points by class");
   expect(errors).toEqual([]);
 });
 

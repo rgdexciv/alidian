@@ -92,6 +92,6 @@ fn contours_and_breaklines_become_labelled_lines_in_one_step_each() {
     s.run("analysis.breaklines", &json!({ "result": 1, "degrees": 20.0 })).unwrap();
     let lines = objects(&s);
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0]["label"], "breakline");
+    assert_eq!(lines[0]["label"], "slope_break", "traced, not drawn");
     assert!(s.run("analysis.contours", &json!({ "result": 9 })).is_err());
 }

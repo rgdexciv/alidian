@@ -55,19 +55,20 @@ fn a_dtm_needs_ground_points() {
 
 #[test]
 fn gaps_are_filled_only_so_far() {
-    // Ground west of x = 20; to the east, only a few unclassified points.
+    // Ground west of x = 20 and east of x = 32; between them, none (a building, say).
     let mut points: Vec<([f64; 3], u8)> = Vec::new();
-    for i in 0..80 {
+    for i in 0..160 {
         for j in 0..40 {
-            points.push(([f64::from(i) * 0.25, f64::from(j) * 0.25, 1.0], 2));
+            let x = f64::from(i) * 0.25;
+            points.push(([x, f64::from(j) * 0.25, 1.0], if (20.0..32.0).contains(&x) { 6 } else { 2 }));
         }
     }
-    points.push(([39.5, 9.5, 1.0], 1));
     let g = grid_of(Job::Dtm { cell: 1.0, fill: 5.0, breaklines: Vec::new() }, &build(&points)).unwrap();
-    assert!((f64::from(g.at(22.5, 5.0).expect("filled 2.5 m out")) - 1.0).abs() < 1e-4);
-    assert!(g.at(24.5, 5.0).is_some(), "filled 4.5 m out");
+    assert!((f64::from(g.at(22.5, 5.0).expect("filled 2.5 m in")) - 1.0).abs() < 1e-4);
+    assert!(g.at(24.5, 5.0).is_some(), "filled 4.5 m in from the west");
     assert!(g.at(25.5, 5.0).is_none(), "not 6 m from the last ground cell");
-    assert!(g.at(38.5, 5.0).is_none());
+    assert!(g.at(26.5, 5.0).is_none());
+    assert!(g.at(27.5, 5.0).is_some(), "filled 4.5 m in from the east");
 }
 
 #[test]

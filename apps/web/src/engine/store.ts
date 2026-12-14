@@ -151,7 +151,7 @@ export function sync(engine: Engine) {
     seen.set(topic, revision);
     const text = engine.snapshot(topic);
     (changed ??= {})[topic] = JSON.parse(text);
-    if (topic === "draw" || topic === "measure" || topic === "labels" || topic === "work") keepProject(engine);
+    if (topic === "draw" || topic === "measure" || topic === "labels" || topic === "work" || topic === "analysis") keepProject(engine);
     if (topic === "settings") {
       try {
         window.localStorage.setItem(SETTINGS_KEY, text);

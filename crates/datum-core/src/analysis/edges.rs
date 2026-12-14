@@ -11,15 +11,17 @@ const LEAST_CELLS: usize = 3;
 /// The most breaklines one run may make.
 pub const MOST_LINES: usize = 5_000;
 
-/// The direction a grid's surface faces at a cell, from its neighbours.
-fn normal(grid: &Grid, c: usize, r: usize) -> Option<DVec3> {
-    if c == 0 || r == 0 || c + 1 >= grid.cols || r + 1 >= grid.rows {
+/// The direction a grid's surface faces at a cell, from the cells `span`
+/// away on each side: about a metre, so a fine grid's roughness is not
+/// read as the ground turning.
+fn normal(grid: &Grid, c: usize, r: usize, span: usize) -> Option<[f32; 3]> {
+    if c < span || r < span || c + span >= grid.cols || r + span >= grid.rows {
         return None;
     }
-    let (w, e, s, n) = (grid.get(c - 1, r)?, grid.get(c + 1, r)?, grid.get(c, r - 1)?, grid.get(c, r + 1)?);
-    let dzdx = f64::from(e - w) / (2.0 * grid.cell);
-    let dzdy = f64::from(n - s) / (2.0 * grid.cell);
-    Some(DVec3::new(-dzdx, -dzdy, 1.0).normalize())
+    let (w, e, s, n) = (grid.get(c - span, r)?, grid.get(c + span, r)?, grid.get(c, r - span)?, grid.get(c, r + span)?);
+    let run = 2.0 * grid.cell * span as f64;
+    let n = DVec3::new(-f64::from(e - w) / run, -f64::from(n - s) / run, 1.0).normalize();
+    Some([n.x as f32, n.y as f32, n.z as f32])
 }
 
 /// Zhang–Suen thinning of a mask to lines one cell wide.
@@ -63,8 +65,10 @@ pub fn breaklines(grid: &Grid, degrees: f64) -> Vec<Vec<[f64; 3]>> {
     let degrees = if degrees.is_finite() { degrees.clamp(1.0, 89.0) } else { 20.0 };
     let limit = degrees.to_radians().cos();
     let (cols, rows) = (grid.cols, grid.rows);
-    let normals: Vec<Option<DVec3>> = (0..rows).flat_map(|r| (0..cols).map(move |c| (c, r))).map(|(c, r)| normal(grid, c, r)).collect();
-    let n = |c: i64, r: i64| -> Option<DVec3> { (c >= 0 && r >= 0 && (c as usize) < cols && (r as usize) < rows).then(|| normals.get(r as usize * cols + c as usize).copied().flatten()).flatten() };
+    let span = ((1.0 / grid.cell).round() as usize).clamp(1, 16);
+    let normals: Vec<Option<[f32; 3]>> = (0..rows).flat_map(|r| (0..cols).map(move |c| (c, r))).map(|(c, r)| normal(grid, c, r, span)).collect();
+    let n = |c: i64, r: i64| -> Option<DVec3> { (c >= 0 && r >= 0 && (c as usize) < cols && (r as usize) < rows).then(|| normals.get(r as usize * cols + c as usize).copied().flatten().map(|v| DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])))).flatten() };
+    let s = span as i64;
     let mut mask = vec![false; cols * rows];
     for r in 0..rows {
         for c in 0..cols {
@@ -72,7 +76,7 @@ pub fn breaklines(grid: &Grid, degrees: f64) -> Vec<Vec<[f64; 3]>> {
             // The surface on either side, across each of four directions.
             let turned = [((-1, 0), (1, 0)), ((0, -1), (0, 1)), ((-1, -1), (1, 1)), ((-1, 1), (1, -1))]
                 .iter()
-                .any(|((ac, ar), (bc, br))| matches!((n(ci + ac, ri + ar), n(ci + bc, ri + br)), (Some(a), Some(b)) if a.dot(b) < limit));
+                .any(|((ac, ar), (bc, br))| matches!((n(ci + ac * s, ri + ar * s), n(ci + bc * s, ri + br * s)), (Some(a), Some(b)) if a.dot(b) < limit));
             if turned && grid.get(c, r).is_some() {
                 if let Some(m) = mask.get_mut(r * cols + c) {
                     *m = true;

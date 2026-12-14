@@ -119,27 +119,39 @@ pub fn contours(grid: &Grid, minor: f64, major: f64) -> Result<Vec<Contour>, Str
     if levels > MOST_LINES {
         return Err(format!("A {minor} m interval over heights from {:.2} to {:.2} m gives {levels} levels: use a wider interval.", st.min, st.max));
     }
-    let mut out: Vec<Contour> = Vec::new();
-    let mut total = 0usize;
-    for k in first..=last {
-        let level = k as f64 * minor;
-        // Each side crossed, with the pieces that meet there.
-        let mut ends: HashMap<Side, Vec<usize>> = HashMap::new();
-        let mut segs: Vec<(Side, Side)> = Vec::new();
-        for r in 0..grid.rows.saturating_sub(1) {
-            for c in 0..grid.cols.saturating_sub(1) {
-                let (Some(a), Some(b), Some(d), Some(e)) = (grid.get(c, r), grid.get(c + 1, r), grid.get(c + 1, r + 1), grid.get(c, r + 1)) else {
-                    continue;
-                };
-                for piece in pieces([f64::from(a), f64::from(b), f64::from(d), f64::from(e)], level, c, r) {
-                    ends.entry(piece.0).or_default().push(segs.len());
-                    ends.entry(piece.1).or_default().push(segs.len());
-                    segs.push(piece);
+    // One pass over the squares: each gives the pieces of the levels it
+    // spans, and the run is refused as soon as the pieces pass the bound.
+    let mut levels_found: std::collections::BTreeMap<i64, Vec<(Side, Side)>> = std::collections::BTreeMap::new();
+    let mut pieces_made = 0usize;
+    for r in 0..grid.rows.saturating_sub(1) {
+        for c in 0..grid.cols.saturating_sub(1) {
+            let (Some(a), Some(b), Some(d), Some(e)) = (grid.get(c, r), grid.get(c + 1, r), grid.get(c + 1, r + 1), grid.get(c, r + 1)) else {
+                continue;
+            };
+            let v = [f64::from(a), f64::from(b), f64::from(d), f64::from(e)];
+            let (lo, hi) = v.iter().fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+            // Levels at or above the lowest corner and below the highest cross the square.
+            let (k0, k1) = ((lo / minor).ceil() as i64, (hi / minor).ceil() as i64 - 1);
+            for k in k0.max(first)..=k1.min(last) {
+                for piece in pieces(v, k as f64 * minor, c, r) {
+                    pieces_made += 1;
+                    if pieces_made > MOST_POINTS {
+                        return Err(format!("These intervals would make more than {MOST_POINTS} contour points: use a wider interval, or a coarser grid."));
+                    }
+                    levels_found.entry(k).or_default().push(piece);
                 }
             }
         }
-        if segs.len() + total > MOST_POINTS {
-            return Err(format!("These intervals would make more than {MOST_POINTS} contour points: use a wider interval, or a coarser grid."));
+    }
+    let mut out: Vec<Contour> = Vec::new();
+    let mut total = 0usize;
+    for (k, segs) in levels_found {
+        let level = k as f64 * minor;
+        // Each side crossed, with the pieces that meet there.
+        let mut ends: HashMap<Side, Vec<usize>> = HashMap::with_capacity(segs.len() * 2);
+        for (i, piece) in segs.iter().enumerate() {
+            ends.entry(piece.0).or_default().push(i);
+            ends.entry(piece.1).or_default().push(i);
         }
         // Chain the pieces: open lines from their loose ends first, then rings.
         let mut used = vec![false; segs.len()];

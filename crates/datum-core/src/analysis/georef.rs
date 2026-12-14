@@ -317,6 +317,7 @@ impl Session {
             transform: Some(found.transform),
             applied: false,
             stale: false,
+            points: self.scene(scene).map_or(0, |s| s.tree.total),
             grids: Vec::new(),
             charts: Vec::new(),
         });

@@ -62,7 +62,8 @@ fn results(s: &Session) -> Vec<Value> {
 
 /// A finished analysis on the open cloud, giving `grid`.
 fn result_with(s: &mut Session, scene: u32, grid: Grid) {
-    s.run("analysis.run", &json!({ "scene": scene, "job": { "kind": "summary" } })).unwrap();
+    // A DTM: its grid, when too large to keep, is made again.
+    s.run("analysis.run", &json!({ "scene": scene, "job": { "kind": "dtm" } })).unwrap();
     let job = s.take_analyses()[0].0;
     let outcome = Outcome { message: "Made a grid.".into(), undo: Some(4), grids: vec![NamedGrid { name: "DTM".into(), grid }], ..Outcome::default() };
     s.analysis_done(job, &serde_json::to_string(&outcome).unwrap()).unwrap();

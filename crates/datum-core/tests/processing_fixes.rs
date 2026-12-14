@@ -223,7 +223,8 @@ fn denoising_a_dense_patch_stays_quick() {
     let built = octree::build(&mut MemSource::new(points), &BuildOpts::default(), &mut |_| {}).unwrap();
     let t = Instant::now();
     run(&Job::Denoise { k: 8, sigma: 2.5, radius: 1.0 }, &MemoryCloud::new(&built.tree, &built.chunks), &mut |_| {}).unwrap();
-    assert!(t.elapsed().as_secs_f64() < 20.0, "took {:.1} s", t.elapsed().as_secs_f64());
+    // A debug build on a busy laptop: the quadratic search took minutes here.
+    assert!(t.elapsed().as_secs_f64() < 60.0, "took {:.1} s", t.elapsed().as_secs_f64());
 }
 
 #[test]

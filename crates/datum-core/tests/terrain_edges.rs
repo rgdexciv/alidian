@@ -23,7 +23,8 @@ fn a_ridge_is_traced_as_one_breakline() {
     assert!(line.iter().all(|p| (p[0] - 10.0).abs() < 0.6), "along the ridge: {line:?}");
     let ys: Vec<f64> = line.iter().map(|p| p[1]).collect();
     let span = ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
-    assert!(span > 12.0, "most of the ridge's 15 m: {span}");
+    // The ground is judged over a metre each way, so the line stops two metres short of the grid's edges.
+    assert!(span > 10.0, "most of the ridge's 15 m: {span}");
     assert!(line.len() <= 4, "one cell wide, so straight: {} points", line.len());
     let rising = ys.windows(2).all(|w| w[1] > w[0]);
     let falling = ys.windows(2).all(|w| w[1] < w[0]);
