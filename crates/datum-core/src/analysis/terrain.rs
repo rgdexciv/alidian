@@ -8,6 +8,9 @@
 
 use super::{Cloud, Grid, NamedGrid, Outcome, Table};
 
+/// The label of drawn lines burned into a DTM.
+pub const BREAKLINE: &str = "breakline";
+
 /// A cell size that can be used: 5 cm to 100 m; 1 m otherwise.
 fn sane_cell(cell: f64) -> f64 {
     if cell.is_finite() && cell > 0.0 {
@@ -159,7 +162,7 @@ pub fn dtm(cloud: &dyn Cloud, cell: f64, fill: f64, breaklines: &[Vec<[f64; 3]>]
     let cell = sane_cell(cell);
     let fill = if fill.is_finite() { fill.clamp(0.0, 1000.0) } else { 10.0 };
     let mut grid = grid_over(cloud, cell)?;
-    let (cols, n) = (grid.cols, grid.values.len());
+    let (cols, rows, n) = (grid.cols, grid.rows, grid.values.len());
     // Each cell's ground points: how many, and their mean height and place in the cell.
     let mut count = vec![0u32; n];
     let mut mean = vec![[0.0f32; 3]; n];
@@ -215,7 +218,7 @@ pub fn dtm(cloud: &dyn Cloud, cell: f64, fill: f64, breaklines: &[Vec<[f64; 3]>]
             let here = Some((m, 0.0));
             let side = |dc: i64, dr: i64, axis: usize| -> Option<([f32; 3], f64)> {
                 let (cc, rr) = (c as i64 + dc, r as i64 + dr);
-                if cc < 0 || rr < 0 {
+                if cc < 0 || rr < 0 || cc as usize >= cols || rr as usize >= rows {
                     return None;
                 }
                 at(cc as usize, rr as usize).map(|p| (p, (if axis == 0 { dc } else { dr }) as f64 * cell))

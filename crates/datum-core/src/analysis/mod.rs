@@ -224,6 +224,21 @@ pub enum Job {
     Move { transform: [f64; 16] },
     /// A move solved from control points (with scale, or a turn and shift only).
     Georef { scale: bool },
+    /// A DTM from the ground points, with drawn breaklines burned in and
+    /// gaps filled up to `fill` metres.
+    Dtm {
+        #[serde(default = "one")]
+        cell: f64,
+        #[serde(default = "ten")]
+        fill: f64,
+        #[serde(default)]
+        breaklines: Vec<Vec<[f64; 3]>>,
+    },
+    /// A DSM: the highest point a cell, noise left out.
+    Dsm {
+        #[serde(default = "one")]
+        cell: f64,
+    },
     /// Colour each point from an orthophoto: the image the page hands the
     /// worker, placed by its world file's six numbers.
     Colour { world: [f64; 6], image: String },
@@ -241,6 +256,10 @@ pub enum Job {
         #[serde(default = "three_tenths")]
         tolerance: f64,
     },
+}
+
+fn ten() -> f64 {
+    10.0
 }
 
 fn half() -> f64 {
@@ -283,6 +302,8 @@ impl Job {
             Job::Move { .. } => "Move",
             Job::Georef { .. } => "Georeference",
             Job::Colour { .. } => "Colour",
+            Job::Dtm { .. } => "DTM",
+            Job::Dsm { .. } => "DSM",
         }
     }
 
@@ -378,6 +399,8 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Move { .. } => Err("Moving a cloud is done by its worker, which builds its index again.".into()),
         Job::Georef { .. } => Err("Georeferencing is solved from control points, not run over the cloud.".into()),
         Job::Colour { .. } => Err("Colouring needs its image, which the cloud's worker is handed.".into()),
+        Job::Dtm { cell, fill, breaklines } => terrain::dtm(cloud, *cell, *fill, breaklines, progress),
+        Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
     }
 }
 
@@ -403,3 +426,4 @@ pub mod denoise;
 pub mod georef;
 pub mod panels;
 pub mod register;
+pub mod terrain;

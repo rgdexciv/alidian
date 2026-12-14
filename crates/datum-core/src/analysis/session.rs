@@ -239,6 +239,17 @@ impl Session {
                 self.say(&format!("Registering {} onto {}: sampling {}.", name_of(self, moving), name_of(self, fixed), name_of(self, fixed)));
                 Ok(())
             })(),
+            "analysis.dtm" => (|| {
+                let scene = self.analysis_scene(args)?;
+                let number = |key: &str, or: f64| args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(or);
+                // Lines drawn with the Breakline label are burned in.
+                let breaklines: Vec<Vec<[f64; 3]>> = self.drawing.objects.iter().filter(|o| o.label.as_deref() == Some(super::terrain::BREAKLINE)).filter_map(|o| match &o.shape { crate::draw::Shape::Polyline { points } => Some(points.clone()), _ => None }).collect();
+                let lines = breaklines.len();
+                self.analysis_queue(scene, Job::Dtm { cell: number("cell", 1.0), fill: number("fill", 10.0), breaklines })?;
+                let with = if lines == 0 { String::new() } else { format!(" with {lines} breakline{}", if lines == 1 { "" } else { "s" }) };
+                self.say(&format!("DTM of {}{with}: working.", name_of(self, scene)));
+                Ok(())
+            })(),
             "analysis.colour" => (|| {
                 let files: Vec<(String, Option<String>)> = args
                     .get("files")
