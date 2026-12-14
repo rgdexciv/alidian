@@ -26,6 +26,8 @@ pub struct AnalysisResult {
     pub transform: Option<[f64; 16]>,
     /// Its move was applied to the cloud.
     pub applied: bool,
+    /// Its move was found before the cloud last moved, so it no longer fits.
+    pub stale: bool,
     /// Grids it made.
     pub grids: Vec<KeptGrid>,
 }
@@ -97,6 +99,8 @@ struct SavedResult {
     #[serde(default)]
     applied: bool,
     #[serde(default)]
+    stale: bool,
+    #[serde(default)]
     grids: Vec<SavedGrid>,
 }
 
@@ -120,7 +124,7 @@ pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, Str
                 })
                 .collect();
             let title = r.job.title();
-            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, grids }
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, grids }
         })
         .collect())
 }
@@ -269,7 +273,11 @@ impl Session {
                     .filter_map(|f| Some((f.get("name")?.as_str()?.to_string(), f.get("text").and_then(Value::as_str).map(str::to_string))))
                     .collect();
                 let (world, image) = super::colour::orthophoto(&files)?;
-                let scene = self.analysis_scene(args)?;
+                // The cloud named, else the one the Survey panel works on.
+                let scene = match args.get("scene") {
+                    Some(_) => self.analysis_scene(args)?,
+                    None => self.survey_cloud().map(|(id, _)| id).map_or_else(|| self.analysis_scene(args), Ok)?,
+                };
                 self.analysis_queue(scene, Job::Colour { world, image: image.clone() })?;
                 self.say(&format!("Colouring {} from {image}: working.", name_of(self, scene)));
                 Ok(())
@@ -280,6 +288,10 @@ impl Session {
                 let kept = found.undo.ok_or("That result has nothing to undo.")?;
                 if self.scene(found.scene).is_none() {
                     return Err(format!("{} is no longer open.", found.cloud));
+                }
+                // Changes are put back newest first: an older one would bring back what a newer one changed.
+                if let Some(newer) = self.analyses.results.iter().filter(|r| r.scene == found.scene && r.undo.is_some() && r.id > found.id).max_by_key(|r| r.id) {
+                    return Err(format!("Undo the newer change on {} first: {}.", found.cloud, newer.title));
                 }
                 let number = self.analysis_queue(found.scene, Job::Undo { id: kept })?;
                 self.analyses.follow.insert(number, Follow::Undo { result: found.id });
@@ -317,6 +329,9 @@ impl Session {
                 let transform = found.transform.filter(|_| !found.failed).ok_or("That result has no move to apply.")?;
                 if found.applied {
                     return Err("That move was applied already.".into());
+                }
+                if found.stale {
+                    return Err(format!("{} moved since this was found: register or georeference it again.", found.cloud));
                 }
                 if self.scene(found.scene).is_none() {
                     return Err(format!("{} is no longer open.", found.cloud));
@@ -376,7 +391,7 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, grids: Vec::new() });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, grids: Vec::new() });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
@@ -407,11 +422,26 @@ impl Session {
             if failure.is_none() {
                 match tree.map(|t| self.scene_replace(scene, t)) {
                     Some(Ok(())) => {
+                        let applied = self.analyses.results.iter().find(|r| r.id == result).map(|r| (r.transform, matches!(r.job, Job::Georef { .. })));
                         for r in self.analyses.results.iter_mut().filter(|r| r.scene == scene) {
                             // The worker's kept changes name the old index's parts.
                             r.undo = None;
                             if r.id == result {
                                 r.applied = true;
+                            } else if r.transform.is_some() && !r.applied {
+                                // Found for the cloud where it was.
+                                r.stale = true;
+                            }
+                        }
+                        // Control points were marked on the cloud: they move with it.
+                        if let Some((Some(m), true)) = applied {
+                            let m = glam::DMat4::from_cols_array(&m);
+                            for c in self.georef.list.iter_mut() {
+                                if let Some(s) = c.source {
+                                    c.source = Some(m.transform_point3(glam::DVec3::from_array(s)).to_array());
+                                    c.mark = None;
+                                    c.residual = None;
+                                }
                             }
                         }
                         note = " Drawings, measurements and clip boxes stay where they were.".into();
@@ -433,8 +463,19 @@ impl Session {
         if let (Some(Follow::Onto { fixed }), false) = (&follow, failed) {
             message = format!("{cloud} onto {fixed}: {message}");
         }
+        // A move's own result has nothing more to apply.
+        let transform = if matches!(spec, Job::Move { .. }) { None } else { outcome.transform };
+        // The worker keeps its four newest changes: older ones cannot be undone.
+        if outcome.undo.is_some() {
+            let mut kept: Vec<u32> = self.analyses.results.iter().filter(|r| r.scene == scene && r.undo.is_some()).map(|r| r.id).collect();
+            kept.sort_unstable();
+            let drop = kept.len().saturating_sub(3);
+            for r in self.analyses.results.iter_mut().filter(|r| kept[..drop].contains(&r.id)) {
+                r.undo = None;
+            }
+        }
         let id = self.analyses.next_result_id();
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform, applied: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect() });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect() });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
@@ -485,6 +526,9 @@ impl Session {
     pub(crate) fn analysis_cloud_closed(&mut self, scene: u32) {
         for r in self.analyses.results.iter_mut().filter(|r| r.scene == scene) {
             r.scene = NO_SCENE;
+            // The worker that kept its changes is gone, and the file opens where it was.
+            r.undo = None;
+            r.applied = false;
         }
         let stopped: Vec<u32> = self.analyses.running.iter().filter(|(_, (s, _))| *s == scene).map(|(n, _)| *n).collect();
         for n in stopped {
@@ -504,7 +548,7 @@ impl Session {
             .take(200)
             .map(|r| {
                 let grids: Vec<Value> = r.grids.iter().map(|g| json!({ "name": g.name, "cols": g.cols, "rows": g.rows, "cell": g.cell, "grid": g.grid.as_ref().filter(|x| x.values.len() <= KEEP_CELLS) })).collect();
-                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "grids": grids })
+                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "grids": grids })
             })
             .collect();
         json!(list)

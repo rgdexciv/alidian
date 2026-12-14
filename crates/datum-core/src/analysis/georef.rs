@@ -213,18 +213,54 @@ impl Controls {
 }
 
 /// The numbers and the leading name of a pasted line.
-pub(crate) fn line_of(line: &str) -> (Option<String>, Vec<f64>) {
-    let parts: Vec<&str> = line.split([',', ';', '\t', ' ']).map(str::trim).filter(|p| !p.is_empty()).collect();
-    let mut numbers = Vec::new();
-    let mut name = None;
-    for (i, p) in parts.iter().enumerate() {
-        match p.parse::<f64>() {
-            Ok(v) if v.is_finite() => numbers.push(v),
-            _ if i == 0 => name = Some((*p).to_string()),
-            _ => return (None, Vec::new()),
+/// How a list's coordinates come: northings before eastings or not.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Columns {
+    pub northing_first: bool,
+}
+
+/// A line's fields: split on commas, semicolons or tabs when it has any (so
+/// names may hold spaces), else on spaces.
+fn fields(line: &str) -> Vec<&str> {
+    let parts: Vec<&str> = if line.contains([',', ';', '\t']) { line.split([',', ';', '\t']).collect() } else { line.split_whitespace().collect() };
+    parts.into_iter().map(str::trim).filter(|p| !p.is_empty()).collect()
+}
+
+/// A header line (one without numbers): which way round its coordinates come.
+pub(crate) fn header(line: &str) -> Option<Columns> {
+    let tokens = fields(line);
+    if tokens.is_empty() || tokens.iter().any(|t| t.parse::<f64>().is_ok()) {
+        return None;
+    }
+    let up: Vec<String> = tokens.iter().map(|t| t.to_uppercase()).collect();
+    let n = up.iter().position(|t| matches!(t.as_str(), "N" | "NORTHING" | "NORTH" | "Y"));
+    let e = up.iter().position(|t| matches!(t.as_str(), "E" | "EASTING" | "EAST" | "X"));
+    Some(Columns { northing_first: matches!((n, e), (Some(n), Some(e)) if n < e) })
+}
+
+/// A line's name and numbers: three (where the point should be) or six
+/// (where it is in the cloud, then where it should be). A leading word, or a
+/// number ahead of three or six coordinates, is the point's name; words after
+/// the coordinates (a description) are left. None when it cannot be read.
+pub(crate) fn line_of(line: &str, cols: Columns) -> Option<(Option<String>, Vec<f64>)> {
+    let tokens = fields(line);
+    let named = tokens.first().is_some_and(|t| t.parse::<f64>().is_err());
+    let rest = if named { tokens.get(1..).unwrap_or(&[]) } else { &tokens[..] };
+    let numbers: Vec<f64> = rest.iter().map_while(|t| t.parse::<f64>().ok().filter(|v| v.is_finite())).collect();
+    let (name, mut v) = match (named, numbers.len()) {
+        (true, _) => (tokens.first().map(|t| t.to_string()), numbers),
+        (false, 4 | 7) => (rest.first().map(|t| t.to_string()), numbers.get(1..).map(<[f64]>::to_vec).unwrap_or_default()),
+        (false, _) => (None, numbers),
+    };
+    if !matches!(v.len(), 3 | 6) {
+        return None;
+    }
+    if cols.northing_first {
+        for k in (0..v.len()).step_by(3) {
+            v.swap(k, k + 1);
         }
     }
-    (name, numbers)
+    Some((name, v))
 }
 
 impl Session {
@@ -280,6 +316,7 @@ impl Session {
             tables: vec![table],
             transform: Some(found.transform),
             applied: false,
+            stale: false,
             grids: Vec::new(),
         });
         self.say(&message);
@@ -302,21 +339,45 @@ impl Session {
             })(),
             "georef.paste" => (|| {
                 let text = args.get("text").and_then(Value::as_str).ok_or("Paste the control points' coordinates.")?;
-                let mut added = 0usize;
+                let (mut added, mut skipped) = (0usize, 0usize);
+                let mut cols = Columns::default();
+                let mut first = true;
                 for line in text.lines().take(MOST_CONTROLS * 2) {
-                    let (name, v) = line_of(line);
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    // A first line without numbers is a header; it may say northings come first.
+                    if first {
+                        first = false;
+                        if let Some(h) = header(line) {
+                            cols = h;
+                            continue;
+                        }
+                    }
+                    let Some((name, v)) = line_of(line, cols) else {
+                        skipped += 1;
+                        continue;
+                    };
                     let (source, target) = match v[..] {
                         [x, y, z] => (None, [x, y, z]),
                         [a, b, c, x, y, z] => (Some([a, b, c]), [x, y, z]),
-                        _ => continue,
+                        _ => {
+                            skipped += 1;
+                            continue;
+                        }
                     };
                     self.georef.add(name, source, target, None)?;
                     added += 1;
                 }
                 if added == 0 {
-                    return Err("No coordinates could be read: paste a line a point, its name and then x, y, z (or the cloud's x, y, z, then where it should be).".into());
+                    return Err("No coordinates could be read: a line a point, its name or number and then x, y, z (or the cloud's x, y, z, then where it should be); a header with N before E reads northings first.".into());
                 }
-                self.say(&format!("{added} control point{} added.", if added == 1 { "" } else { "s" }));
+                let unread = match skipped {
+                    0 => String::new(),
+                    1 => " 1 line could not be read.".to_string(),
+                    n => format!(" {n} lines could not be read."),
+                };
+                self.say(&format!("{added} control point{} added.{unread}", if added == 1 { "" } else { "s" }));
                 Ok(())
             })(),
             "georef.pick" => (|| {

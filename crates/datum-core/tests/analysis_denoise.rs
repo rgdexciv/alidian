@@ -25,7 +25,7 @@ fn surface(floaters: &[[f64; 3]]) -> (Vec<[f64; 3]>, Built) {
 fn noise(built: &Built, job: &Job) -> Vec<u32> {
     let cloud = MemoryCloud::new(&built.tree, &built.chunks);
     let outcome = run(job, &cloud, &mut |_| {}).unwrap();
-    let mut out: Vec<u32> = outcome.classes.iter().filter(|(_, _, c)| *c == 7).map(|(node, at, _)| built.chunks[*node as usize].index[*at as usize]).collect();
+    let mut out: Vec<u32> = outcome.changes.each().flat_map(|(node, places, new)| places.iter().zip(new).filter(|(_, c)| **c == 7).map(move |(at, _)| built.chunks[node as usize].index[*at as usize])).collect();
     out.sort_unstable();
     out
 }

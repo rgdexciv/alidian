@@ -151,9 +151,11 @@ fn share_within(near: &Near, points: &[DVec3], reach: f64) -> f64 {
 }
 
 /// The pairs a round fits: each moving point at `t` with its nearest fixed
-/// point and that point's surface; the nearest nine in ten, and of those
-/// none far further off the surface than is typical.
-fn pairs_of(near: &Near, normals: &[Option<DVec3>], moving: &[DVec3], t: DMat4, reach: f64) -> Vec<(DVec3, DVec3, DVec3)> {
+/// point and that point's surface; the nearest nine in ten, and of those,
+/// once the fit has settled (`settled`), none far further off the surface
+/// than is typical. Before it settles, pairs far off their surfaces are the
+/// ones that see the move, so they are all kept.
+fn pairs_of(near: &Near, normals: &[Option<DVec3>], moving: &[DVec3], t: DMat4, reach: f64, settled: bool) -> Vec<(DVec3, DVec3, DVec3)> {
     let mut found: Vec<(DVec3, DVec3, DVec3, f64)> = moving
         .iter()
         .filter_map(|p| {
@@ -165,6 +167,9 @@ fn pairs_of(near: &Near, normals: &[Option<DVec3>], moving: &[DVec3], t: DMat4, 
         .collect();
     found.sort_by(|a, b| a.3.total_cmp(&b.3));
     found.truncate((found.len() as f64 * KEEP).ceil() as usize);
+    if !settled {
+        return found.into_iter().map(|(p, q, n, _)| (p, q, n)).collect();
+    }
     let mut off: Vec<f64> = found.iter().map(|(p, q, n, _)| (*p - *q).dot(*n).abs()).collect();
     off.sort_by(f64::total_cmp);
     let limit = (off.get(off.len() / 2).copied().unwrap_or(0.0) * 3.0).max(0.001);
@@ -274,9 +279,10 @@ pub fn register(cloud: &dyn Cloud, fixed: &[[f64; 3]], voxel: f64, progress: &mu
     }
     let mut t = DMat4::IDENTITY;
     let mut rounds = 0;
+    let mut settled = false;
     for _ in 0..MOST_ROUNDS {
         rounds += 1;
-        let pairs = pairs_of(&near, &normals, &moving, t, reach);
+        let pairs = pairs_of(&near, &normals, &moving, t, reach, settled);
         if pairs.len() < LEAST_PAIRS {
             return Err("Too few surfaces are seen by both clouds to fit a move: registration needs ground, walls or roofs in both.".into());
         }
@@ -288,11 +294,13 @@ pub fn register(cloud: &dyn Cloud, fixed: &[[f64; 3]], voxel: f64, progress: &mu
         let r = if turn.length() > 0.0 { DMat3::from_axis_angle(turn / turn.length(), turn.length()) } else { DMat3::IDENTITY };
         t = DMat4::from_mat3_translation(r, shift) * t;
         progress(0.4 + 0.55 * rounds as f32 / MOST_ROUNDS as f32);
-        if shift.length() < STILL_SHIFT && turn.length() < STILL_TURN {
+        if settled && shift.length() < STILL_SHIFT && turn.length() < STILL_TURN {
             break;
         }
+        // Small steps: the fit is near; now trim pairs that sit off their surfaces.
+        settled = settled || (shift.length() < voxel * 0.5 && turn.length() < 0.2f64.to_radians());
     }
-    let pairs = pairs_of(&near, &normals, &moving, t, reach);
+    let pairs = pairs_of(&near, &normals, &moving, t, reach, true);
     let fit = rms(&pairs);
     let placed: Vec<DVec3> = moving.iter().map(|p| t.transform_point3(*p)).collect();
     let overlap = share_within(&near, &placed, (voxel * 3.0).max(fit * 3.0));
@@ -306,13 +314,17 @@ pub fn register(cloud: &dyn Cloud, fixed: &[[f64; 3]], voxel: f64, progress: &mu
     }
     let (_, turn, shift) = world.to_scale_rotation_translation();
     let degrees = turn.to_axis_angle().1.to_degrees();
+    // How far the cloud's middle moves (the matrix's own shift is about the
+    // world's origin, which may be far away).
+    let middle = moving.iter().fold(DVec3::ZERO, |a, p| a + *p) / moving.len().max(1) as f64;
+    let moved = (t.transform_point3(middle) - middle).length();
     let message = format!(
-        "Fitted with RMS {} over {} pairs in {} rounds; overlap {:.0}%. The move: {} and {:.3}°. Apply moves the cloud.",
+        "Fitted with RMS {} over {} pairs in {} rounds; overlap {:.0}%. The move: {} at the cloud's middle and {:.3}°. Apply moves the cloud.",
         metres(fit),
         pairs.len(),
         rounds,
         overlap * 100.0,
-        metres(shift.length()),
+        metres(moved),
         degrees
     );
     let rows = vec![
@@ -320,6 +332,7 @@ pub fn register(cloud: &dyn Cloud, fixed: &[[f64; 3]], voxel: f64, progress: &mu
         vec!["Pairs".into(), pairs.len().to_string()],
         vec!["Overlap".into(), format!("{:.1}%", overlap * 100.0)],
         vec!["Rounds".into(), rounds.to_string()],
+        vec!["Middle moves".into(), metres(moved)],
         vec!["Shift".into(), format!("{:.4} m, {:.4} m, {:.4} m", shift.x, shift.y, shift.z)],
         vec!["Turn".into(), format!("{degrees:.4}°")],
     ];

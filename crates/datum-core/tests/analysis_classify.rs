@@ -75,9 +75,11 @@ fn classify(points: &[[f64; 3]]) -> Vec<u8> {
             classes[*i as usize] = chunk.class.get(at).copied().unwrap_or(0);
         }
     }
-    for (node, at, class) in outcome.classes {
-        let i = built.chunks[node as usize].index[at as usize];
-        classes[i as usize] = class;
+    for (node, places, new) in outcome.changes.each() {
+        for (at, class) in places.iter().zip(new) {
+            let i = built.chunks[node as usize].index[*at as usize];
+            classes[i as usize] = *class;
+        }
     }
     classes
 }

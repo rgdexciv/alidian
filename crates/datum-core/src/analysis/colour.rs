@@ -139,9 +139,9 @@ pub fn colour_points(points: &mut Points, origin: [f64; 3], ortho: &Ortho) -> Co
     let [a, d, b, e, c, f] = ortho.world;
     let det = a * e - b * d;
     let mut done = Coloured::default();
-    if points.rgb.len() != points.len() {
-        points.rgb = vec![[0; 3]; points.len()];
-    }
+    // A part without colours is given them only when the image reaches it.
+    let n = points.pos.len();
+    let bare = points.rgb.len() != n;
     let (w, h) = (f64::from(ortho.width), f64::from(ortho.height));
     for (i, p) in points.pos.iter().enumerate() {
         let x = origin[0] + f64::from(p[0]) - c;
@@ -162,6 +162,9 @@ pub fn colour_points(points: &mut Points, origin: [f64; 3], ortho: &Ortho) -> Co
             continue;
         }
         let new = [px[0], px[1], px[2]];
+        if bare && points.rgb.len() != n {
+            points.rgb = vec![[0; 3]; n];
+        }
         if let Some(slot) = points.rgb.get_mut(i) {
             if *slot != new {
                 done.before.push((i as u32, *slot));

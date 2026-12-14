@@ -5,7 +5,7 @@
 //! that ground (low, medium or high vegetation), or as a building where it
 //! stands more than 2 m up on a flat patch of points (a roof, a wall).
 
-use super::{gather, tiles, Cloud, Grid, Near, Outcome};
+use super::{gather, Cloud, Grid, Near, Outcome};
 use glam::DVec3;
 use std::collections::VecDeque;
 use std::f64::consts::PI;
@@ -119,9 +119,38 @@ fn fill(values: &mut [f32], cols: usize, rows: usize, rings: usize) {
     }
 }
 
+/// Where most of a cloud lies in plan: the 0.1% and 99.9% of a sample of
+/// its points each way, widened by `margin`, so a stray point far away does
+/// not stretch the ground grid over empty land.
+fn robust_bounds(cloud: &dyn Cloud, margin: f64) -> Option<([f64; 3], [f64; 3])> {
+    let (lo, hi) = cloud.bounds()?;
+    let stride = (cloud.count() / 200_000).max(1) as usize;
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    let mut k = 0usize;
+    cloud.each(&mut |c| {
+        for w in &c.world {
+            if k % stride == 0 && w.iter().all(|v| v.is_finite()) {
+                xs.push(w[0]);
+                ys.push(w[1]);
+            }
+            k += 1;
+        }
+        xs.len() < 400_000
+    });
+    if xs.is_empty() {
+        return Some((lo, hi));
+    }
+    xs.sort_by(f64::total_cmp);
+    ys.sort_by(f64::total_cmp);
+    let q = |v: &[f64], f: f64| v.get(((v.len() - 1) as f64 * f).round() as usize).copied().unwrap_or(0.0);
+    let a = [(q(&xs, 0.001) - margin).max(lo[0]), (q(&ys, 0.001) - margin).max(lo[1]), lo[2]];
+    let b = [(q(&xs, 0.999) + margin).min(hi[0]), (q(&ys, 0.999) + margin).min(hi[1]), hi[2]];
+    Some((a, b))
+}
+
 /// The ground under a cloud: a grid of the ground's height.
 pub fn ground_grid(cloud: &dyn Cloud, cell: f64, slope: f64, window: f64, progress: &mut dyn FnMut(f32)) -> Result<Option<Grid>, String> {
-    let Some((lo, hi)) = cloud.bounds() else {
+    let Some((lo, hi)) = robust_bounds(cloud, window.max(cell * 3.0)) else {
         return Ok(None);
     };
     // A cell too fine for the area is made as fine as a grid may be.
@@ -179,9 +208,12 @@ pub fn ground_grid(cloud: &dyn Cloud, cell: f64, slope: f64, window: f64, progre
     Ok(Some(grid))
 }
 
+/// Neighbours a flat patch is judged on, at most.
+const PATCH: usize = 16;
+
 /// Whether the points round a place lie on a flat patch.
 fn flat(near: &Near, p: DVec3) -> bool {
-    let found = near.within(p, REACH);
+    let found: Vec<usize> = near.nearest(p, PATCH).into_iter().filter(|(_, d)| *d <= REACH).map(|(i, _)| i).collect();
     if found.len() < LEAST_NEIGHBOURS {
         return false;
     }
@@ -210,12 +242,11 @@ pub fn classify(cloud: &dyn Cloud, cell: f64, slope: f64, window: f64, tolerance
     let Some(ground) = ground_grid(cloud, cell, slope, window, progress)? else {
         return Ok(Outcome { message: "The cloud has no points.".into(), ..Outcome::default() });
     };
-    let Some((lo, hi)) = cloud.bounds() else {
-        return Ok(Outcome { message: "The cloud has no points.".into(), ..Outcome::default() });
-    };
     let height = |w: DVec3| ground.at(w.x, w.y).map(|g| w.z - f64::from(g));
-    let all = tiles(lo, hi);
-    let mut classes = Vec::new();
+    // Only tiles that hold points.
+    let all = super::occupied_tiles(cloud);
+    let mut shown = 0.0f32;
+    let mut changes = super::ClassChanges::default();
     let mut counts = [0u64; 8];
     for (done, (a, b)) in all.iter().enumerate() {
         let t = gather(cloud, *a, *b, REACH * 2.0);
@@ -230,12 +261,12 @@ pub fn classify(cloud: &dyn Cloud, cell: f64, slope: f64, window: f64, tolerance
                 slot.push(None);
             }
         }
-        let near = Near::build(&high, REACH);
+        let near = Near::build(&high, Near::cell_for(high.len(), (super::TILE + 4.0 * REACH).powi(2), PATCH, 0.02, REACH));
         let mut built: Vec<bool> = high.iter().map(|p| flat(&near, *p)).collect();
         for _ in 0..GROW_STEPS {
             let before = built.clone();
             for (k, p) in high.iter().enumerate() {
-                if !before[k] && near.within(*p, GROW).iter().any(|j| before.get(*j).copied().unwrap_or(false)) {
+                if !before[k] && near.any_within(*p, GROW, |j| before.get(j).copied().unwrap_or(false)) {
                     built[k] = true;
                 }
             }
@@ -261,15 +292,24 @@ pub fn classify(cloud: &dyn Cloud, cell: f64, slope: f64, window: f64, tolerance
             counts[usize::from(class.min(7))] += 1;
             if class != old {
                 if let Some(&(node, at)) = t.at.get(i) {
-                    classes.push((node, at, class));
+                    changes.push(node, at, class);
                 }
             }
         }
-        progress(0.4 + 0.6 * (done + 1) as f32 / all.len() as f32);
+        let now = 0.4 + 0.6 * (done + 1) as f32 / all.len().max(1) as f32;
+        if now - shown >= 0.01 || done + 1 == all.len() {
+            shown = now;
+            progress(now);
+        }
     }
     let message = format!(
         "Classified: {} ground, {} low, {} medium and {} high vegetation, {} building; {} points changed.",
-        counts[2], counts[3], counts[4], counts[5], counts[6], classes.len()
+        counts[2], counts[3], counts[4], counts[5], counts[6], changes.len()
     );
-    Ok(Outcome { message, classes, ..Outcome::default() })
+    let mut message = message;
+    if ground.cell > cell * 1.0001 {
+        message.push_str(&format!(" The ground grid's cell was widened to {:.2} m to fit the cloud's area.", ground.cell));
+    }
+    changes.shrink();
+    Ok(Outcome { message, changes, ..Outcome::default() })
 }

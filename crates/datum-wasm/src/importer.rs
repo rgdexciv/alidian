@@ -61,10 +61,12 @@ pub struct Importer {
 const KEPT_CHANGES: usize = 4;
 /// Points a colouring keeps the old colours of, at most (about 100 MB).
 const MOST_KEPT_COLOURS: usize = 8_000_000;
+/// Points a class change keeps the old classes of, at most (about 40 MB).
+const MOST_KEPT_CLASSES: usize = 8_000_000;
 
 /// A change kept for undoing: each changed point's part, place and what it had.
 enum Kept {
-    Classes(Vec<(u32, u32, u8)>),
+    Classes(datum_core::analysis::ClassChanges),
     Colours(Vec<(u32, u32, [u8; 3])>),
 }
 
@@ -356,8 +358,13 @@ impl Importer {
     pub fn analyse(&mut self, spec: &str, on_progress: &js_sys::Function) -> Result<String, JsValue> {
         use datum_core::analysis::{self as analysis, register, Job, MemoryCloud, Outcome};
         let job: Job = serde_json::from_str(spec).map_err(|e| fail(format!("That analysis could not be read: {e}")))?;
+        // The page hears of progress in steps of half a percent, not every part.
+        let mut last = -1.0_f32;
         let mut progress = |value: f32| {
-            let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
+            if value - last >= 0.005 || value >= 1.0 {
+                last = value;
+                let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
+            }
         };
         if let Job::Move { transform } = job {
             register::check_move(&transform).map_err(fail)?;
@@ -381,7 +388,7 @@ impl Importer {
             Job::Undo { id } => {
                 let at = self.undo.iter().position(|(n, _)| *n == id).ok_or_else(|| fail("That change is no longer kept: it was made before the cloud was opened again, or four changes ago."))?;
                 match self.undo.remove(at).1 {
-                    Kept::Classes(before) => Outcome { message: format!("Put back {} points.", before.len()), classes: before, ..Outcome::default() },
+                    Kept::Classes(before) => Outcome { message: format!("Put back {} points.", before.len()), changes: before, ..Outcome::default() },
                     Kept::Colours(before) => {
                         let changed = self.write_colours(&before).map_err(fail)?;
                         Outcome { message: format!("Put back the colours of {} points.", before.len()), updated: before.len() as u64, changed, ..Outcome::default() }
@@ -395,25 +402,27 @@ impl Importer {
             }
             .map_err(fail)?,
         };
-        if !outcome.classes.is_empty() {
+        if !outcome.changes.is_empty() {
             let undoing = matches!(job, Job::Undo { .. });
-            let before = self.write_classes(&outcome.classes).map_err(fail)?;
-            let mut changed: Vec<u32> = outcome.classes.iter().map(|(node, _, _)| *node).collect();
-            changed.sort_unstable();
-            changed.dedup();
-            outcome.updated = before.len() as u64;
-            outcome.changed = changed;
+            let changes = std::mem::take(&mut outcome.changes);
+            let keep = !undoing && changes.len() <= MOST_KEPT_CLASSES;
+            let (before, updated) = self.write_classes(&changes, keep).map_err(fail)?;
+            outcome.changed = changes.parts().collect();
+            drop(changes);
+            outcome.updated = updated as u64;
             outcome.classes_added = true;
-            if matches!(self.index, Index::Large { .. }) {
-                outcome.message.push_str(" On a cloud this large the new classes last while it stays open: export it as LAS to keep them.");
-            }
             if !undoing {
-                self.next_undo = self.next_undo.wrapping_add(1);
-                self.undo.push((self.next_undo, Kept::Classes(before)));
-                if self.undo.len() > KEPT_CHANGES {
-                    self.undo.remove(0);
+                outcome.message.push_str(&self.kept_note("classes"));
+                if keep {
+                    self.next_undo = self.next_undo.wrapping_add(1);
+                    self.undo.push((self.next_undo, Kept::Classes(before)));
+                    if self.undo.len() > KEPT_CHANGES {
+                        self.undo.remove(0);
+                    }
+                    outcome.undo = Some(self.next_undo);
+                } else {
+                    outcome.message.push_str(" Too many points changed to keep their old classes for undoing.");
                 }
-                outcome.undo = Some(self.next_undo);
             }
         }
         progress(1.0);
@@ -448,7 +457,9 @@ impl Importer {
                     tally.add(node as u32, colour_points(points, origin, &ortho));
                     report(node as f32 / parts as f32);
                 }
-                built.tree.attrs.insert(Attrs::RGB);
+                if tally.coloured > 0 {
+                    built.tree.attrs.insert(Attrs::RGB);
+                }
                 had
             }
             Index::Large { store, tree, .. } => {
@@ -467,7 +478,9 @@ impl Importer {
                     tally.add(node as u32, done);
                     report(node as f32 / parts as f32);
                 }
-                tree.attrs.insert(Attrs::RGB);
+                if tally.coloured > 0 {
+                    tree.attrs.insert(Attrs::RGB);
+                }
                 had
             }
             Index::Nothing => return Err(fail("No file is open.")),
@@ -485,12 +498,11 @@ impl Importer {
             } else {
                 message.push_str(" Too many points changed to keep their old colours for undoing.");
             }
-            if matches!(self.index, Index::Large { .. }) {
-                message.push_str(" On a cloud this large the new colours last while it stays open: export it as LAS to keep them.");
-            }
+            message.push_str(&self.kept_note("colours"));
+            self.reseal().map_err(fail)?;
         }
         report(1.0);
-        let outcome = Outcome { message, changed: tally.changed, updated: tally.changed_points as u64, undo, colours_added: !had, ..Outcome::default() };
+        let outcome = Outcome { message, changed: tally.changed, updated: tally.changed_points as u64, undo, colours_added: !had && tally.coloured > 0, ..Outcome::default() };
         serde_json::to_string(&outcome).map_err(fail)
     }
 
@@ -528,50 +540,71 @@ impl Importer {
             }
             Index::Nothing => return Err("No file is open.".into()),
         }
+        self.reseal()?;
         Ok(by_node.into_keys().collect())
     }
 
-    /// Give points new classes, part by part; what each had is returned.
-    fn write_classes(&mut self, changes: &[(u32, u32, u8)]) -> Result<Vec<(u32, u32, u8)>, String> {
-        let mut by_node: std::collections::BTreeMap<u32, Vec<(u32, u8)>> = std::collections::BTreeMap::new();
-        for &(node, at, class) in changes {
-            by_node.entry(node).or_default().push((at, class));
+    /// What a change to the points' classes or colours lasts for, said after it.
+    fn kept_note(&self, what: &str) -> String {
+        match (&self.index, self.moves) {
+            (Index::Large { .. }, 0) => format!(" The new {what} are kept in this browser's index of the file, not in the file: export it as LAS to keep them."),
+            _ => format!(" The new {what} last while the cloud is open: export it as LAS to keep them."),
         }
-        let mut before = Vec::with_capacity(changes.len());
-        let mut change = |points: &mut Points, node: u32, list: &[(u32, u8)]| {
+    }
+
+    /// Seal a large cloud's own kept index after writing to it, so the next
+    /// visit still opens it at once (a moved cloud's index is for this visit only).
+    fn reseal(&mut self) -> Result<(), String> {
+        if let (Index::Large { store, .. }, 0) = (&mut self.index, self.moves) {
+            store.seal().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Give points new classes, part by part. Returns what each changed point
+    /// had (when `keep`) and how many changed.
+    fn write_classes(&mut self, changes: &datum_core::analysis::ClassChanges, keep: bool) -> Result<(datum_core::analysis::ClassChanges, usize), String> {
+        let mut before = datum_core::analysis::ClassChanges::default();
+        let mut updated = 0usize;
+        let mut change = |points: &mut Points, node: u32, places: &[u32], classes: &[u8]| {
             if points.class.len() < points.len() {
                 points.class.resize(points.len(), 0);
             }
-            for &(at, class) in list {
+            for (&at, &class) in places.iter().zip(classes) {
                 if let Some(slot) = points.class.get_mut(at as usize) {
                     if *slot != class {
-                        before.push((node, at, *slot));
+                        if keep {
+                            before.push(node, at, *slot);
+                        }
                         *slot = class;
+                        updated += 1;
                     }
                 }
             }
         };
         match &mut self.index {
             Index::Memory(built) => {
-                for (node, list) in &by_node {
-                    if let Some(points) = built.chunks.get_mut(*node as usize) {
-                        change(points, *node, list);
+                for (node, places, classes) in changes.each() {
+                    if let Some(points) = built.chunks.get_mut(node as usize) {
+                        change(points, node, places, classes);
                     }
                 }
                 built.tree.attrs.insert(datum_core::cloud::Attrs::CLASS);
             }
             Index::Large { store, tree, .. } => {
-                for (node, list) in &by_node {
-                    let bytes = store.get(&node_key(*node)).map_err(|e| e.to_string())?;
+                for (node, places, classes) in changes.each() {
+                    let bytes = store.get(&node_key(node)).map_err(|e| e.to_string())?;
                     let mut points = scene::decode_node(&bytes).map_err(|e| e.to_string())?;
-                    change(&mut points, *node, list);
-                    store.put(&node_key(*node), &scene::encode_node(&points)).map_err(|e| e.to_string())?;
+                    change(&mut points, node, places, classes);
+                    store.put(&node_key(node), &scene::encode_node(&points)).map_err(|e| e.to_string())?;
                 }
                 tree.attrs.insert(datum_core::cloud::Attrs::CLASS);
             }
             Index::Nothing => return Err("No file is open.".into()),
         }
-        Ok(before)
+        self.reseal()?;
+        before.shrink();
+        Ok((before, updated))
     }
 
     /// Write every point that passes the clips as a file of the given kind

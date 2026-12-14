@@ -85,7 +85,7 @@ impl Session {
     }
 
     /// The cloud the tools work on: the one chosen while it is open, else the first.
-    fn survey_cloud(&self) -> Option<(u32, String)> {
+    pub(crate) fn survey_cloud(&self) -> Option<(u32, String)> {
         let clouds = self.survey_clouds();
         self.survey.cloud.and_then(|c| clouds.iter().find(|(id, _)| *id == c).cloned()).or_else(|| clouds.first().cloned())
     }
@@ -135,7 +135,7 @@ impl Session {
             })(),
             "georef.add_text" => (|| {
                 let line = args.get("text").and_then(Value::as_str).unwrap_or("");
-                let (name, v) = super::georef::line_of(line);
+                let (name, v) = super::georef::line_of(line, super::georef::Columns::default()).unwrap_or((None, Vec::new()));
                 let [x, y, z] = v[..] else {
                     return Err("Type where the mark should be: x, y, z (a name first if you like).".to_string());
                 };
@@ -298,9 +298,13 @@ impl Session {
             }
             let mut buttons = Vec::new();
             if r.transform.is_some() && !r.failed {
-                buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || self.scene(r.scene).is_none()));
+                buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || r.stale || self.scene(r.scene).is_none()));
+                if r.stale {
+                    items.push(text(format!("Found before {} last moved: no longer fits.", r.cloud), "warn"));
+                }
             }
-            if r.undo.is_some() {
+            let newest = self.analyses.results.iter().filter(|o| o.scene == r.scene && o.undo.is_some()).map(|o| o.id).max();
+            if r.undo.is_some() && newest == Some(r.id) {
                 buttons.push(button("Undo", &format!("Put back what {} changed", r.title), run("analysis.undo", json!({ "result": r.id }))));
             }
             if !r.tables.is_empty() {

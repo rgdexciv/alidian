@@ -166,22 +166,27 @@ pub(crate) fn gather(cloud: &dyn Cloud, lo: [f64; 2], hi: [f64; 2], margin: f64)
     t
 }
 
-/// The tiles covering a box in plan: each tile's lowest and highest corner;
-/// the last row and column reach past the far edge, so every point is some
-/// tile's own.
-pub(crate) fn tiles(lo: [f64; 3], hi: [f64; 3]) -> Vec<([f64; 2], [f64; 2])> {
-    let cols = (((hi[0] - lo[0]) / TILE).ceil() as usize).clamp(1, 4096);
-    let rows = (((hi[1] - lo[1]) / TILE).ceil() as usize).clamp(1, 4096);
-    let mut out = Vec::with_capacity(cols * rows);
-    for r in 0..rows {
-        for c in 0..cols {
-            let (x0, y0) = (lo[0] + c as f64 * TILE, lo[1] + r as f64 * TILE);
-            let x1 = if c + 1 == cols { hi[0] + 1.0 } else { x0 + TILE };
-            let y1 = if r + 1 == rows { hi[1] + 1.0 } else { y0 + TILE };
-            out.push(([x0, y0], [x1, y1]));
+/// The tiles of the plan that hold points: a pass over the cloud, so a
+/// stray point far away adds one tile, not every tile between.
+pub(crate) fn occupied_tiles(cloud: &dyn Cloud) -> Vec<([f64; 2], [f64; 2])> {
+    let Some((lo, _)) = cloud.bounds() else {
+        return Vec::new();
+    };
+    let mut keys = std::collections::BTreeSet::new();
+    cloud.each(&mut |c| {
+        for w in &c.world {
+            if w.iter().all(|v| v.is_finite()) {
+                keys.insert((((w[1] - lo[1]) / TILE).floor() as i64, ((w[0] - lo[0]) / TILE).floor() as i64));
+            }
         }
-    }
-    out
+        keys.len() < 4_000_000
+    });
+    keys.into_iter()
+        .map(|(r, c)| {
+            let (x0, y0) = (lo[0] + c as f64 * TILE, lo[1] + r as f64 * TILE);
+            ([x0, y0], [x0 + TILE, y0 + TILE])
+        })
+        .collect()
 }
 
 /// An analysis to run over a whole cloud, with its settings.
@@ -316,6 +321,64 @@ impl Job {
     }
 }
 
+/// New classes for points, kept by part: for each part, the places of its
+/// changed points and their classes (five bytes a change).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClassChanges {
+    parts: Vec<(u32, Vec<u32>, Vec<u8>)>,
+    slot: BTreeMap<u32, usize>,
+    count: usize,
+}
+
+impl ClassChanges {
+    pub fn push(&mut self, part: u32, at: u32, class: u8) {
+        let k = *self.slot.entry(part).or_insert_with(|| {
+            self.parts.push((part, Vec::new(), Vec::new()));
+            self.parts.len() - 1
+        });
+        if let Some((_, places, classes)) = self.parts.get_mut(k) {
+            places.push(at);
+            classes.push(class);
+            self.count += 1;
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The parts changed, each once.
+    pub fn parts(&self) -> impl Iterator<Item = u32> + '_ {
+        self.parts.iter().map(|(p, _, _)| *p)
+    }
+
+    /// Each part with its changed places and their classes.
+    pub fn each(&self) -> impl Iterator<Item = (u32, &[u32], &[u8])> + '_ {
+        self.parts.iter().map(|(p, a, c)| (*p, a.as_slice(), c.as_slice()))
+    }
+
+    /// The bytes the changes take.
+    pub fn bytes(&self) -> usize {
+        self.parts.iter().map(|(_, a, c)| a.capacity() * 4 + c.capacity() + 16).sum()
+    }
+
+    /// Give back room the lists grew into.
+    pub fn shrink(&mut self) {
+        for (_, a, c) in &mut self.parts {
+            a.shrink_to_fit();
+            c.shrink_to_fit();
+        }
+    }
+}
+
+/// Clouds larger than this are not changed point by point in one go: their
+/// changes would not fit in a worker's memory.
+pub const MOST_CHANGED: u64 = 60_000_000;
+
 /// A grid an analysis made, with its name.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NamedGrid {
@@ -356,9 +419,9 @@ pub struct Outcome {
     /// Grids the analysis made (a DTM, a DSM).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grids: Vec<NamedGrid>,
-    /// New classes: part, place in the part, class. Applied by the worker, not sent.
+    /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
-    pub classes: Vec<(u32, u32, u8)>,
+    pub changes: ClassChanges,
 }
 
 /// The ASPRS name of a LAS class.
@@ -389,6 +452,14 @@ pub fn class_name(class: u8) -> String {
 /// Run an analysis over a cloud. Point changes come back in `Outcome::classes`
 /// for the cloud's owner to write.
 pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    if matches!(job, Job::Denoise { .. } | Job::Classify { .. }) && cloud.count() > MOST_CHANGED {
+        return Err(format!(
+            "{} works on clouds of at most {} million points at a time; this one has {:.0} million. Clip it, or split it into parts, first.",
+            job.title(),
+            MOST_CHANGED / 1_000_000,
+            cloud.count() as f64 / 1e6
+        ));
+    }
     match job {
         Job::Summary => Ok(summary(cloud, progress)),
         Job::Denoise { k, sigma, radius } => denoise::denoise(cloud, *k, *sigma, *radius, progress),

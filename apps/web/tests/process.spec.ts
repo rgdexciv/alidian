@@ -50,6 +50,8 @@ test("classifying a cloud gives it ground and vegetation classes", async ({ page
   const result = (await topic<Analysis>(page, "analysis")).results[0];
   expect(result.failed).toBe(false);
   expect(result.message).toMatch(/^Classified: \d+ ground/);
+  // A change to a cloud held in memory lasts while it is open; the message says so.
+  expect(result.message).toContain("export it as LAS to keep them");
   // The class colours are there to show it.
   await run(page, "color.mode", { mode: "class" });
   expect(errors).toEqual([]);

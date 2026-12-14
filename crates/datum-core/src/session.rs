@@ -679,6 +679,19 @@ impl Session {
         s.pending.clear();
         s.selected.clear();
         self.candidates.retain(|(sc, _)| *sc != scene);
+        // Alone, a cloud moved far keeps full precision: the view's origin
+        // goes with it (a far shift in f32 would round to half a metre), and
+        // the camera finds it again.
+        if self.scenes().count() == 1 {
+            if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
+                self.origin = Some(s.tree.origin);
+                s.shift = [0.0; 3];
+                let (min, max) = (Vec3::from(s.tree.min), Vec3::from(s.tree.max));
+                if !s.tree.nodes.is_empty() {
+                    self.camera.fit(min, max);
+                }
+            }
+        }
         self.failed.retain(|k, _| split_key(*k).0 != scene);
         self.touch_all(&["scene", "look"]);
         Ok(())

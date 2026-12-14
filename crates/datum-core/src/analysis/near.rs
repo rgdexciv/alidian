@@ -46,8 +46,9 @@ impl Near {
         self.points.get(i).copied()
     }
 
-    /// Each point within `r` of `p`, with its distance squared.
-    fn around(&self, p: DVec3, r: f64, mut each: impl FnMut(usize, f64)) {
+    /// Each point within `r` of `p`, with its distance squared, until
+    /// `each` says to stop (returns false).
+    fn around(&self, p: DVec3, r: f64, mut each: impl FnMut(usize, f64) -> bool) {
         if !(p.is_finite() && r.is_finite() && r >= 0.0) {
             return;
         }
@@ -62,8 +63,8 @@ impl Near {
                         for &i in self.voxels.get(&(x, y, z)).into_iter().flatten() {
                             if let Some(q) = self.points.get(i as usize) {
                                 let d = (*q - p).length_squared();
-                                if d <= r * r {
-                                    each(i as usize, d);
+                                if d <= r * r && !each(i as usize, d) {
+                                    return;
                                 }
                             }
                         }
@@ -78,8 +79,8 @@ impl Near {
                 for &i in list {
                     if let Some(q) = self.points.get(i as usize) {
                         let d = (*q - p).length_squared();
-                        if d <= r * r {
-                            each(i as usize, d);
+                        if d <= r * r && !each(i as usize, d) {
+                            return;
                         }
                     }
                 }
@@ -90,7 +91,10 @@ impl Near {
     /// The points within `r` of `p`.
     pub fn within(&self, p: DVec3, r: f64) -> Vec<usize> {
         let mut out = Vec::new();
-        self.around(p, r, |i, _| out.push(i));
+        self.around(p, r, |i, _| {
+            out.push(i);
+            true
+        });
         out.sort_unstable();
         out
     }
@@ -109,6 +113,7 @@ impl Near {
                 if best.is_none_or(|(j, b)| d < b || (d == b && i < j)) {
                     best = Some((i, d));
                 }
+                true
             });
             if let Some((i, d)) = best {
                 return Some((i, d.sqrt()));
@@ -120,6 +125,40 @@ impl Near {
         }
     }
 
+    /// How many points lie within `r` of `p`, counting no further than `most`.
+    pub fn count_within(&self, p: DVec3, r: f64, most: usize) -> usize {
+        let mut n = 0;
+        if most > 0 {
+            self.around(p, r, |_, _| {
+                n += 1;
+                n < most
+            });
+        }
+        n
+    }
+
+    /// Whether some point within `r` of `p` passes `test`.
+    pub fn any_within(&self, p: DVec3, r: f64, mut test: impl FnMut(usize) -> bool) -> bool {
+        let mut found = false;
+        self.around(p, r, |i, _| {
+            found = test(i);
+            !found
+        });
+        found
+    }
+
+    /// A voxel side that holds about `k` points of a surface with `count`
+    /// points over `area` square metres, between `least` and `most`.
+    pub fn cell_for(count: usize, area: f64, k: usize, least: f64, most: f64) -> f64 {
+        let density = count as f64 / area.max(1e-9);
+        let cell = (k.max(1) as f64 / density.max(1e-12)).sqrt();
+        if cell.is_finite() {
+            cell.clamp(least, most.max(least))
+        } else {
+            most.max(least)
+        }
+    }
+
     /// The `k` points nearest `p` with their distances, nearest first.
     pub fn nearest(&self, p: DVec3, k: usize) -> Vec<(usize, f64)> {
         if k == 0 || self.points.is_empty() || !p.is_finite() {
@@ -128,10 +167,18 @@ impl Near {
         let mut r = self.cell;
         loop {
             let mut found: Vec<(usize, f64)> = Vec::new();
-            self.around(p, r, |i, d| found.push((i, d)));
+            self.around(p, r, |i, d| {
+                found.push((i, d));
+                true
+            });
             if found.len() >= k || r >= self.extent {
-                found.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-                found.truncate(k);
+                // The k nearest first, without sorting every point found.
+                let order = |a: &(usize, f64), b: &(usize, f64)| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0));
+                if found.len() > k {
+                    found.select_nth_unstable_by(k - 1, order);
+                    found.truncate(k);
+                }
+                found.sort_by(order);
                 return found.into_iter().map(|(i, d)| (i, d.sqrt())).collect();
             }
             r = (r * 2.0).min(self.extent.max(self.cell));
