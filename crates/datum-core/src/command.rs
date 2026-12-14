@@ -180,6 +180,10 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.colour", "Colour a cloud from an orthophoto", "Survey", &[], false),
     spec("analysis.dtm", "Make a DTM from the ground points", "Survey", &[], false),
     spec("analysis.contours", "Make contour lines from a result's grid", "Survey", &[], false),
+    spec("analysis.profile", "Make a profile along the selected line", "Survey", &[], false),
+    spec("analysis.sections", "Make cross-sections across the selected line", "Survey", &[], false),
+    spec("analysis.volume", "Measure the volume within the selected polygons", "Survey", &[], false),
+    spec("analysis.stockpiles", "Measure the stockpiles within the selected polygons", "Survey", &[], false),
     spec("analysis.breaklines", "Trace breaklines where a grid's slope turns sharply", "Survey", &[], false),
     spec("survey.breakline", "Draw a breakline by hand", "Survey", &[], false),
     spec("analysis.show", "Show a result's grid as a surface in the view", "Survey", &[], false),
@@ -601,7 +605,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

@@ -239,6 +239,22 @@ pub enum Job {
         #[serde(default)]
         breaklines: Vec<Vec<[f64; 3]>>,
     },
+    /// The cloud's points near a line, as distance along against height.
+    Profile {
+        line: Vec<[f64; 3]>,
+        #[serde(default = "one")]
+        width: f64,
+    },
+    /// Sections across a line (made in the engine from a grid).
+    Sections {
+        line: Vec<[f64; 3]>,
+        every: f64,
+        width: f64,
+    },
+    /// A volume within polygons, against a level or (no level) another surface.
+    Volume { level: Option<f64> },
+    /// Stockpiles within polygons, above bases fitted to their edges.
+    Stockpiles,
     /// A DSM: the highest point a cell, noise left out.
     Dsm {
         #[serde(default = "one")]
@@ -309,6 +325,10 @@ impl Job {
             Job::Colour { .. } => "Colour",
             Job::Dtm { .. } => "DTM",
             Job::Dsm { .. } => "DSM",
+            Job::Profile { .. } => "Profile",
+            Job::Sections { .. } => "Sections",
+            Job::Volume { .. } => "Volume",
+            Job::Stockpiles => "Stockpiles",
         }
     }
 
@@ -419,6 +439,9 @@ pub struct Outcome {
     /// Grids the analysis made (a DTM, a DSM).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub grids: Vec<NamedGrid>,
+    /// Charts the analysis made.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub charts: Vec<chart::Chart>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -472,6 +495,8 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Colour { .. } => Err("Colouring needs its image, which the cloud's worker is handed.".into()),
         Job::Dtm { cell, fill, breaklines } => terrain::dtm(cloud, *cell, *fill, breaklines, progress),
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
+        Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
+        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
 
@@ -491,6 +516,7 @@ fn summary(cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Outcome {
     Outcome { message: format!("{seen} points in {} classes.", counts.len()), tables: vec![Table { title: "Points by class".into(), columns: vec!["Class".into(), "Points".into(), "Share".into()], rows }], ..Outcome::default() }
 }
 
+pub mod chart;
 pub mod classify;
 pub mod colour;
 pub mod contour;
@@ -499,6 +525,8 @@ pub mod edges;
 pub mod georef;
 pub mod lines;
 pub mod panels;
+pub mod engineering;
 pub mod register;
 pub mod surface;
 pub mod terrain;
+pub mod volume;

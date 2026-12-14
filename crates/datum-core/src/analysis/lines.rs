@@ -45,7 +45,7 @@ impl Session {
     }
 
     /// The held grid a command names: its result and its place in it.
-    fn named_grid(&self, args: &Value) -> Result<Grid, String> {
+    pub(crate) fn named_grid(&self, args: &Value) -> Result<Grid, String> {
         let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" whose grid to use.")?;
         let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
         let r = self.analyses.results.iter().find(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
@@ -53,7 +53,7 @@ impl Session {
         g.grid.clone().ok_or_else(|| format!("{} is made again when {} opens; it can be used then.", g.name, r.cloud))
     }
 
-    /// Make lines as drawn objects, in one step named \`step\`.
+    /// Make lines as drawn objects, in one step named `step`.
     fn survey_lines(&mut self, step: &str, lines: Vec<(&Kind, Vec<[f64; 3]>, Option<f64>)>) -> Result<usize, String> {
         let mut kinds: Vec<&Kind> = Vec::new();
         for (k, _, _) in &lines {

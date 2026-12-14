@@ -1,0 +1,143 @@
+//! Engineering quantities worked out in the engine from kept grids and
+//! drawn objects: profiles along lines (with the cloud's points near the
+//! line from its worker).
+
+use super::chart::{profile, sections};
+use super::volume::{stockpile, volume, Against, Volume};
+use super::Table;
+use super::Job;
+use crate::draw::Shape;
+use crate::session::Session;
+use serde_json::Value;
+
+impl Session {
+    /// The line a tool works along: the one named by its id, else the
+    /// selected one.
+    pub(crate) fn chosen_line(&self, args: &Value) -> Result<(String, Vec<[f64; 3]>), String> {
+        let is_line = |o: &&crate::draw::Object| matches!(o.shape, Shape::Polyline { .. });
+        let found = match args.get("line").and_then(Value::as_str) {
+            Some(id) => self.drawing.objects.iter().find(|o| o.id.0 == id).filter(is_line),
+            None => self.drawing.objects.iter().filter(is_line).find(|o| self.drawing.selected.contains(&o.id)),
+        };
+        found.map(|o| (o.name.clone(), o.shape.points().to_vec())).ok_or_else(|| "Select a line to work along (draw one with the line tool).".into())
+    }
+
+    /// The polygons a tool measures within: the ones named by id, else the selected ones.
+    pub(crate) fn chosen_polygons(&self, args: &Value) -> Result<Vec<(String, Vec<[f64; 3]>)>, String> {
+        let named: Option<Vec<String>> = args.get("polygons").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+        let found: Vec<(String, Vec<[f64; 3]>)> = self
+            .drawing
+            .objects
+            .iter()
+            .filter(|o| matches!(o.shape, Shape::Polygon { .. }))
+            .filter(|o| match &named {
+                Some(ids) => ids.iter().any(|id| *id == o.id.0),
+                None => self.drawing.selected.contains(&o.id),
+            })
+            .map(|o| (o.name.clone(), o.shape.points().to_vec()))
+            .collect();
+        if found.is_empty() {
+            return Err("Select a polygon (or several) to measure within.".into());
+        }
+        Ok(found)
+    }
+
+    /// The cloud a result's grid came from: its place in the list and its name.
+    fn grid_source(&self, args: &Value) -> (u32, String) {
+        let id = args.get("result").and_then(Value::as_u64).unwrap_or(0);
+        self.analyses.results.iter().find(|r| u64::from(r.id) == id).map_or((super::session::NO_SCENE, String::new()), |r| (r.scene, r.cloud.clone()))
+    }
+
+    pub(crate) fn engineering_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
+        let number = |key: &str, or: f64| args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(or);
+        let result = match id {
+            "analysis.profile" => (|| {
+                let grid = self.named_grid(args)?;
+                let (name, line) = self.chosen_line(args)?;
+                let mut chart = profile(&grid, &line, number("step", grid.cell * 0.5))?;
+                chart.title = format!("Profile along {name}");
+                let length = chart.line.last().map_or(0.0, |p| p[0]);
+                let (lo, hi) = chart.line.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+                let width = number("width", 1.0).clamp(0.05, 1000.0);
+                let (scene, cloud) = self.grid_source(args);
+                let gaps = if chart.breaks.is_empty() { String::new() } else { format!(" ({} gaps over unknown ground)", chart.breaks.len()) };
+                let message = format!("Profile along {name}: {length:.2} m, heights {lo:.2} to {hi:.2} m{gaps}.");
+                let made = self.engine_result(scene, cloud, Job::Profile { line: line.clone(), width }, message, Vec::new(), Vec::new(), vec![chart]);
+                self.profile_dots(scene, made, line, width);
+                Ok(())
+            })(),
+            "analysis.sections" => (|| {
+                let grid = self.named_grid(args)?;
+                let (name, line) = self.chosen_line(args)?;
+                let (every, width) = (number("every", 20.0), number("width", 40.0));
+                let found = sections(&grid, &line, every, width, number("step", grid.cell * 0.5))?;
+                let rows = found
+                    .iter()
+                    .map(|(s, c)| {
+                        let (lo, hi) = c.line.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+                        let middle = c.line.iter().min_by(|a, b| a[0].abs().total_cmp(&b[0].abs())).map_or(String::new(), |p| format!("{:.3}", p[1]));
+                        vec![format!("{s:.2}"), middle, format!("{lo:.3}"), format!("{hi:.3}")]
+                    })
+                    .collect();
+                let table = Table { title: "Sections".into(), columns: vec!["Station (m)".into(), "On the line (m)".into(), "Lowest (m)".into(), "Highest (m)".into()], rows };
+                let (scene, cloud) = self.grid_source(args);
+                let message = format!("{} sections along {name}, every {every} m and {width} m wide.", found.len());
+                let charts = found.into_iter().map(|(_, c)| c).collect();
+                self.engine_result(scene, cloud, Job::Sections { line, every, width }, message, vec![table], Vec::new(), charts);
+                Ok(())
+            })(),
+            "analysis.volume" | "analysis.stockpiles" => (|| {
+                let grid = self.named_grid(args)?;
+                let polygons = self.chosen_polygons(args)?;
+                let piles = id == "analysis.stockpiles";
+                let level = args.get("level").and_then(Value::as_f64).filter(|v| v.is_finite());
+                let other = match (piles, level, args.get("against")) {
+                    (false, None, Some(a)) => Some(self.named_grid(a)?),
+                    (false, None, None) => return Err("Give a level, or another surface to measure against.".into()),
+                    _ => None,
+                };
+                let mut rows = Vec::new();
+                let mut total = Volume::default();
+                for (name, points) in &polygons {
+                    let v = if piles {
+                        stockpile(&grid, points)
+                    } else {
+                        match (&other, level) {
+                            (Some(o), _) => volume(&grid, points, Against::Surface(o)),
+                            (None, Some(z)) => volume(&grid, points, Against::Level(z)),
+                            (None, None) => Err("Give a level.".into()),
+                        }
+                    }
+                    .map_err(|e| format!("{name}: {e}"))?;
+                    for (t, x) in [(&mut total.cut, v.cut), (&mut total.fill, v.fill), (&mut total.cut_area, v.cut_area), (&mut total.fill_area, v.fill_area), (&mut total.area, v.area), (&mut total.unknown_area, v.unknown_area)] {
+                        *t += x;
+                    }
+                    rows.push(row_of(name, &v));
+                }
+                total.net = total.cut - total.fill;
+                if polygons.len() > 1 {
+                    rows.push(row_of("Total", &total));
+                }
+                let columns = ["Polygon", "Cut (m³)", "Fill (m³)", "Net (m³)", "Cut area (m²)", "Fill area (m²)", "Area (m²)", "Unknown (m²)"].map(String::from).to_vec();
+                let against = match (piles, level) {
+                    (true, _) => "above bases fitted to their edges".to_string(),
+                    (false, Some(z)) => format!("against the level {z} m"),
+                    _ => "against the other surface".to_string(),
+                };
+                let unknown = if total.unknown_area > 0.0 { format!("; {:.1} m² unknown, not counted", total.unknown_area) } else { String::new() };
+                let message = format!("{} over {} polygon{} {against}: cut {:.2} m³, fill {:.2} m³, net {:.2} m³{unknown}.", if piles { "Stockpiles" } else { "Volume" }, polygons.len(), if polygons.len() == 1 { "" } else { "s" }, total.cut, total.fill, total.net);
+                let (scene, cloud) = self.grid_source(args);
+                let job = if piles { Job::Stockpiles } else { Job::Volume { level } };
+                self.engine_result(scene, cloud, job, message, vec![Table { title: if piles { "Stockpiles".into() } else { "Volume".into() }, columns, rows }], Vec::new(), Vec::new());
+                Ok(())
+            })(),
+            _ => return None,
+        };
+        Some(result)
+    }
+}
+
+/// A table row of a volume.
+fn row_of(name: &str, v: &Volume) -> Vec<String> {
+    vec![name.to_string(), format!("{:.3}", v.cut), format!("{:.3}", v.fill), format!("{:.3}", v.net), format!("{:.2}", v.cut_area), format!("{:.2}", v.fill_area), format!("{:.2}", v.area), format!("{:.2}", v.unknown_area)]
+}

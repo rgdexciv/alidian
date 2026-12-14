@@ -81,7 +81,21 @@ pub enum Widget {
     Action { label: String, title: String, what: &'static str, args: Value, disabled: bool, primary: bool },
     /// A line chart of `series` (x, y pairs in order of x), with the points
     /// at `marks` drawn as dots.
-    Plot { label: String, series: Vec<[f64; 2]>, marks: Vec<usize>, x_label: &'static str, y_label: &'static str, x_unit: &'static str, y_unit: &'static str, decimals: u8 },
+    /// `dots` are drawn as dots of their own; the line breaks before each index in `breaks`.
+    Plot {
+        label: String,
+        series: Vec<[f64; 2]>,
+        marks: Vec<usize>,
+        x_label: &'static str,
+        y_label: &'static str,
+        x_unit: &'static str,
+        y_unit: &'static str,
+        decimals: u8,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        dots: Vec<[f64; 2]>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        breaks: Vec<usize>,
+    },
     /// A photo from the folder by its path, with lines over it in its pixels
     /// (`outlines`: points, rgb, selected) and a place marked.
     Photo { path: Option<String>, camera: String, outlines: Vec<Value>, mark: Option<[f64; 2]> },

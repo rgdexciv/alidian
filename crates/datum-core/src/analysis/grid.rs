@@ -177,6 +177,26 @@ impl Grid {
         self.get(c, r)
     }
 
+    /// The height at a place, between the four nearest cell middles (exact
+    /// for a plane); the nearest cell's where one of them is unknown; none
+    /// off the grid or in a hole.
+    pub fn sample(&self, x: f64, y: f64) -> Option<f32> {
+        let fx = (x - self.origin[0]) / self.cell - 0.5;
+        let fy = (y - self.origin[1]) / self.cell - 0.5;
+        let (c0, r0) = (fx.floor(), fy.floor());
+        let (tx, ty) = (fx - c0, fy - r0);
+        let get = |c: f64, r: f64| if c >= 0.0 && r >= 0.0 && c.is_finite() && r.is_finite() { self.get(c as usize, r as usize) } else { None };
+        match (get(c0, r0), get(c0 + 1.0, r0), get(c0, r0 + 1.0), get(c0 + 1.0, r0 + 1.0)) {
+            (Some(a), Some(b), Some(c), Some(d)) => {
+                let (a, b, c, d) = (f64::from(a), f64::from(b), f64::from(c), f64::from(d));
+                let low = a + (b - a) * tx;
+                let high = c + (d - c) * tx;
+                Some((low + (high - low) * ty) as f32)
+            }
+            _ => self.at(x, y),
+        }
+    }
+
     /// The middle of a cell, in plan.
     pub fn centre(&self, col: usize, row: usize) -> [f64; 2] {
         [self.origin[0] + (col as f64 + 0.5) * self.cell, self.origin[1] + (row as f64 + 0.5) * self.cell]

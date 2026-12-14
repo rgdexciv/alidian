@@ -30,6 +30,8 @@ pub struct AnalysisResult {
     pub stale: bool,
     /// Grids it made.
     pub grids: Vec<KeptGrid>,
+    /// Charts it made.
+    pub charts: Vec<super::chart::Chart>,
 }
 
 /// A result's grid: its cells, or only its size when it was too large to
@@ -102,6 +104,8 @@ struct SavedResult {
     stale: bool,
     #[serde(default)]
     grids: Vec<SavedGrid>,
+    #[serde(default)]
+    charts: Vec<super::chart::Chart>,
 }
 
 /// Results read from a project file, checked; their clouds are found again by name.
@@ -124,7 +128,7 @@ pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, Str
                 })
                 .collect();
             let title = r.job.title();
-            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, grids }
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, grids, charts: r.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() }
         })
         .collect())
 }
@@ -142,6 +146,8 @@ enum Follow {
     Undo { result: u32 },
     /// Making a result's grids again, which were too large to keep.
     Refill { result: u32 },
+    /// The cloud's points near a profile's line, for its chart.
+    Dots { result: u32 },
 }
 
 /// The analyses waiting, running and done.
@@ -189,6 +195,26 @@ impl Analyses {
 impl Session {
     /// The cloud an analysis runs on: the one named, else the first cloud open
     /// that is not a recording's frame.
+    /// Keep a result made in the engine (not by a worker); its number.
+    pub(crate) fn engine_result(&mut self, scene: u32, cloud: String, job: Job, message: String, tables: Vec<Table>, grids: Vec<NamedGrid>, charts: Vec<super::chart::Chart>) -> u32 {
+        let id = self.analyses.next_result_id();
+        let title = job.title();
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts });
+        self.say(&message);
+        self.touch_all(&["analysis", "status"]);
+        id
+    }
+
+    /// Ask the worker of a result's cloud for the points near a profile's line.
+    pub(crate) fn profile_dots(&mut self, scene: u32, result: u32, line: Vec<[f64; 3]>, width: f64) {
+        if self.scene(scene).is_none() {
+            return;
+        }
+        if let Ok(number) = self.analysis_queue(scene, Job::Profile { line, width }) {
+            self.analyses.follow.insert(number, Follow::Dots { result });
+        }
+    }
+
     pub(crate) fn analysis_scene(&self, args: &Value) -> Result<u32, String> {
         if let Some(scene) = args.get("scene").and_then(Value::as_u64) {
             let scene = u32::try_from(scene).map_err(|_| "There is no such cloud.".to_string())?;
@@ -391,11 +417,23 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, grids: Vec::new() });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, grids: Vec::new(), charts: Vec::new() });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
             }
+            return Ok(());
+        }
+        // Points near a profile's line join its chart.
+        if let Some(Follow::Dots { result }) = follow {
+            if failure.is_none() {
+                let dots: Vec<[f64; 2]> = outcome.charts.into_iter().flat_map(|c| c.tidy().dots).take(super::chart::MOST_POINTS).collect();
+                if let Some(chart) = self.analyses.results.iter_mut().find(|r| r.id == result).and_then(|r| r.charts.first_mut()) {
+                    chart.dots = dots;
+                }
+                self.say(&outcome.message);
+            }
+            self.touch_all(&["analysis", "status"]);
             return Ok(());
         }
         // Grids made again go back into the result that lost them.
@@ -475,7 +513,7 @@ impl Session {
             }
         }
         let id = self.analyses.next_result_id();
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect() });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
@@ -548,7 +586,7 @@ impl Session {
             .take(200)
             .map(|r| {
                 let grids: Vec<Value> = r.grids.iter().map(|g| json!({ "name": g.name, "cols": g.cols, "rows": g.rows, "cell": g.cell, "grid": g.grid.as_ref().filter(|x| x.values.len() <= KEEP_CELLS) })).collect();
-                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "grids": grids })
+                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "grids": grids, "charts": r.charts })
             })
             .collect();
         json!(list)

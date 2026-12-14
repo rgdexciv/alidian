@@ -12,6 +12,10 @@ export interface PlotWidget {
   x_unit: string;
   y_unit: string;
   decimals?: number;
+  /** Points drawn as dots of their own (a cloud's points near a line). */
+  dots?: Array<[number, number]>;
+  /** Indices before which the line breaks (unknown ground). */
+  breaks?: number[];
 }
 
 const W = 264;
@@ -30,15 +34,17 @@ export function Plot({ w }: { w: PlotWidget }) {
   const { series } = w;
   if (series.length < 2) return null;
   const dp = w.decimals ?? 2;
-  const xs = series.map((p) => p[0]);
-  const ys = series.map((p) => p[1]);
+  const dots = w.dots ?? [];
+  const breaks = new Set(w.breaks ?? []);
+  const xs = series.map((p) => p[0]).concat(dots.map((p) => p[0]));
+  const ys = series.map((p) => p[1]).concat(dots.map((p) => p[1]));
   const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
   let [y0, y1] = [Math.min(...ys), Math.max(...ys)];
   // A level line still gets a little height to sit in.
   if (y1 - y0 < 1e-9) [y0, y1] = [y0 - 0.5, y1 + 0.5];
   const sx = (x: number) => PAD.left + ((x - x0) / Math.max(x1 - x0, 1e-12)) * (W - PAD.left - PAD.right);
   const sy = (y: number) => H - PAD.bottom - ((y - y0) / (y1 - y0)) * (H - PAD.top - PAD.bottom);
-  const d = series.map((p, i) => `${i ? "L" : "M"}${sx(p[0]).toFixed(1)} ${sy(p[1]).toFixed(1)}`).join(" ");
+  const d = series.map((p, i) => `${i && !breaks.has(i) ? "L" : "M"}${sx(p[0]).toFixed(1)} ${sy(p[1]).toFixed(1)}`).join(" ");
   const read = (i: number) => `${series[i][0].toFixed(dp)} ${w.x_unit} ${w.x_label.toLowerCase()}, ${w.y_label.toLowerCase()} ${series[i][1].toFixed(dp)} ${w.y_unit}`;
   const shown = at !== null && series[at] ? at : null;
   const rows = w.marks.filter((i) => series[i]);
@@ -83,6 +89,9 @@ export function Plot({ w }: { w: PlotWidget }) {
           <text x={PAD.left} y={H - 6} fontSize={10} fill="var(--ink-dim)">{x0.toFixed(dp)}</text>
           <text x={W - PAD.right} y={H - 6} textAnchor="end" fontSize={10} fill="var(--ink-dim)">{`${x1.toFixed(dp)} ${w.x_unit}`}</text>
           {shown !== null && <line x1={sx(series[shown][0])} x2={sx(series[shown][0])} y1={PAD.top} y2={H - PAD.bottom} stroke="var(--line-strong)" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+          {dots.map((p, i) => (
+            <circle key={`d${i}`} cx={sx(p[0])} cy={sy(p[1])} r={1.2} fill="var(--ink-dim)" />
+          ))}
           <path d={d} fill="none" stroke="var(--ink)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           {rows.map((i) => (
             <circle key={i} cx={sx(series[i][0])} cy={sy(series[i][1])} r={4} fill="var(--ink)" stroke="var(--panel)" strokeWidth={2} />

@@ -396,6 +396,14 @@ impl Session {
                     None => items.push(text(format!("{}: {size}: too large to keep in the project file; made again when {} opens.", g.name, r.cloud), "warn")),
                 }
             }
+            for c in r.charts.iter().take(3) {
+                if c.line.len() >= 2 {
+                    items.push(Widget::Plot { label: c.title.clone(), series: c.line.clone(), marks: Vec::new(), x_label: "Along", y_label: "Height", x_unit: "m", y_unit: "m", decimals: 2, dots: c.dots.clone(), breaks: c.breaks.clone() });
+                }
+            }
+            if r.charts.len() > 3 {
+                items.push(text(format!("{} more charts are in the result's CSV.", r.charts.len() - 3), "dim"));
+            }
             let mut buttons = Vec::new();
             if r.transform.is_some() && !r.failed {
                 buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || r.stale || self.scene(r.scene).is_none()));
@@ -407,7 +415,7 @@ impl Session {
             if r.undo.is_some() && newest == Some(r.id) {
                 buttons.push(button("Undo", &format!("Put back what {} changed", r.title), run("analysis.undo", json!({ "result": r.id }))));
             }
-            if !r.tables.is_empty() {
+            if !r.tables.is_empty() || !r.charts.is_empty() {
                 buttons.push(action("Save CSV", "result-csv", json!({ "result": r.id }), false));
             }
             buttons.push(button("Remove", "Remove this result from the list", run("analysis.remove", json!({ "result": r.id }))));
@@ -429,6 +437,22 @@ impl Session {
             for row in &t.rows {
                 out.push_str(&row.iter().map(|c| cell(c)).collect::<Vec<_>>().join(","));
                 out.push('\n');
+            }
+            out.push('\n');
+        }
+        for c in &r.charts {
+            out.push_str(&cell(&c.title));
+            out.push('\n');
+            out.push_str(&format!("{},{}\n", cell(&format!("{} (m)", c.x)), cell(&format!("{} (m)", c.y))));
+            for p in &c.line {
+                out.push_str(&format!("{},{}\n", p[0], p[1]));
+            }
+            if !c.dots.is_empty() {
+                out.push_str(&cell(&format!("{}: points of the cloud", c.title)));
+                out.push('\n');
+                for p in &c.dots {
+                    out.push_str(&format!("{},{}\n", p[0], p[1]));
+                }
             }
             out.push('\n');
         }

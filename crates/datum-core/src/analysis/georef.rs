@@ -318,6 +318,7 @@ impl Session {
             applied: false,
             stale: false,
             grids: Vec::new(),
+            charts: Vec::new(),
         });
         self.say(&message);
         Ok(())

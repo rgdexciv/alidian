@@ -152,7 +152,7 @@ impl Session {
             }
         }
         let marks = if thinned || corners > MARKED { vec![0, series.len() - 1] } else { (0..series.len()).collect() };
-        Some(Widget::Plot { label: format!("Height along {}", o.name), series, marks, x_label: "Along", y_label: "Height", x_unit: unit, y_unit: unit, decimals: self.units.decimals })
+        Some(Widget::Plot { label: format!("Height along {}", o.name), series, marks, x_label: "Along", y_label: "Height", x_unit: unit, y_unit: unit, decimals: self.units.decimals, dots: Vec::new(), breaks: Vec::new() })
     }
 
     pub(crate) fn history_panel(&self) -> Vec<Widget> {
