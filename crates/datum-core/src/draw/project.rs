@@ -63,6 +63,9 @@ impl Session {
         let scans: serde_json::Map<String, Value> = painted.scans.iter().filter(|(_, v)| v.iter().any(|c| *c != 0)).map(|(k, v)| (k.clone(), json!({ "total": v.len(), "runs": crate::annotate::classes::encode(v) }))).collect();
         out.insert("painted".into(), json!({ "codes": painted.codes, "scans": scans }));
         out.insert("labels".into(), json!({ "classes": self.labels.taxonomy.classes, "picked": self.labels.picked, "rules": self.labels.rules, "template": self.labels.template }));
+        if !self.georef.list.is_empty() {
+            out.insert("georef".into(), json!(self.georef.list));
+        }
         let w = &self.work;
         out.insert("work".into(), json!({ "project": self.project_id(), "tasks": w.tasks, "comments": w.comments, "log": w.log }));
         if let Some(p) = &w.package {
@@ -165,6 +168,10 @@ impl Session {
                 Some((project, tasks, comments, log))
             }
         };
+        let controls: Vec<crate::analysis::georef::Control> = match file.remove("georef") {
+            None => Vec::new(),
+            Some(v) => serde_json::from_value(v).map_err(|e| format!("The project's control points could not be read: {e}"))?,
+        };
         let package: Option<crate::workflow::Package> = match file.remove("package") {
             None => None,
             Some(p) => Some(serde_json::from_value(p).map_err(|e| format!("The package mark could not be read: {e}"))?),
@@ -214,6 +221,12 @@ impl Session {
             m.name = if name.is_empty() { format!("{} {}", kind.title(), self.measures.len() + 1) } else { name };
             self.measures.push(m);
         }
+        // Marks are numbered afresh on opening: each control point finds its mark again by place.
+        let mut controls = controls;
+        for c in controls.iter_mut() {
+            c.mark = c.source.and_then(|s| self.measures.iter().find(|m| m.kind == crate::measure::Kind::Point && m.points.first() == Some(&s)).map(|m| m.id));
+        }
+        self.georef.replace(controls);
         let (project, tasks, comments, log) = work.unwrap_or_default();
         self.work.project = project;
         self.work.tasks = tasks;

@@ -54,7 +54,7 @@ pub struct Analyses {
 impl Session {
     /// The cloud an analysis runs on: the one named, else the first cloud open
     /// that is not a recording's frame.
-    fn analysis_scene(&self, args: &Value) -> Result<u32, String> {
+    pub(crate) fn analysis_scene(&self, args: &Value) -> Result<u32, String> {
         if let Some(scene) = args.get("scene").and_then(Value::as_u64) {
             let scene = u32::try_from(scene).map_err(|_| "There is no such cloud.".to_string())?;
             return self.scene(scene).map(|_| scene).ok_or_else(|| "There is no such cloud.".into());
@@ -93,7 +93,7 @@ impl Session {
         let result = match id {
             "analysis.run" => (|| {
                 let job: Job = args.get("job").cloned().map(serde_json::from_value).transpose().map_err(|_| "There is no such analysis.".to_string())?.ok_or("This needs the \"job\" to run.")?;
-                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. }) {
+                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. }) {
                     return Err(format!("{} is run from its own tool.", job.title()));
                 }
                 let scene = self.analysis_scene(args)?;
@@ -237,6 +237,6 @@ impl Session {
 
     pub(crate) fn analysis_snapshot(&self) -> Value {
         let running: Vec<Value> = self.analyses.running.iter().map(|(job, (scene, spec))| json!({ "job": job, "scene": scene, "title": spec.title() })).collect();
-        json!({ "running": running, "results": self.analyses.results })
+        json!({ "running": running, "results": self.analyses.results, "controls": self.georef_snapshot() })
     }
 }

@@ -173,6 +173,8 @@ pub struct Session {
     pub(crate) work: crate::workflow::Work,
     /// Analyses waiting, running and done.
     pub(crate) analyses: crate::analysis::session::Analyses,
+    /// Control points for georeferencing.
+    pub(crate) georef: crate::analysis::georef::Controls,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
 }
@@ -255,6 +257,7 @@ impl Session {
             labels: crate::annotate::Labels::default(),
             work: crate::workflow::Work::default(),
             analyses: crate::analysis::session::Analyses::default(),
+            georef: crate::analysis::georef::Controls::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
         }

@@ -222,6 +222,8 @@ pub enum Job {
     },
     /// Move the cloud: its worker builds its index again (column-major 4x4).
     Move { transform: [f64; 16] },
+    /// A move solved from control points (with scale, or a turn and shift only).
+    Georef { scale: bool },
     Classify {
         /// The ground grid's cell, in metres.
         #[serde(default = "one")]
@@ -276,6 +278,7 @@ impl Job {
             Job::Sample { .. } => "Sample",
             Job::Register { .. } => "Registration",
             Job::Move { .. } => "Move",
+            Job::Georef { .. } => "Georeference",
         }
     }
 
@@ -357,6 +360,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Sample { voxel, most } => register::sample_job(cloud, *voxel, *most, progress),
         Job::Register { fixed, voxel } => register::register(cloud, fixed, *voxel, progress),
         Job::Move { .. } => Err("Moving a cloud is done by its worker, which builds its index again.".into()),
+        Job::Georef { .. } => Err("Georeferencing is solved from control points, not run over the cloud.".into()),
     }
 }
 
@@ -378,4 +382,5 @@ fn summary(cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Outcome {
 
 pub mod classify;
 pub mod denoise;
+pub mod georef;
 pub mod register;

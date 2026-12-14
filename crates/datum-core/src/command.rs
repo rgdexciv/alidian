@@ -175,6 +175,13 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.run", "Run an analysis over a whole cloud", "Survey", &[], false),
     spec("analysis.register", "Register one cloud onto another", "Survey", &[], false),
     spec("analysis.apply", "Apply a result's move to its cloud", "Survey", &[], false),
+    spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
+    spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),
+    spec("georef.pick", "Pair the last Point mark with a pasted control point", "Survey", &[], false),
+    spec("georef.toggle", "Use or leave out a control point", "Survey", &[], false),
+    spec("georef.remove", "Remove a control point", "Survey", &[], false),
+    spec("georef.clear", "Remove every control point", "Survey", &[], false),
+    spec("georef.solve", "Solve the move from the control points", "Survey", &[], false),
     spec("view.hide_noise", "Hide or show points classed as noise", "View", &[], true),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),
@@ -577,7 +584,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },
