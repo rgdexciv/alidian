@@ -295,6 +295,13 @@ impl Job {
     }
 }
 
+/// A grid an analysis made, with its name.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NamedGrid {
+    pub name: String,
+    pub grid: Grid,
+}
+
 /// A table of results, as text.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -325,6 +332,9 @@ pub struct Outcome {
     /// A sample of the cloud's points, for another cloud's registration.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<[f64; 3]>,
+    /// Grids the analysis made (a DTM, a DSM).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub grids: Vec<NamedGrid>,
     /// New classes: part, place in the part, class. Applied by the worker, not sent.
     #[serde(skip)]
     pub classes: Vec<(u32, u32, u8)>,

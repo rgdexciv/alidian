@@ -52,6 +52,7 @@ export const engine_recording_active: (a: number) => number;
 export const engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
 export const engine_resize: (a: number, b: number, c: number, d: number) => void;
 export const engine_result_csv: (a: number, b: number) => [number, number];
+export const engine_result_grid_ascii: (a: number, b: number, c: number) => [number, number];
 export const engine_revision: (a: number, b: number, c: number) => number;
 export const engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
 export const engine_say: (a: number, b: number, c: number) => void;

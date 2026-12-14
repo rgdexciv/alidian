@@ -280,6 +280,7 @@ impl Session {
             tables: vec![table],
             transform: Some(found.transform),
             applied: false,
+            grids: Vec::new(),
         });
         self.say(&message);
         Ok(())

@@ -633,6 +633,21 @@ export class Engine {
         return v1;
     }
     /**
+     * A result's grid as an ESRI ASCII grid, for saving.
+     * @param {number} result
+     * @param {number} grid
+     * @returns {string | undefined}
+     */
+    result_grid_ascii(result, grid) {
+        const ret = wasm.engine_result_grid_ascii(this.__wbg_ptr, result, grid);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * Changes whenever the topic's snapshot would.
      * @param {string} topic
      * @returns {number}

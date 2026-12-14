@@ -549,6 +549,11 @@ impl Engine {
         self.session.analysis_progress(job, value);
     }
 
+    /// A result's grid as an ESRI ASCII grid, for saving.
+    pub fn result_grid_ascii(&self, result: u32, grid: u32) -> Option<String> {
+        self.session.result_grid_ascii(result, grid as usize)
+    }
+
     /// A result's tables as CSV, for saving.
     pub fn result_csv(&self, id: u32) -> Option<String> {
         self.session.result_csv(id)

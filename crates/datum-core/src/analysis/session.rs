@@ -2,7 +2,7 @@
 //! cloud's worker, the outcome comes back as a result, and parts whose
 //! points changed are read again.
 
-use super::{Job, Outcome, Table};
+use super::{Grid, Job, NamedGrid, Outcome, Table};
 use crate::octree::Octree;
 use crate::session::Session;
 use serde::Serialize;
@@ -26,6 +26,103 @@ pub struct AnalysisResult {
     pub transform: Option<[f64; 16]>,
     /// Its move was applied to the cloud.
     pub applied: bool,
+    /// Grids it made.
+    pub grids: Vec<KeptGrid>,
+}
+
+/// A result's grid: its cells, or only its size when it was too large to
+/// keep in the project file and has not been made again yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeptGrid {
+    pub name: String,
+    pub cols: usize,
+    pub rows: usize,
+    pub cell: f64,
+    pub grid: Option<Grid>,
+}
+
+impl KeptGrid {
+    fn of(g: NamedGrid) -> KeptGrid {
+        KeptGrid { name: g.name, cols: g.grid.cols, rows: g.grid.rows, cell: g.grid.cell, grid: Some(g.grid) }
+    }
+}
+
+/// The topic names a grid and says what it holds; its cells stay in the engine.
+impl Serialize for KeptGrid {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let stats = self.grid.as_ref().map(Grid::stats);
+        let mut st = s.serialize_struct("KeptGrid", 7)?;
+        st.serialize_field("name", &self.name)?;
+        st.serialize_field("cols", &self.cols)?;
+        st.serialize_field("rows", &self.rows)?;
+        st.serialize_field("cell", &self.cell)?;
+        st.serialize_field("held", &self.grid.is_some())?;
+        st.serialize_field("min", &stats.filter(|s| s.cells > 0).map(|s| s.min))?;
+        st.serialize_field("max", &stats.filter(|s| s.cells > 0).map(|s| s.max))?;
+        st.end()
+    }
+}
+
+/// Grids with more cells than this keep only their job in the project file.
+const KEEP_CELLS: usize = 1_000_000;
+/// A result whose cloud is not open.
+pub(crate) const NO_SCENE: u32 = u32::MAX;
+
+#[derive(serde::Deserialize)]
+struct SavedGrid {
+    name: String,
+    cols: usize,
+    rows: usize,
+    cell: f64,
+    #[serde(default)]
+    grid: Option<Grid>,
+}
+
+#[derive(serde::Deserialize)]
+struct SavedResult {
+    id: u32,
+    cloud: String,
+    job: Job,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    failed: bool,
+    #[serde(default)]
+    updated: u64,
+    #[serde(default)]
+    tables: Vec<Table>,
+    #[serde(default)]
+    transform: Option<[f64; 16]>,
+    #[serde(default)]
+    applied: bool,
+    #[serde(default)]
+    grids: Vec<SavedGrid>,
+}
+
+/// Results read from a project file, checked; their clouds are found again by name.
+pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, String> {
+    let Some(v) = v else {
+        return Ok(Vec::new());
+    };
+    let saved: Vec<SavedResult> = serde_json::from_value(v).map_err(|e| format!("The project's results could not be read: {e}"))?;
+    Ok(saved
+        .into_iter()
+        .take(200)
+        .map(|r| {
+            let grids = r
+                .grids
+                .into_iter()
+                .take(16)
+                .map(|g| match g.grid {
+                    Some(grid) => KeptGrid::of(NamedGrid { name: g.name, grid }),
+                    None => KeptGrid { name: g.name, cols: g.cols, rows: g.rows, cell: g.cell, grid: None },
+                })
+                .collect();
+            let title = r.job.title();
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, grids }
+        })
+        .collect())
 }
 
 /// What follows when an analysis comes back.
@@ -39,6 +136,8 @@ enum Follow {
     Apply { result: u32 },
     /// Putting back what a result changed.
     Undo { result: u32 },
+    /// Making a result's grids again, which were too large to keep.
+    Refill { result: u32 },
 }
 
 /// The analyses waiting, running and done.
@@ -238,11 +337,26 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, grids: Vec::new() });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
             }
+            return Ok(());
+        }
+        // Grids made again go back into the result that lost them.
+        if let Some(Follow::Refill { result }) = follow {
+            match &failure {
+                None => {
+                    if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == result) {
+                        r.grids = outcome.grids.into_iter().take(16).map(KeptGrid::of).collect();
+                    }
+                    self.say(&format!("Made the grids of {} on {cloud} again.", spec.title()));
+                    self.analysis_cloud_opened(scene);
+                }
+                Some(why) => self.say(&format!("The grids of {} on {cloud} could not be made again: {why}", spec.title())),
+            }
+            self.touch_all(&["analysis", "status"]);
             return Ok(());
         }
         // A move puts the cloud's new index in place of the old.
@@ -278,7 +392,7 @@ impl Session {
             message = format!("{cloud} onto {fixed}: {message}");
         }
         let id = self.analyses.next_result_id();
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform, applied: false });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform: outcome.transform, applied: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect() });
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
@@ -302,6 +416,73 @@ impl Session {
     pub fn analysis_done_with(&mut self, job: u32, outcome: &str, tree: Option<Octree>) -> Result<(), String> {
         let outcome: Outcome = serde_json::from_str(outcome).map_err(|e| format!("The analysis gave an answer that could not be read: {e}"))?;
         self.analysis_result(job, Some(outcome), None, tree)
+    }
+
+    /// A cloud opened: results of a cloud of its name find it, and grids too
+    /// large to have been kept are made again, one job at a time.
+    pub(crate) fn analysis_cloud_opened(&mut self, scene: u32) {
+        let Some(name) = self.scene(scene).map(|s| s.name.clone()) else {
+            return;
+        };
+        for r in self.analyses.results.iter_mut().filter(|r| r.scene == NO_SCENE && r.cloud == name) {
+            r.scene = scene;
+        }
+        if self.analyses.running.values().any(|(s, _)| *s == scene) {
+            return;
+        }
+        let next = self.analyses.results.iter().find(|r| r.scene == scene && !r.failed && r.grids.iter().any(|g| g.grid.is_none())).map(|r| (r.id, r.job.clone()));
+        if let Some((id, job)) = next {
+            if let Ok(number) = self.analysis_queue(scene, job) {
+                self.analyses.follow.insert(number, Follow::Refill { result: id });
+            }
+        }
+        self.touch("analysis");
+    }
+
+    /// A cloud closed: its results wait for it, and its analyses stop.
+    pub(crate) fn analysis_cloud_closed(&mut self, scene: u32) {
+        for r in self.analyses.results.iter_mut().filter(|r| r.scene == scene) {
+            r.scene = NO_SCENE;
+        }
+        let stopped: Vec<u32> = self.analyses.running.iter().filter(|(_, (s, _))| *s == scene).map(|(n, _)| *n).collect();
+        for n in stopped {
+            self.analysis_failed(n, "its cloud was closed.");
+        }
+        self.analyses.queue.retain(|(_, s, _)| *s != scene);
+        self.touch("analysis");
+    }
+
+    /// The results as the project file keeps them: small grids whole, large
+    /// ones by their size only.
+    pub(crate) fn results_json(&self) -> Value {
+        let list: Vec<Value> = self
+            .analyses
+            .results
+            .iter()
+            .take(200)
+            .map(|r| {
+                let grids: Vec<Value> = r.grids.iter().map(|g| json!({ "name": g.name, "cols": g.cols, "rows": g.rows, "cell": g.cell, "grid": g.grid.as_ref().filter(|x| x.values.len() <= KEEP_CELLS) })).collect();
+                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "grids": grids })
+            })
+            .collect();
+        json!(list)
+    }
+
+    /// Put results read from a project file in place of the session's.
+    pub(crate) fn results_replace(&mut self, results: Vec<AnalysisResult>) {
+        self.analyses.last_result = results.iter().map(|r| r.id).max().unwrap_or(0).max(self.analyses.last_result);
+        self.analyses.results = results;
+        let open: Vec<u32> = self.scenes().map(|(id, _)| id).collect();
+        for id in open {
+            self.analysis_cloud_opened(id);
+        }
+        self.touch("analysis");
+    }
+
+    /// A result's grid as an ESRI ASCII grid, for saving.
+    pub fn result_grid_ascii(&self, result: u32, k: usize) -> Option<String> {
+        let r = self.analyses.results.iter().find(|r| r.id == result)?;
+        r.grids.get(k)?.grid.as_ref().map(Grid::to_ascii)
     }
 
     /// How far a running analysis has come, 0 to 1, as its worker says.

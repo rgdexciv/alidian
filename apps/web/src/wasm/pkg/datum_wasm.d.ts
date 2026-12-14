@@ -184,6 +184,10 @@ export class Engine {
      */
     result_csv(id: number): string | undefined;
     /**
+     * A result's grid as an ESRI ASCII grid, for saving.
+     */
+    result_grid_ascii(result: number, grid: number): string | undefined;
+    /**
      * Changes whenever the topic's snapshot would.
      */
     revision(topic: string): number;
@@ -432,6 +436,7 @@ export interface InitOutput {
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
     readonly engine_result_csv: (a: number, b: number) => [number, number];
+    readonly engine_result_grid_ascii: (a: number, b: number, c: number) => [number, number];
     readonly engine_revision: (a: number, b: number, c: number) => number;
     readonly engine_run: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly engine_say: (a: number, b: number, c: number) => void;

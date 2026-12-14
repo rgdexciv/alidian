@@ -287,6 +287,7 @@ impl Session {
         self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new() });
         self.pick_mode();
         self.touch_all(&["scene", "look"]);
+        self.analysis_cloud_opened(slot as u32);
         slot as u32
     }
 
@@ -302,6 +303,7 @@ impl Session {
         self.failed.retain(|&key, _| split_key(key).0 != id);
         self.failed_said.remove(&id);
         self.closed.push(id);
+        self.analysis_cloud_closed(id);
         // A file's card goes with its scene.
         let before = self.jobs.len();
         self.jobs.retain(|job| job.scene != Some(id));

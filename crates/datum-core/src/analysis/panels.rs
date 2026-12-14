@@ -277,6 +277,17 @@ impl Session {
                 items.push(heading(&t.title));
                 items.push(pairs(&t.columns, &t.rows));
             }
+            for (k, g) in r.grids.iter().enumerate() {
+                let size = format!("{} × {} cells of {} m", g.cols, g.rows, g.cell);
+                match &g.grid {
+                    Some(grid) => {
+                        let st = grid.stats();
+                        let span = if st.cells > 0 { format!(", {:.2} to {:.2} m", st.min, st.max) } else { ", no cell known".to_string() };
+                        items.push(crate::panel::row(&g.name, vec![text(format!("{size}{span}"), "dim"), action("Save grid", "grid-ascii", json!({ "result": r.id, "grid": k }), false)]));
+                    }
+                    None => items.push(crate::panel::row(&g.name, vec![text(format!("{size}: too large to keep in the project file; made again when {} opens.", r.cloud), "warn")])),
+                }
+            }
             let mut buttons = Vec::new();
             if r.transform.is_some() && !r.failed {
                 buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || self.scene(r.scene).is_none()));

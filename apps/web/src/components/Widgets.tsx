@@ -112,7 +112,10 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "merge-packages") choosePackages();
   else if (what === "ortho") chooseOrthophoto();
   else if (what === "controls") chooseControls();
-  else if (what === "result-csv" && engine && args) {
+  else if (what === "grid-ascii" && engine && args) {
+    const text = engine.result_grid_ascii(Number(args.result), Number(args.grid));
+    if (text) save(new Blob([text], { type: "text/plain" }), `datum-grid-${Number(args.result)}-${Number(args.grid) + 1}.asc`);
+  } else if (what === "result-csv" && engine && args) {
     const csv = engine.result_csv(Number(args.result));
     if (csv) save(new Blob([csv], { type: "text/csv" }), `datum-result-${Number(args.result)}.csv`);
   }

@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 /// The most cells a grid may have.
 pub const MOST_CELLS: usize = 16_000_000;
 
+/// Cells travel as base64 of little-endian f32 (NaN where nothing is
+/// known), and a grid read from a file or a worker is checked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "GridFile", into = "GridFile")]
 pub struct Grid {
     /// The lower-left corner of the lower-left cell, in world x and y.
     pub origin: [f64; 2],
@@ -16,6 +19,93 @@ pub struct Grid {
     pub rows: usize,
     /// Row by row from the south, each row from the west.
     pub values: Vec<f32>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Packed {
+    f32: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct GridFile {
+    origin: [f64; 2],
+    cell: f64,
+    cols: usize,
+    rows: usize,
+    values: Packed,
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk.first().copied().unwrap_or(0), chunk.get(1).copied().unwrap_or(0), chunk.get(2).copied().unwrap_or(0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (k, shift) in [18u32, 12, 6, 0].into_iter().enumerate() {
+            if k <= chunk.len() {
+                out.push(char::from(B64[((n >> shift) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn decode(text: &str, want: usize) -> Result<Vec<u8>, String> {
+    let bad = || "The grid's cells could not be read.".to_string();
+    let t = text.as_bytes();
+    if t.len() != want.div_ceil(3) * 4 {
+        return Err(bad());
+    }
+    let mut out = Vec::with_capacity(want);
+    for quad in t.chunks(4) {
+        let mut n = 0u32;
+        let mut pad = 0;
+        for &c in quad {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                b'=' => {
+                    pad += 1;
+                    0
+                }
+                _ => return Err(bad()),
+            };
+            n = (n << 6) | u32::from(v);
+        }
+        let got = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(got.get(..3 - pad.min(2)).unwrap_or(&[]));
+    }
+    out.truncate(want);
+    if out.len() != want {
+        return Err(bad());
+    }
+    Ok(out)
+}
+
+impl TryFrom<GridFile> for Grid {
+    type Error = String;
+
+    fn try_from(f: GridFile) -> Result<Grid, String> {
+        let cells = f.cols.checked_mul(f.rows).filter(|n| *n <= MOST_CELLS).ok_or_else(|| format!("A grid holds at most {MOST_CELLS} cells."))?;
+        let bytes = decode(&f.values.f32, cells * 4)?;
+        let values = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let g = Grid { origin: f.origin, cell: f.cell, cols: f.cols, rows: f.rows, values };
+        g.check()?;
+        Ok(g)
+    }
+}
+
+impl From<Grid> for GridFile {
+    fn from(g: Grid) -> GridFile {
+        let bytes: Vec<u8> = g.values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        GridFile { origin: g.origin, cell: g.cell, cols: g.cols, rows: g.rows, values: Packed { f32: encode(&bytes) } }
+    }
 }
 
 /// What a grid holds, over the cells that hold anything.
@@ -47,6 +137,19 @@ impl Grid {
     }
 
     /// The cell holding a place in plan.
+    /// Whether the grid is whole: a cell size, a place, and one value a cell
+    /// within the cap.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.cell.is_finite() && self.cell > 0.0) || !self.origin.iter().all(|v| v.is_finite()) {
+            return Err("The grid has no cell size or no place.".into());
+        }
+        let cells = self.cols.checked_mul(self.rows).filter(|n| *n > 0 && *n <= MOST_CELLS).ok_or("The grid has no cells, or too many.")?;
+        if self.values.len() != cells {
+            return Err("The grid's cells do not match its size.".into());
+        }
+        Ok(())
+    }
+
     pub fn cell_of(&self, x: f64, y: f64) -> Option<(usize, usize)> {
         let c = ((x - self.origin[0]) / self.cell).floor();
         let r = ((y - self.origin[1]) / self.cell).floor();
