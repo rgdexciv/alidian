@@ -51,11 +51,13 @@ pub struct Survey {
     pub above: f64,
     pub pavement: [f64; 2],
     pub tunnel: [f64; 3],
+    /// Clearance counts wires and towers in.
+    pub clearance_wires: bool,
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5] }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5], clearance_wires: false }
     }
 }
 
@@ -170,6 +172,10 @@ impl Session {
                 }
                 if key == "volume.surface" {
                     self.survey.volume_surface = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.volume_surface);
+                    return Ok(());
+                }
+                if key == "clearance.wires" {
+                    self.survey.clearance_wires = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.clearance_wires);
                     return Ok(());
                 }
                 if key == "deviation.from" {
@@ -528,6 +534,17 @@ impl Session {
         out
     }
 
+    /// The DTM a ground is taken from: the chosen surface when it is a DTM,
+    /// else the newest DTM of the cloud worked on, else the newest DTM.
+    fn survey_dtm(&self, scene: u32) -> Option<(u32, usize)> {
+        let is_dtm = |r: u32, k: usize| self.analyses.results.iter().find(|x| x.id == r).and_then(|x| x.grids.get(k)).is_some_and(|g| g.name == "DTM" && g.grid.is_some());
+        if let Some((r, k)) = self.survey.grid.filter(|(r, k)| is_dtm(*r, *k)) {
+            return Some((r, k));
+        }
+        let newest = |own: bool| self.analyses.results.iter().rev().filter(|r| !own || r.scene == scene).find_map(|r| r.grids.iter().position(|g| g.name == "DTM" && g.grid.is_some()).map(|k| (r.id, k)));
+        newest(true).or_else(|| newest(false))
+    }
+
     /// The Inspection block's tools: each measures the cloud, a drawn object
     /// or a surface, and says what it needs.
     fn inspection_tools(&self, scene: u32, busy: bool) -> Vec<Widget> {
@@ -538,7 +555,9 @@ impl Session {
         if !grids.is_empty() {
             out.push(Widget::Choice { label: "Surface".into(), columns: 1, options: grids.iter().map(|(gr, gk, label)| option(label, &format!("Use {label}"), chosen == Some((*gr, *gk)), run("survey.grid", json!({ "result": gr, "grid": gk })))).collect() });
         }
-        let ground = chosen.map(|(r, k)| json!({ "result": r, "grid": k }));
+        // The ground is a DTM: the one chosen, else the newest of this cloud, else the newest.
+        let dtm = self.survey_dtm(scene);
+        let ground = dtm.map(|(r, k)| json!({ "result": r, "grid": k }));
         let line = self.chosen_line(&Value::Null).ok();
         let polygon = self.chosen_polygons(&Value::Null).ok().and_then(|p| p.into_iter().next());
         let boxed = self.chosen_box(&Value::Null).ok();
@@ -602,12 +621,15 @@ impl Session {
         };
         out.push(tool("Flatness", "A floor's plane, its deviations and its F-numbers (FF, FL).", flat));
         // Clearance and encroachment.
-        let mut clear = vec![number("Reach (m)", self.survey.reach, "clearance.reach")];
+        let mut clear = vec![number("Reach (m)", self.survey.reach, "clearance.reach"), Widget::Check { label: "Count wires and towers".into(), on: self.survey.clearance_wires, run: run("survey.set", json!({ "key": "clearance.wires", "value": !self.survey.clearance_wires })) }];
         match &line {
             Some((name, _)) => {
                 let mut a = json!({ "scene": scene, "reach": self.survey.reach });
                 if let Some(g) = &ground {
                     a["ground"] = g.clone();
+                }
+                if self.survey.clearance_wires {
+                    a["wires"] = json!(true);
                 }
                 clear.push(primary("Measure clearance", &format!("Find the nearest points to {name}"), run("analysis.clearance", a)));
             }
@@ -629,7 +651,7 @@ impl Session {
         // Pavement and overbreak.
         let [every, width] = self.survey.pavement;
         let mut road = vec![number("Every (m)", every, "pavement.every"), number("Width (m)", width, "pavement.width")];
-        match (&line, chosen) {
+        match (&line, dtm) {
             (Some((name, _)), Some((r, k))) => road.push(primary("Measure pavement", &format!("Measure the road along {name}"), run("analysis.pavement", json!({ "result": r, "grid": k, "every": every, "width": width })))),
             (None, _) => road.push(need_line()),
             (_, None) => road.push(need_grid()),
@@ -721,6 +743,9 @@ impl Session {
                 } else {
                     buttons.push(button("Show in colour", "Colour the points by this deviation", run("analysis.deviation_show", json!({ "result": r.id }))));
                 }
+            }
+            if r.stale && r.transform.is_none() {
+                items.push(text(format!("Measured before {} moved: its figures no longer hold; measure again.", r.cloud), "warn"));
             }
             if r.transform.is_some() && !r.failed {
                 buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || r.stale || self.scene(r.scene).is_none()));

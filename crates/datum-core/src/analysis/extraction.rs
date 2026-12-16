@@ -59,18 +59,18 @@ impl Session {
             "analysis.inventory" => (|| {
                 let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the zone's polygon.")?;
                 let above = args.get("above").and_then(Value::as_f64).unwrap_or(0.5);
-                let ground = args.get("ground").map(|g| self.named_grid(g)).transpose()?;
+                let (ground, ground_label) = args.get("ground").map(|g| self.named_dtm(g)).transpose()?.map_or((None, String::new()), |(g, l)| (Some(g), l));
                 let scene = self.analysis_scene(args)?;
-                self.analysis_queue(scene, Job::Inventory { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground })?;
+                self.analysis_queue(scene, Job::Inventory { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground, ground_label })?;
                 self.touch("analysis");
                 Ok(())
             })(),
             "analysis.wires" => (|| {
                 let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the zone's polygon.")?;
                 let above = args.get("above").and_then(Value::as_f64).unwrap_or(3.0);
-                let ground = args.get("ground").map(|g| self.named_grid(g)).transpose()?;
+                let (ground, ground_label) = args.get("ground").map(|g| self.named_dtm(g)).transpose()?.map_or((None, String::new()), |(g, l)| (Some(g), l));
                 let scene = self.analysis_scene(args)?;
-                self.analysis_queue(scene, Job::Wires { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground })?;
+                self.analysis_queue(scene, Job::Wires { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground, ground_label })?;
                 self.touch("analysis");
                 Ok(())
             })(),

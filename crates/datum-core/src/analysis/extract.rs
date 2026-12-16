@@ -39,9 +39,10 @@ pub(crate) fn zone(polygon: &[[f64; 2]]) -> Result<(Vec<[f64; 3]>, [f64; 2], [f6
     Ok((ring, lo, hi))
 }
 
-/// The ground under a zone: a DTM, else the lowest point in each 2 m cell.
+/// The ground under a zone: a DTM (and its name), else the lowest point in each 2 m cell.
 pub(crate) struct ZoneGround<'a> {
     dtm: Option<&'a Grid>,
+    label: String,
     local: Option<Grid>,
 }
 
@@ -54,20 +55,20 @@ impl ZoneGround<'_> {
         }
     }
 
-    /// The ground in words, for messages.
-    pub(crate) fn words(&self) -> &'static str {
-        if self.dtm.is_some() {
-            "the DTM"
-        } else {
-            "the ground"
+    /// The ground in words, for messages: the DTM's name when it is one.
+    pub(crate) fn words(&self) -> String {
+        match (self.dtm, self.label.is_empty()) {
+            (Some(_), false) => self.label.clone(),
+            (Some(_), true) => "the DTM".into(),
+            (None, _) => "the ground".into(),
         }
     }
 }
 
-pub(crate) fn zone_ground<'a>(cloud: &dyn Cloud, lo: [f64; 2], hi: [f64; 2], ground: Option<&'a Grid>) -> Result<ZoneGround<'a>, String> {
+pub(crate) fn zone_ground<'a>(cloud: &dyn Cloud, lo: [f64; 2], hi: [f64; 2], ground: Option<&'a Grid>, label: &str) -> Result<ZoneGround<'a>, String> {
     if let Some(g) = ground {
         g.check()?;
-        return Ok(ZoneGround { dtm: Some(g), local: None });
+        return Ok(ZoneGround { dtm: Some(g), label: label.into(), local: None });
     }
     let mut g = Grid::new(lo, hi, 2.0)?;
     cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
@@ -84,7 +85,7 @@ pub(crate) fn zone_ground<'a>(cloud: &dyn Cloud, lo: [f64; 2], hi: [f64; 2], gro
         }
         true
     });
-    Ok(ZoneGround { dtm: None, local: Some(g) })
+    Ok(ZoneGround { dtm: None, label: String::new(), local: Some(g) })
 }
 
 /// A voxel of standing points: how many, their box, and the least and most
@@ -100,10 +101,31 @@ pub(crate) struct Voxel {
 
 pub(crate) type Voxels = HashMap<(i64, i64, i64), Voxel>;
 
-/// The points inside a zone standing more than \`above\` over the ground (noise
+/// What a zone held: its points (noise left out), and those with no ground under them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ZoneCounts {
+    pub inside: u64,
+    pub unground: u64,
+}
+
+/// What a finder could not measure or draw, in words (empty when nothing).
+pub(crate) fn left_unsaid(found: usize, counts: &ZoneCounts) -> String {
+    let mut out = String::new();
+    if found > MOST_BOXES {
+        out.push_str(&format!(" {found} found: the {MOST_BOXES} with the most points are drawn."));
+    }
+    if counts.unground > 0 {
+        out.push_str(&format!(" {} points in the zone had no ground under them and were not measured.", counts.unground));
+    }
+    out
+}
+
+/// The points inside a zone standing more than `above` over the ground (noise
 /// left out), gathered in half-metre voxels; refused past 2 million voxels.
-pub(crate) fn standing(cloud: &dyn Cloud, name: &str, ring: &[[f64; 3]], lo: [f64; 2], hi: [f64; 2], ground: &ZoneGround, above: f64, progress: &mut dyn FnMut(f32)) -> Result<Voxels, String> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn standing(cloud: &dyn Cloud, name: &str, ring: &[[f64; 3]], lo: [f64; 2], hi: [f64; 2], ground: &ZoneGround, above: f64, progress: &mut dyn FnMut(f32)) -> Result<(Voxels, ZoneCounts), String> {
     let mut voxels: Voxels = HashMap::new();
+    let mut counts = ZoneCounts::default();
     let mut too_many = false;
     let total = cloud.count().max(1) as f64;
     let (mut seen, mut told) = (0u64, 0.0f32);
@@ -112,7 +134,9 @@ pub(crate) fn standing(cloud: &dyn Cloud, name: &str, ring: &[[f64; 3]], lo: [f6
             if is_noise(c.class.get(i).copied()) || !inside(p[0], p[1], ring) {
                 continue;
             }
+            counts.inside += 1;
             let Some(h) = ground.at(p[0], p[1]).map(|z| p[2] - z) else {
+                counts.unground += 1;
                 continue;
             };
             if h <= above {
@@ -143,7 +167,13 @@ pub(crate) fn standing(cloud: &dyn Cloud, name: &str, ring: &[[f64; 3]], lo: [f6
     if too_many {
         return Err(format!("More than {MOST_VOXELS} half-metre voxels stand that high in {name}: raise the height, or draw a smaller zone."));
     }
-    Ok(voxels)
+    if counts.inside == 0 {
+        return Err(format!("No point of the cloud lies in {name}."));
+    }
+    if counts.unground == counts.inside {
+        return Err(format!("None of the {} points in {name} has ground under it: the DTM does not reach the zone.", counts.inside));
+    }
+    Ok((voxels, counts))
 }
 
 /// Touching voxels (26 ways) as clusters, each a list of its voxels.
@@ -176,7 +206,7 @@ pub(crate) fn clusters(voxels: &Voxels) -> Vec<Vec<(i64, i64, i64)>> {
 }
 
 /// A cluster's points, box, height above the ground, and width (its larger
-/// side in plan) over the voxels that \`keep\` lets in.
+/// side in plan) over the voxels that `keep` lets in.
 pub(crate) fn measure(voxels: &Voxels, members: &[(i64, i64, i64)], keep: impl Fn(&Voxel) -> bool) -> Option<(u64, [f64; 3], [f64; 3], f64, f64)> {
     let (mut points, mut lo, mut hi, mut height) = (0u64, [f64::MAX; 3], [f64::MIN; 3], f64::MIN);
     for v in members.iter().filter_map(|k| voxels.get(k)).filter(|v| keep(v)) {
@@ -206,15 +236,16 @@ fn kind_of(height: f64, width: f64, lower: f64, upper: f64) -> &'static str {
     }
 }
 
-/// Poles, signs and trees standing more than \`above\` over the ground in a
+/// Poles, signs and trees standing more than `above` over the ground in a
 /// zone, as boxes with their kind, height and width.
-pub fn inventory(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn inventory(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, ground_label: &str, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
     let (ring, lo, hi) = zone(polygon)?;
     if !(0.0..=100.0).contains(&above) {
         return Err("Things are found from 0 to 100 m above the ground.".into());
     }
-    let ground = zone_ground(cloud, lo, hi, ground)?;
-    let voxels = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
+    let ground = zone_ground(cloud, lo, hi, ground, ground_label)?;
+    let (voxels, counts) = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
     let mut found = Vec::new();
     for members in clusters(&voxels) {
         let Some((points, blo, bhi, height, width)) = measure(&voxels, &members, |_| true) else {
@@ -231,7 +262,7 @@ pub fn inventory(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64
         found.push(FoundBox { center, size, height, points, kind: kind.into(), width });
     }
     found.sort_by(|a, b| b.points.cmp(&a.points).then(a.center[0].total_cmp(&b.center[0])));
-    found.truncate(MOST_BOXES);
+    let all = found.len();
     let count = |k: &str| found.iter().filter(|b| b.kind == k).count();
     let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let others = count("object");
@@ -240,6 +271,8 @@ pub fn inventory(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64
         message.push_str(&format!(" and {}", plural(others, "other object", "other objects")));
     }
     message.push_str(&format!(" standing more than {above} m above {}.", ground.words()));
+    message.push_str(&left_unsaid(all, &counts));
+    found.truncate(MOST_BOXES);
     let rows = found.iter().enumerate().map(|(k, b)| vec![format!("{}", k + 1), b.kind.clone(), format!("{:.2}", b.height), format!("{:.2}", b.width), format!("{:.2}", b.center[0]), format!("{:.2}", b.center[1]), b.points.to_string()]).collect();
     let table = Table { title: "Inventory".into(), columns: ["Thing", "Kind", "Height (m)", "Width (m)", "X", "Y", "Points"].map(String::from).to_vec(), rows };
     Ok(Outcome { message, tables: vec![table], boxes: found, ..Outcome::default() })
@@ -422,18 +455,19 @@ fn catenary(points: &[[f64; 2]]) -> Option<[f64; 3]> {
     Some(x)
 }
 
-/// Wires hanging in a zone: clusters of points more than \`above\` over the
+/// Wires hanging in a zone: clusters of points more than `above` over the
 /// ground that run long and thin in plan (poles' columns set aside), parted
 /// where they lie apart across, each fitted with a catenary carried to the
 /// poles at its ends; with span, sag from the chord, and its lowest height
 /// above the ground.
-pub fn wires(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn wires(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, ground_label: &str, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
     let (ring, lo, hi) = zone(polygon)?;
     if !(0.0..=200.0).contains(&above) {
         return Err("Wires are looked for from 0 to 200 m above the ground.".into());
     }
-    let ground = zone_ground(cloud, lo, hi, ground)?;
-    let voxels = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
+    let ground = zone_ground(cloud, lo, hi, ground, ground_label)?;
+    let (voxels, counts) = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
     // Candidates: clusters whose voxels, poles' columns aside, run long and thin.
     let mut owner: HashMap<(i64, i64, i64), (usize, bool)> = HashMap::new();
     let mut candidates = 0usize;
@@ -574,6 +608,10 @@ pub fn wires(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, gr
         (1, Some(sag)) => format!("{name}: 1 wire, its sag {sag:.2} m{}.", lowest.map_or(String::new(), |l| format!(", {l:.2} m above {} at its lowest", ground.words()))),
         (n, Some(sag)) => format!("{name}: {n} wires, the largest sag {sag:.2} m{}.", lowest.map_or(String::new(), |l| format!(", the lowest {l:.2} m above {}", ground.words()))),
     };
+    let mut message = message;
+    if counts.unground > 0 {
+        message.push_str(&format!(" {} points in the zone had no ground under them and were not measured.", counts.unground));
+    }
     let table = Table { title: "Wires".into(), columns: ["Wire", "Span (m)", "Sag (m)", "Lowest above ground (m)", "Catenary (m)", "Points", "Fit RMS (m)"].map(String::from).to_vec(), rows };
     Ok(Outcome { message, tables: vec![table], shapes, ..Outcome::default() })
 }

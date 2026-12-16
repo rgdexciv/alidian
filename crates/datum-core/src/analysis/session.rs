@@ -500,6 +500,9 @@ impl Session {
                             } else if r.transform.is_some() && !r.applied {
                                 // Found for the cloud where it was.
                                 r.stale = true;
+                            } else if matches!(r.job, Job::Deviation { .. } | Job::Verticality { .. } | Job::Flatness { .. } | Job::Clearance { .. } | Job::Encroachment { .. } | Job::Overbreak { .. } | Job::Inventory { .. } | Job::Wires { .. }) {
+                                // Measured on the cloud where it was: its figures no longer hold.
+                                r.stale = true;
                             }
                         }
                         // Control points were marked on the cloud: they move with it.
@@ -550,15 +553,23 @@ impl Session {
         if matches!(spec, Job::Deviation { .. }) && !failed {
             self.deviation_show(id);
         }
-        // Boxes, lines and polygons found are drawn.
+        // Boxes, lines and polygons found are drawn; what could not be is said in the result.
+        let mut not_drawn = Vec::new();
         if !failed && !outcome.boxes.is_empty() {
             if let Err(why) = self.found_boxes(&outcome.boxes) {
-                self.say(&why);
+                not_drawn.push(why);
             }
         }
         if !failed && !outcome.shapes.is_empty() {
             if let Err(why) = self.found_shapes(title, &outcome.shapes) {
-                self.say(&why);
+                not_drawn.push(why);
+            }
+        }
+        if !not_drawn.is_empty() {
+            let words = format!(" Not drawn: {}", not_drawn.join(" "));
+            message.push_str(&words);
+            if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == id) {
+                r.message.push_str(&words);
             }
         }
         if outcome.classes_added {

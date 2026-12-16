@@ -10,6 +10,10 @@ use super::Grid;
 const STRAIGHTEDGE: f64 = 1.8;
 const ALONG_STEP: f64 = 0.25;
 const MOST_STATIONS: usize = 2000;
+/// Ruts are read from cells this fine or finer; the most steps along a line, and its most corners.
+const RUT_CELL: f64 = 0.1;
+const MOST_ALONG: f64 = 200_000.0;
+const MOST_CORNERS: usize = 10_000;
 
 /// One station across the road.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,6 +37,10 @@ pub struct Pavement {
     pub deepest: Option<(f64, f64)>,
     pub roughness: Option<f64>,
     pub profile: Chart,
+    /// What could not be read, and why (ruts on coarse cells).
+    pub note: String,
+    /// The step along the line its height and roughness were read at.
+    pub along: f64,
 }
 
 /// Plan distances along a line to its corners.
@@ -44,7 +52,7 @@ fn stations_of(line: &[[f64; 3]]) -> Vec<f64> {
     at
 }
 
-/// The place on a line \`s\` along it in plan, and its direction there.
+/// The place on a line `s` along it in plan, and its direction there.
 fn place(line: &[[f64; 3]], at: &[f64], s: f64) -> Option<([f64; 2], [f64; 2])> {
     let seg = at.windows(2).position(|w| s <= w[1]).unwrap_or(at.len().saturating_sub(2));
     let (a, b, s0, s1) = (line.get(seg)?, line.get(seg + 1)?, *at.get(seg)?, *at.get(seg + 1)?);
@@ -116,15 +124,18 @@ fn rut(points: &[[f64; 2]]) -> Option<f64> {
     Some(deepest)
 }
 
-/// A road along a line on a surface grid: stations every \`every\` metres
-/// (and at the end), each read across \`width\` metres centred on the line.
+/// A road along a line on a surface grid: stations every `every` metres
+/// (and at the end), each read across `width` metres centred on the line.
 pub fn pavement(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64) -> Result<Pavement, String> {
-    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().take(10_000).collect();
+    if line.len() > MOST_CORNERS {
+        return Err(format!("The road's line has {} corners: at most {MOST_CORNERS}. Simplify it, or split it.", line.len()));
+    }
+    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().collect();
     if line.len() < 2 {
         return Err("A road needs a line of two points or more.".into());
     }
-    if !(every.is_finite() && every > 0.0) {
-        return Err("The stations need a distance between them above zero.".into());
+    if !(0.1..=1000.0).contains(&every) {
+        return Err("Stations are from 0.1 m to 1000 m apart.".into());
     }
     if !(0.5..=100.0).contains(&width) {
         return Err("A road is read across 0.5 m to 100 m.".into());
@@ -163,7 +174,8 @@ pub fn pavement(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64) -> Resul
                 }
             }
         }
-        let station = Station { at: s, fall_left: slope_of(&left).map(|b| b * 100.0), fall_right: slope_of(&right).map(|b| -b * 100.0), rut_left: rut(&left), rut_right: rut(&right) };
+        let fine = grid.cell <= RUT_CELL + 1e-9;
+        let station = Station { at: s, fall_left: slope_of(&left).map(|b| b * 100.0), fall_right: slope_of(&right).map(|b| -b * 100.0), rut_left: rut(&left).filter(|_| fine), rut_right: rut(&right).filter(|_| fine) };
         for depth in [station.rut_left, station.rut_right].into_iter().flatten() {
             if out.deepest.is_none_or(|(_, d)| depth > d) {
                 out.deepest = Some((s, depth));
@@ -174,15 +186,31 @@ pub fn pavement(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64) -> Resul
     if out.stations.iter().all(|s| s.fall_left.is_none() && s.fall_right.is_none()) {
         return Err("The road's line does not cross the grid's known cells.".into());
     }
-    // Along the line: its height every quarter metre, and how its slope changes.
-    let steps = (length / ALONG_STEP).floor() as usize;
-    let heights: Vec<Option<f64>> = (0..=steps)
-        .map(|i| {
-            let s = (i as f64 * ALONG_STEP).min(length);
-            place(&line, &at, s).and_then(|(p, _)| grid.sample(p[0], p[1])).map(f64::from)
-        })
-        .collect();
-    let changes: Vec<f64> = heights.windows(3).filter_map(|w| Some((w[2]? - 2.0 * w[1]? + w[0]?) / ALONG_STEP)).collect();
+    if grid.cell > RUT_CELL + 1e-9 {
+        out.note = format!("ruts need a surface of 10 cm cells or finer (this one has {} m cells)", grid.cell);
+    }
+    // Along the line: its height every quarter metre (or every cell, if
+    // coarser, and never more than 200,000 steps), and how its slope changes.
+    let along = ALONG_STEP.max(grid.cell).max(length / MOST_ALONG);
+    out.along = along;
+    let steps = (length / along).floor() as usize;
+    let mut seg = 0usize;
+    let mut heights: Vec<Option<f64>> = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let s = (i as f64 * along).min(length);
+        while seg + 2 < at.len() && at.get(seg + 1).is_some_and(|x| *x < s) {
+            seg += 1;
+        }
+        let here = match (line.get(seg), line.get(seg + 1), at.get(seg), at.get(seg + 1)) {
+            (Some(a), Some(b), Some(s0), Some(s1)) if s1 > s0 => {
+                let t = ((s - s0) / (s1 - s0)).clamp(0.0, 1.0);
+                grid.sample(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t).map(f64::from)
+            }
+            _ => None,
+        };
+        heights.push(here);
+    }
+    let changes: Vec<f64> = heights.windows(3).filter_map(|w| Some((w[2]? - 2.0 * w[1]? + w[0]?) / along)).collect();
     if !changes.is_empty() {
         out.roughness = Some(1000.0 * (changes.iter().map(|c| c * c).sum::<f64>() / changes.len() as f64).sqrt());
     }
@@ -195,7 +223,7 @@ pub fn pavement(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64) -> Resul
                 if !open && !profile.line.is_empty() {
                     profile.breaks.push(profile.line.len());
                 }
-                profile.line.push([(i as f64 * ALONG_STEP).min(length), *z]);
+                profile.line.push([(i as f64 * along).min(length), *z]);
                 open = true;
             }
             None => open = false,

@@ -273,6 +273,11 @@ pub enum Job {
         reach: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ground: Option<Grid>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        ground_label: String,
+        /// Wires and towers (classes 13 to 16) counted in; else left out, and said.
+        #[serde(default)]
+        wires: bool,
     },
     /// A tunnel's overbreak against its design radius, section by section.
     Overbreak { name: String, line: Vec<[f64; 3]>, radius: f64, every: f64, slab: f64 },
@@ -287,6 +292,8 @@ pub enum Job {
         above: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ground: Option<Grid>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        ground_label: String,
     },
     /// Poles, signs and trees standing in a zone, as boxes.
     Inventory {
@@ -295,6 +302,8 @@ pub enum Job {
         above: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ground: Option<Grid>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        ground_label: String,
     },
     /// What stands too high inside a zone, as boxes.
     Encroachment {
@@ -303,6 +312,8 @@ pub enum Job {
         above: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ground: Option<Grid>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        ground_label: String,
     },
     /// Each point's signed distance to a reference, with figures and a histogram.
     Deviation {
@@ -311,6 +322,9 @@ pub enum Job {
         /// The grid of a grid reference, sent along by the engine.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         surface: Option<Grid>,
+        /// The grid's name, for the message.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
     },
     /// A DSM: the highest point a cell, noise left out.
     Dsm {
@@ -408,11 +422,11 @@ impl Job {
     pub fn light(&self) -> Job {
         match self {
             Job::Register { voxel, .. } => Job::Register { fixed: Vec::new(), voxel: *voxel },
-            Job::Deviation { against, tolerance, .. } => Job::Deviation { against: against.clone(), tolerance: *tolerance, surface: None },
-            Job::Clearance { name, line, reach, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None },
-            Job::Encroachment { name, polygon, above, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
-            Job::Inventory { name, polygon, above, .. } => Job::Inventory { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
-            Job::Wires { name, polygon, above, .. } => Job::Wires { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
+            Job::Deviation { against, tolerance, label, .. } => Job::Deviation { against: against.clone(), tolerance: *tolerance, surface: None, label: label.clone() },
+            Job::Clearance { name, line, reach, ground_label, wires, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None, ground_label: ground_label.clone(), wires: *wires },
+            Job::Encroachment { name, polygon, above, ground_label, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
+            Job::Inventory { name, polygon, above, ground_label, .. } => Job::Inventory { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
+            Job::Wires { name, polygon, above, ground_label, .. } => Job::Wires { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
             other => other.clone(),
         }
     }
@@ -582,14 +596,14 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Dtm { cell, fill, breaklines } => terrain::dtm(cloud, *cell, *fill, breaklines, progress),
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
         Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
-        Job::Deviation { against, tolerance, surface } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), progress),
+        Job::Deviation { against, tolerance, surface, label } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), label, progress),
         Job::Verticality { name, center, size, yaw } => inspect::verticality(cloud, name, *center, *size, *yaw, progress),
         Job::Flatness { name, polygon } => inspect::flatness(cloud, name, polygon, progress),
-        Job::Clearance { name, line, reach, ground } => inspect::clearance(cloud, name, line, *reach, ground.as_ref(), progress),
+        Job::Clearance { name, line, reach, ground, ground_label, wires } => inspect::clearance(cloud, name, line, *reach, ground.as_ref(), ground_label, *wires, progress),
         Job::Overbreak { name, line, radius, every, slab } => inspect::overbreak(cloud, name, line, *radius, *every, *slab, progress),
-        Job::Encroachment { name, polygon, above, ground } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), progress),
-        Job::Inventory { name, polygon, above, ground } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), progress),
-        Job::Wires { name, polygon, above, ground } => extract::wires(cloud, name, polygon, *above, ground.as_ref(), progress),
+        Job::Encroachment { name, polygon, above, ground, ground_label } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
+        Job::Inventory { name, polygon, above, ground, ground_label } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
+        Job::Wires { name, polygon, above, ground, ground_label } => extract::wires(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }

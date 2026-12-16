@@ -30,18 +30,19 @@ impl Session {
             "analysis.clearance" => Some((|| {
                 let (name, line) = self.chosen_line(args)?;
                 let reach = args.get("reach").and_then(Value::as_f64).unwrap_or(5.0);
-                let ground = args.get("ground").map(|g| self.named_grid(g)).transpose()?;
+                let (ground, ground_label) = args.get("ground").map(|g| self.named_dtm(g)).transpose()?.map_or((None, String::new()), |(g, l)| (Some(g), l));
+                let wires = args.get("wires").and_then(Value::as_bool).unwrap_or(false);
                 let scene = self.analysis_scene(args)?;
-                self.analysis_queue(scene, Job::Clearance { name, line, reach, ground })?;
+                self.analysis_queue(scene, Job::Clearance { name, line, reach, ground, ground_label, wires })?;
                 self.touch("analysis");
                 Ok(())
             })()),
             "analysis.encroachment" => Some((|| {
                 let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the zone's polygon.")?;
                 let above = args.get("above").and_then(Value::as_f64).unwrap_or(3.0);
-                let ground = args.get("ground").map(|g| self.named_grid(g)).transpose()?;
+                let (ground, ground_label) = args.get("ground").map(|g| self.named_dtm(g)).transpose()?.map_or((None, String::new()), |(g, l)| (Some(g), l));
                 let scene = self.analysis_scene(args)?;
-                self.analysis_queue(scene, Job::Encroachment { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground })?;
+                self.analysis_queue(scene, Job::Encroachment { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground, ground_label })?;
                 self.touch("analysis");
                 Ok(())
             })()),
@@ -57,7 +58,7 @@ impl Session {
                 let grid = self.named_grid(args)?;
                 let (name, line) = self.chosen_line(args)?;
                 let number = |key: &str, or: f64| args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(or);
-                let (every, width) = (number("every", 10.0), number("width", 7.0));
+                let (every, width) = (number("every", 10.0).clamp(0.1, 1000.0), number("width", 7.0).clamp(0.5, 100.0));
                 let p = super::pavement::pavement(&grid, &line, every, width)?;
                 let cell = |v: Option<f64>, scale: f64, places: usize| v.map_or_else(String::new, |v| format!("{:.*}", places, v * scale));
                 let rows: Vec<Vec<String>> = p.stations.iter().map(|s| vec![format!("{:.2}", s.at), cell(s.fall_left, 1.0, 2), cell(s.fall_right, 1.0, 2), cell(s.rut_left, 1000.0, 1), cell(s.rut_right, 1000.0, 1)]).collect();
@@ -71,7 +72,8 @@ impl Session {
                 };
                 let rut = p.deepest.map_or_else(String::new, |(at, d)| format!("; the deepest rut is {:.0} mm, at {at:.1} m", d * 1000.0));
                 let rough = p.roughness.map_or_else(String::new, |r| format!("; it rides with a {r:.2} mm/m change of slope (RMS, every 0.25 m)"));
-                let message = format!("Pavement along {name}: {} stations every {every} m across {width} m{falls}{rut}{rough}. From {}.", p.stations.len(), self.grid_label(args));
+                let note = if p.note.is_empty() { String::new() } else { format!("; {}", p.note) };
+                let message = format!("Pavement along {name}: {} stations every {every} m across {width} m{falls}{rut}{rough}{note}. From {}, in {} m cells.", p.stations.len(), self.grid_label(args), grid.cell);
                 let ruts: Vec<[f64; 2]> = p.stations.iter().filter_map(|s| [s.rut_left, s.rut_right].into_iter().flatten().reduce(f64::max).map(|d| [s.at, d])).collect();
                 let charts = vec![p.profile, super::chart::Chart { title: format!("{name}: deepest rut at each station"), x: "Along".into(), y: "Rut".into(), line: ruts, breaks: Vec::new(), dots: Vec::new() }];
                 let table = super::Table { title: "Pavement".into(), columns: ["Station (m)", "Falls left (%)", "Falls right (%)", "Rut left (mm)", "Rut right (mm)"].map(String::from).to_vec(), rows };
@@ -129,7 +131,11 @@ impl Session {
             return Err("Say what to measure from: a level, a plane, the selected polygon or a grid.".into());
         };
         let scene = self.analysis_scene(args)?;
-        self.analysis_queue(scene, Job::Deviation { against, tolerance, surface })?;
+        let label = match &against {
+            Reference::Grid { result, grid } => self.grid_label(&serde_json::json!({ "result": result, "grid": grid })),
+            _ => String::new(),
+        };
+        self.analysis_queue(scene, Job::Deviation { against, tolerance, surface, label })?;
         self.touch("analysis");
         Ok(())
     }

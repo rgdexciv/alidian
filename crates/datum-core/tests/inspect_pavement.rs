@@ -85,7 +85,7 @@ fn the_pavement_result_has_a_table_and_names_its_grid() {
     let r = all["results"].as_array().unwrap().last().unwrap().clone();
     assert_eq!(r["title"], "Pavement");
     assert!(r["message"].as_str().unwrap().starts_with("Pavement along Main St: 7 stations"), "{}", r["message"]);
-    assert!(r["message"].as_str().unwrap().ends_with("From DSM of road.las (result 1)."), "{}", r["message"]);
+    assert!(r["message"].as_str().unwrap().ends_with("From DSM of road.las (result 1), in 0.05 m cells."), "{}", r["message"]);
     assert_eq!(r["tables"][0]["rows"].as_array().unwrap().len(), 7);
 }
 

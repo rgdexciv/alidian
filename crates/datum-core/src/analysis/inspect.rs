@@ -128,27 +128,76 @@ fn orient(n: [f64; 3]) -> [f64; 3] {
     }
 }
 
-/// The plane fitted to a cloud's points inside a polygon (noise left out):
-/// through their middle, square to the way they spread least. Gives the
-/// plane and how many points it was fitted to.
-pub fn fit_plane(cloud: &dyn Cloud, polygon: &[[f64; 2]]) -> Result<(Reference, usize), String> {
+/// The floor under a polygon is its lowest layer: the lowest point in each
+/// half-metre cell, and points up to 10 cm above it. What stands on the
+/// floor or hangs over it (a desk, a ceiling) is left out.
+const LAYER_CELL: f64 = 0.5;
+const FLOOR_BAND: f64 = 0.10;
+
+/// A polygon checked: its outline (z left at 0) and its box in plan.
+fn outline(polygon: &[[f64; 2]]) -> Result<(Vec<[f64; 3]>, [f64; 2], [f64; 2]), String> {
     if polygon.len() < 3 || polygon.iter().flatten().any(|v| !v.is_finite()) {
         return Err("A plane is fitted inside a polygon of three corners or more.".into());
     }
     let ring: Vec<[f64; 3]> = polygon.iter().map(|p| [p[0], p[1], 0.0]).collect();
-    let (mut lo, mut hi) = ([f64::MAX, f64::MAX, f64::MIN], [f64::MIN, f64::MIN, f64::MAX]);
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in polygon {
         for k in 0..2 {
             lo[k] = lo[k].min(p[k]);
             hi[k] = hi[k].max(p[k]);
         }
     }
+    if hi[0] - lo[0] > MOST_FLOOR_SIDE || hi[1] - lo[1] > MOST_FLOOR_SIDE {
+        return Err(format!("A plane is fitted within {MOST_FLOOR_SIDE} m a side: draw a smaller polygon."));
+    }
+    Ok((ring, lo, hi))
+}
+
+/// The lowest point in each cell of a polygon's box (noise left out).
+fn lowest_layer(cloud: &dyn Cloud, ring: &[[f64; 3]], lo: [f64; 2], hi: [f64; 2]) -> Result<Grid, String> {
+    let cell = LAYER_CELL.max((hi[0] - lo[0]).max(hi[1] - lo[1]) / 4000.0);
+    let mut g = Grid::new(lo, hi, cell)?;
+    cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], ring) {
+                continue;
+            }
+            if let Some((cc, rr)) = g.cell_of(w[0], w[1]) {
+                if w[2] < g.get(cc, rr).map_or(f64::INFINITY, f64::from) {
+                    g.set(cc, rr, w[2] as f32);
+                }
+            }
+        }
+        true
+    });
+    Ok(g)
+}
+
+/// Whether a point is in the floor's layer.
+fn on_floor(w: [f64; 3], low: &Grid) -> bool {
+    low.cell_of(w[0], w[1]).and_then(|(c, r)| low.get(c, r)).is_some_and(|z| w[2] <= f64::from(z) + FLOOR_BAND)
+}
+
+/// The plane fitted to the floor's layer inside a polygon: through its
+/// points' middle, square to the way they spread least. Gives the plane, how
+/// many points it was fitted to, and how many above the floor were left out.
+pub fn fit_plane(cloud: &dyn Cloud, polygon: &[[f64; 2]]) -> Result<(Reference, usize, u64), String> {
+    let (ring, lo, hi) = outline(polygon)?;
+    let low = lowest_layer(cloud, &ring, lo, hi)?;
+    fit_plane_over(cloud, &ring, lo, hi, &low)
+}
+
+fn fit_plane_over(cloud: &dyn Cloud, ring: &[[f64; 3]], lo: [f64; 2], hi: [f64; 2], low: &Grid) -> Result<(Reference, usize, u64), String> {
     // Sums taken from the first point found, so far-off coordinates keep their precision.
     let mut base: Option<[f64; 3]> = None;
-    let (mut n, mut s, mut ss) = (0usize, [0.0f64; 3], [[0.0f64; 3]; 3]);
-    cloud.each_in(lo, hi, &mut |c| {
+    let (mut n, mut s, mut ss, mut above) = (0usize, [0.0f64; 3], [[0.0f64; 3]; 3], 0u64);
+    cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
         for (i, w) in c.world.iter().enumerate() {
-            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], &ring) {
+            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], ring) {
+                continue;
+            }
+            if !on_floor(*w, low) {
+                above += 1;
                 continue;
             }
             let b = *base.get_or_insert(*w);
@@ -180,7 +229,7 @@ pub fn fit_plane(cloud: &dyn Cloud, polygon: &[[f64; 2]]) -> Result<(Reference, 
     }
     let normal = orient(least_axis(cov, least).ok_or("The points in the polygon give no plane.")?);
     let b = base.unwrap_or_default();
-    Ok((Reference::Plane { at: [b[0] + mean[0], b[1] + mean[1], b[2] + mean[2]], normal }, n))
+    Ok((Reference::Plane { at: [b[0] + mean[0], b[1] + mean[1], b[2] + mean[2]], normal }, n, above))
 }
 
 /// A length in metres to three places, or four when three would round it.
@@ -196,7 +245,7 @@ fn metres(v: f64) -> String {
 /// measured, how many lie within the tolerance, the mean, spread, RMS and
 /// extremes, and a histogram over four tolerances each side. A `Fit`
 /// reference is fitted first; a `Grid` reference reads `surface`.
-pub fn deviation(cloud: &dyn Cloud, against: &Reference, tolerance: f64, surface: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+pub fn deviation(cloud: &dyn Cloud, against: &Reference, tolerance: f64, surface: Option<&Grid>, label: &str, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
     if !(LEAST_TOLERANCE..=MOST_TOLERANCE).contains(&tolerance) {
         return Err(format!("A tolerance is between {LEAST_TOLERANCE} m and {MOST_TOLERANCE} m."));
     }
@@ -205,7 +254,7 @@ pub fn deviation(cloud: &dyn Cloud, against: &Reference, tolerance: f64, surface
     }
     let (reference, fitted) = match against {
         Reference::Fit { polygon } => {
-            let (plane, n) = fit_plane(cloud, polygon)?;
+            let (plane, n, _) = fit_plane(cloud, polygon)?;
             (plane, Some(n))
         }
         Reference::Grid { .. } if surface.is_none() => return Err("This grid reference came without its grid: measure again from the grid.".into()),
@@ -272,6 +321,7 @@ pub fn deviation(cloud: &dyn Cloud, against: &Reference, tolerance: f64, surface
     let share = 100.0 * within as f64 / count;
     let what = match (fitted, &reference) {
         (Some(k), Reference::Plane { normal, .. }) => format!("a plane fitted to {k} points in the polygon ({:.2}° from level)", tilt(*normal)),
+        (None, Reference::Grid { .. }) if !label.is_empty() => format!("{label}, measured upright"),
         _ => reference.words(),
     };
     let tol = metres(tolerance);
@@ -358,10 +408,21 @@ pub(crate) fn in_box(p: [f64; 3], center: [f64; 3], size: [f64; 3], yaw: f64) ->
     along.abs() <= size[0] * 0.5 && across.abs() <= size[1] * 0.5 && dz.abs() <= size[2] * 0.5
 }
 
+/// One slice up a column: its points' sums (from the box's middle), how
+/// many, and their extent in plan.
+#[derive(Clone, Copy)]
+struct Slice {
+    sum: [f64; 3],
+    n: f64,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
 /// The lean of a column of points in a box (noise left out): the middle of
-/// each 0.25 m slice up its height, the line that best fits those middles,
-/// its tilt from upright (degrees, and as 1 in n), which way it leans
-/// (clockwise from north), and how far its top stands off its bottom.
+/// each 0.25 m slice up its height, slices much wider than the column (a
+/// floor or soffit caught in the box) left out, the line that best fits the
+/// middles, its tilt from upright (degrees, and as 1 in n), which way it
+/// leans (clockwise from north), and how far its top stands off its bottom.
 pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 3], yaw: f64, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
     if !center.iter().chain(&size).all(|v| v.is_finite()) || !yaw.is_finite() || size.iter().any(|v| *v <= 0.0 || *v > MOST_BOX_SIDE) {
         return Err(format!("A box is from a millimetre to {MOST_BOX_SIDE} m a side."));
@@ -370,8 +431,7 @@ pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 
     let lo = [center[0] - reach, center[1] - reach, center[2] - size[2] * 0.5];
     let hi = [center[0] + reach, center[1] + reach, center[2] + size[2] * 0.5];
     let slices = ((size[2] / SLICE).ceil() as usize).max(1);
-    // Each slice: its points' sums of x, y and z (from the box's middle) and their count.
-    let mut sums = vec![[0.0f64; 4]; slices];
+    let mut cut = vec![Slice { sum: [0.0; 3], n: 0.0, lo: [f64::MAX; 2], hi: [f64::MIN; 2] }; slices];
     let (mut n, mut low, mut high) = (0usize, f64::INFINITY, f64::NEG_INFINITY);
     let total = cloud.count().max(1) as f64;
     let (mut seen, mut told) = (0u64, 0.0f32);
@@ -381,11 +441,16 @@ pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 
                 continue;
             }
             let k = (((w[2] - lo[2]) / SLICE).floor().max(0.0) as usize).min(slices - 1);
-            if let Some(s) = sums.get_mut(k) {
-                s[0] += w[0] - center[0];
-                s[1] += w[1] - center[1];
-                s[2] += w[2] - center[2];
-                s[3] += 1.0;
+            if let Some(s) = cut.get_mut(k) {
+                let d = [w[0] - center[0], w[1] - center[1], w[2] - center[2]];
+                for a in 0..3 {
+                    s.sum[a] += d[a];
+                }
+                for a in 0..2 {
+                    s.lo[a] = s.lo[a].min(d[a]);
+                    s.hi[a] = s.hi[a].max(d[a]);
+                }
+                s.n += 1.0;
             }
             n += 1;
             low = low.min(w[2]);
@@ -403,7 +468,14 @@ pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 
         return Err(format!("The box holds {n} points of the cloud: a column needs at least {LEAST_COLUMN_POINTS}."));
     }
     let height = high - low;
-    let middles: Vec<[f64; 3]> = sums.iter().filter(|s| s[3] >= 3.0).map(|s| [s[0] / s[3], s[1] / s[3], s[2] / s[3]]).collect();
+    // Slices much wider than the column's own are a floor, a soffit or a fitting: left out.
+    let full: Vec<&Slice> = cut.iter().filter(|s| s.n >= 3.0).collect();
+    let mut widths: Vec<f64> = full.iter().map(|s| (s.hi[0] - s.lo[0]).max(s.hi[1] - s.lo[1])).collect();
+    widths.sort_by(f64::total_cmp);
+    let usual = widths.get(widths.len() / 2).copied().unwrap_or(0.0);
+    let kept: Vec<&&Slice> = full.iter().filter(|s| (s.hi[0] - s.lo[0]).max(s.hi[1] - s.lo[1]) <= usual * 1.5 + 0.02).collect();
+    let left_out = full.len() - kept.len();
+    let middles: Vec<[f64; 3]> = kept.iter().map(|s| [s.sum[0] / s.n, s.sum[1] / s.n, s.sum[2] / s.n]).collect();
     if height < LEAST_COLUMN_HEIGHT || middles.len() < 3 {
         return Err(format!("The points in the box are {height:.2} m tall: a lean is measured over at least {LEAST_COLUMN_HEIGHT} m of a column."));
     }
@@ -430,15 +502,18 @@ pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 
     let line: Vec<[f64; 2]> = middles.iter().map(|p| [p[2] + center[2] - low, (p[0] - foot[0]).hypot(p[1] - foot[1])]).collect();
     let chart = Chart { title: format!("{name}: middle up its height"), x: "Height".into(), y: "Offset".into(), line, breaks: Vec::new(), dots: Vec::new() };
     let upright = lean < 1e-6;
-    let message = if upright {
+    let mut message = if upright {
         format!("{name} stands upright: no lean measured over {height:.2} m.")
     } else {
         format!("{name} leans {tilt:.3}° (1 in {:.0}) toward {toward:.0}° from north: its top stands {:.0} mm off its bottom over {height:.2} m.", 1.0 / lean, offset * 1000.0)
     };
+    if left_out > 0 {
+        message.push_str(&format!(" {left_out} slice{} wider than the column left out (a floor, soffit or fitting in the box).", if left_out == 1 { "" } else { "s" }));
+    }
     let rows = vec![
         vec!["Points".to_string(), n.to_string()],
         vec!["Height".to_string(), format!("{height:.3} m")],
-        vec!["Slices".to_string(), format!("{} of {SLICE} m", middles.len())],
+        vec!["Slices".to_string(), format!("{} of {SLICE} m ({left_out} left out)", middles.len())],
         vec!["Tilt".to_string(), format!("{tilt:.4}°")],
         vec!["Tilt as 1 in".to_string(), if upright { "upright".into() } else { format!("{:.0}", 1.0 / lean) }],
         vec!["Toward".to_string(), if upright { "upright".into() } else { format!("{toward:.1}° from north") }],
@@ -503,12 +578,16 @@ pub fn composite(lines: &[(usize, f64)]) -> f64 {
     }
 }
 
-/// A floor inside a polygon: the plane fitted to its points, their
-/// deviations from it, and its F-numbers (ASTM E1155): flatness FF from the
-/// change between successive one-foot slopes, levelness FL from ten-foot
-/// differences in height, read every foot along lines 3 m apart both ways.
+/// A floor inside a polygon (its lowest layer): the plane fitted to its
+/// points, their deviations from it, and its F-numbers (ASTM E1155):
+/// flatness FF from the change between successive one-foot slopes,
+/// levelness FL from ten-foot differences in height, read every foot along
+/// lines 3 m apart both ways. The scan's own noise limits what F-numbers it
+/// can show: that limit is worked out from the scatter within cells and given.
 pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
-    let (plane, fitted) = fit_plane(cloud, polygon)?;
+    let (ring, lo, hi) = outline(polygon)?;
+    let low = lowest_layer(cloud, &ring, lo, hi)?;
+    let (plane, fitted, above) = fit_plane_over(cloud, &ring, lo, hi, &low)?;
     let Reference::Plane { at, normal } = plane else {
         return Err("The floor gives no plane.".into());
     };
@@ -516,26 +595,16 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
     if n[2].abs() < 0.5 {
         return Err("The points in the polygon are not a floor: their plane stands more than 60° from level.".into());
     }
-    let ring: Vec<[f64; 3]> = polygon.iter().map(|p| [p[0], p[1], 0.0]).collect();
-    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-    for p in polygon {
-        for k in 0..2 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    if hi[0] - lo[0] > MOST_FLOOR_SIDE || hi[1] - lo[1] > MOST_FLOOR_SIDE {
-        return Err(format!("A floor is measured within {MOST_FLOOR_SIDE} m a side: draw a smaller polygon."));
-    }
     let cell = FLOOR_CELL.max(((hi[0] - lo[0]) * (hi[1] - lo[1]) / MOST_FLOOR_CELLS).sqrt());
     let mut heights = Grid::new(lo, hi, cell)?;
-    let mut sums = vec![(0.0f64, 0u32); heights.values.len()];
+    // Each cell: the sum of its points' deviations, of their squares, and how many.
+    let mut sums = vec![(0.0f64, 0.0f64, 0u32); heights.values.len()];
     let (mut count, mut mean, mut m2, mut lowest, mut highest) = (0u64, 0.0f64, 0.0f64, f64::INFINITY, f64::NEG_INFINITY);
     let total = cloud.count().max(1) as f64;
     let (mut seen, mut told) = (0u64, 0.0f32);
     cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
         for (i, w) in c.world.iter().enumerate() {
-            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], &ring) {
+            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], &ring) || !on_floor(*w, &low) {
                 continue;
             }
             let d = (w[0] - at[0]) * n[0] + (w[1] - at[1]) * n[1] + (w[2] - at[2]) * n[2];
@@ -550,7 +619,8 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
             if let Some((cc, rr)) = heights.cell_of(w[0], w[1]) {
                 if let Some(s) = sums.get_mut(rr * heights.cols + cc) {
                     s.0 += d;
-                    s.1 += 1;
+                    s.1 += d * d;
+                    s.2 += 1;
                 }
             }
         }
@@ -562,21 +632,38 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
         }
         true
     });
-    for (v, (sum, k)) in heights.values.iter_mut().zip(&sums) {
+    for (v, (sum, _, k)) in heights.values.iter_mut().zip(&sums) {
         *v = if *k > 0 { (sum / f64::from(*k)) as f32 } else { f32::NAN };
     }
+    // The scan's noise: the scatter of points within their cells, and what it
+    // leaves in a reading (a bilinear mean of cell means).
+    let (mut scatter, mut freedom, mut filled, mut points_in) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for (sum, squares, k) in sums.iter().filter(|(_, _, k)| *k > 0) {
+        let k = f64::from(*k);
+        filled += 1.0;
+        points_in += k;
+        if k >= 2.0 {
+            scatter += (squares - sum * sum / k).max(0.0);
+            freedom += k - 1.0;
+        }
+    }
+    let point_noise = if freedom > 0.0 { (scatter / freedom).sqrt() } else { 0.0 };
+    let reading_noise = if filled > 0.0 { point_noise * 0.67 / (points_in / filled).sqrt() } else { 0.0 };
+    let inch = |m: f64| m / 0.0254;
+    let (ff_limit, fl_limit) = if reading_noise > 0.0 { (4.57 / (3.0 * 6f64.sqrt() * inch(reading_noise)), 12.5 / (3.0 * 2f64.sqrt() * inch(reading_noise))) } else { (f64::INFINITY, f64::INFINITY) };
     // Readings every foot along lines both ways (the plane's height there,
     // and the deviation in height); a run breaks where the floor does.
-    let inch = |m: f64| m / 0.0254;
     let plane_at = |x: f64, y: f64| at[2] - (n[0] * (x - at[0]) + n[1] * (y - at[1])) / n[2];
     let (mut ff_lines, mut fl_lines, mut lines, mut readings) = (Vec::new(), Vec::new(), 0usize, 0usize);
     for along_x in [true, false] {
         let (a, b) = if along_x { (1, 0) } else { (0, 1) };
-        let mut across = lo[a] + LINE_GAP * 0.5;
-        while across < hi[a] {
+        let gaps = ((hi[a] - lo[a] - LINE_GAP * 0.5) / LINE_GAP).floor().max(-1.0) as i64 + 1;
+        for g in 0..gaps.max(0) {
+            let across = lo[a] + LINE_GAP * 0.5 + g as f64 * LINE_GAP;
             let mut runs: Vec<Vec<f64>> = vec![Vec::new()];
-            let mut t = lo[b];
-            while t <= hi[b] {
+            let steps = ((hi[b] - lo[b]) / FOOT).floor().max(0.0) as i64;
+            for k in 0..=steps {
+                let t = lo[b] + k as f64 * FOOT;
                 let (x, y) = if along_x { (t, across) } else { (across, t) };
                 let reading = inside(x, y, &ring).then(|| heights.sample(x, y)).flatten();
                 match (reading, runs.last_mut()) {
@@ -584,7 +671,6 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
                     (None, Some(run)) if !run.is_empty() => runs.push(Vec::new()),
                     _ => {}
                 }
-                t += FOOT;
             }
             let mut used = false;
             for run in runs.iter().filter(|r| r.len() >= 3) {
@@ -599,7 +685,6 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
                 used = true;
             }
             lines += usize::from(used);
-            across += LINE_GAP;
         }
     }
     if ff_lines.is_empty() {
@@ -610,10 +695,18 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
     let mm = |m: f64| format!("{:.1} mm", m * 1000.0);
     let range = highest - lowest;
     let fl_words = if fl.is_nan() { "FL not known (lines shorter than 10 ft)".to_string() } else { format!("FL {}", f_number(fl)) };
-    let message = format!("{name}: FF {}, {fl_words}; σ {} from its plane, range {}, over {count} points on {lines} sample lines.", f_number(ff), mm(spread), mm(range));
+    let mut message = format!("{name}: FF {}, {fl_words}; σ {} from its plane, range {}, over {count} points on {lines} sample lines.", f_number(ff), mm(spread), mm(range));
+    let near = |f: f64, limit: f64| limit.is_finite() && f.is_finite() && f >= 0.7 * limit;
+    if near(ff, ff_limit) || near(fl, fl_limit) {
+        message.push_str(&format!(" These are near what the scan's noise allows ({} a point: FF up to about {}, FL up to about {}): the floor may be flatter than they say.", mm(point_noise), f_number(ff_limit), f_number(fl_limit)));
+    }
+    if above > 0 {
+        message.push_str(&format!(" {above} points above the floor left out."));
+    }
     let rows = vec![
         vec!["Points".to_string(), count.to_string()],
         vec!["Plane fitted to".to_string(), format!("{fitted} points")],
+        vec!["Above the floor, left out".to_string(), above.to_string()],
         vec!["Plane from level".to_string(), format!("{:.3}°", tilt(n))],
         vec!["Mean deviation".to_string(), format!("{:+.1} mm", mean * 1000.0)],
         vec!["Standard deviation".to_string(), mm(spread)],
@@ -622,6 +715,9 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
         vec!["Range".to_string(), mm(range)],
         vec!["FF".to_string(), f_number(ff)],
         vec!["FL".to_string(), f_number(fl)],
+        vec!["Noise a point".to_string(), mm(point_noise)],
+        vec!["FF the scan can show".to_string(), f_number(ff_limit)],
+        vec!["FL the scan can show".to_string(), f_number(fl_limit)],
         vec!["Sample lines".to_string(), lines.to_string()],
         vec!["Readings".to_string(), readings.to_string()],
     ];
@@ -671,8 +767,12 @@ fn binned(values: &[f64], bin: f64, length: f64) -> (Vec<[f64; 2]>, Vec<usize>) 
 /// the cloud's points within `reach` of it in 3D (noise, wires and towers
 /// left out), where along the line that is, the least distance bin by bin
 /// along it, and with a DTM the line's height above the ground along it.
-pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
-    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().take(MOST_LINE_POINTS).collect();
+#[allow(clippy::too_many_arguments)]
+pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, ground: Option<&Grid>, ground_label: &str, wires: bool, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    if line.len() > MOST_LINE_POINTS {
+        return Err(format!("{name} has {} corners: a clearance takes a line of at most {MOST_LINE_POINTS} corners. Simplify it, or split it.", line.len()));
+    }
+    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().collect();
     if line.len() < 2 {
         return Err("A clearance needs a line of two points or more.".into());
     }
@@ -692,14 +792,16 @@ pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, g
     // Segments by the plan cells their reach covers.
     let (places, lo, hi, cell) = segment_places(&line, reach, length)?;
     let mut least = vec![f64::INFINITY; bins];
-    let (mut within, mut best): (u64, Option<(f64, f64, [f64; 3])>) = (0, None);
+    let (mut within, mut best, mut wire_points): (u64, Option<(f64, f64, [f64; 3])>, u64) = (0, None, 0);
     let total = cloud.count().max(1) as f64;
     let (mut seen, mut told) = (0u64, 0.0f32);
     cloud.each_in(lo, hi, &mut |c| {
         for (i, p) in c.world.iter().enumerate() {
-            if is_wire_or_noise(c.class.get(i).copied()) {
+            let class = c.class.get(i).copied();
+            if is_noise(class) {
                 continue;
             }
+            let left_out = !wires && is_wire_or_noise(class);
             let Some(segments) = places.get(&((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)) else {
                 continue;
             };
@@ -715,6 +817,11 @@ pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, g
                 if gap <= reach && near.is_none_or(|(g, _)| gap < g) {
                     near = Some((gap, s0 + t * (s1 - s0)));
                 }
+            }
+            if left_out {
+                // Counted, so the result can say what it did not measure.
+                wire_points += u64::from(near.is_some());
+                continue;
             }
             if let Some((gap, along)) = near {
                 within += 1;
@@ -746,6 +853,11 @@ pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, g
         }
         None => format!("No point of the cloud comes within {reach} m of {name}."),
     };
+    if wire_points > 0 {
+        message.push_str(&format!(" {wire_points} wire and tower points within {reach} m were left out: count wires and towers in to measure to them."));
+        rows.push(vec!["Wire and tower points left out".into(), wire_points.to_string()]);
+    }
+    let above_what = if ground_label.is_empty() { "the ground".to_string() } else { ground_label.to_string() };
     // Height above the ground along the line.
     if let Some(g) = ground {
         let mut above = vec![f64::NAN; bins];
@@ -768,7 +880,7 @@ pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, g
         if let Some((h, along)) = lowest {
             rows.push(vec!["Lowest above the ground".into(), format!("{h:.3} m")]);
             rows.push(vec!["Lowest, along".into(), format!("{along:.2} m")]);
-            message.push_str(&format!(" The line is {h:.2} m above the ground at its lowest, {along:.1} m along."));
+            message.push_str(&format!(" The line is {h:.2} m above {above_what} at its lowest, {along:.1} m along."));
         } else {
             message.push_str(" The line does not pass over the DTM.");
         }
@@ -798,14 +910,15 @@ pub struct FoundBox {
 /// What stands more than `above` metres over the ground inside a zone (the
 /// ground: a DTM, else the lowest point in each 2 m cell), gathered into
 /// clusters of touching half-metre voxels, each a box with its height.
-pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
-    use super::extract::{clusters, measure, standing, zone, zone_ground, LEAST_CLUSTER, MOST_BOXES};
+#[allow(clippy::too_many_arguments)]
+pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, ground_label: &str, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    use super::extract::{clusters, left_unsaid, measure, standing, zone, zone_ground, LEAST_CLUSTER, MOST_BOXES};
     let (ring, lo, hi) = zone(polygon)?;
     if !(0.0..=1000.0).contains(&above) {
         return Err("The height is from 0 to 1000 m above the ground.".into());
     }
-    let ground = zone_ground(cloud, lo, hi, ground)?;
-    let voxels = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
+    let ground = zone_ground(cloud, lo, hi, ground, ground_label)?;
+    let (voxels, counts) = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
     let mut found: Vec<FoundBox> = Vec::new();
     for members in clusters(&voxels) {
         let Some((points, blo, bhi, height, width)) = measure(&voxels, &members, |_| true) else {
@@ -818,13 +931,15 @@ pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: 
         }
     }
     found.sort_by(|a, b| b.points.cmp(&a.points).then(a.center[0].total_cmp(&b.center[0])));
-    let kept = found.len().min(MOST_BOXES);
+    let all = found.len();
+    let tallest = found.iter().map(|b| b.height).fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h))));
     found.truncate(MOST_BOXES);
     let how = ground.words();
-    let message = match found.iter().map(|b| b.height).fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h)))) {
-        Some(tallest) => format!("{kept} encroachment{} in {name}, more than {above} m above {how}: the tallest stands {tallest:.1} m above it.", if kept == 1 { "" } else { "s" }),
+    let mut message = match tallest {
+        Some(tallest) => format!("{all} encroachment{} in {name}, more than {above} m above {how}: the tallest stands {tallest:.1} m above it.", if all == 1 { "" } else { "s" }),
         None => format!("Nothing in {name} stands more than {above} m above {how}."),
     };
+    message.push_str(&left_unsaid(all, &counts));
     let rows = found
         .iter()
         .enumerate()
@@ -844,7 +959,10 @@ const MOST_SECTIONS_ALONG: f64 = 2000.0;
 /// it (underbreak), and the areas between the design circle and the mean
 /// dug profile in 5° bins round the axis.
 pub fn overbreak(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], radius: f64, every: f64, slab: f64, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
-    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().take(MOST_LINE_POINTS).collect();
+    if line.len() > MOST_LINE_POINTS {
+        return Err(format!("{name} has {} corners: a tunnel's axis is a line of at most {MOST_LINE_POINTS} corners. Simplify it, or split it.", line.len()));
+    }
+    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().collect();
     if line.len() < 2 {
         return Err("A tunnel needs its axis, a line of two points or more.".into());
     }

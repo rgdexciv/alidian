@@ -78,6 +78,19 @@ impl Session {
         g.grid.clone().ok_or_else(|| format!("{} is made again when {} opens; it can be used then.", g.name, r.cloud))
     }
 
+    /// The held DTM a command names as the ground: its grid and its name in words.
+    pub(crate) fn named_dtm(&self, args: &Value) -> Result<(Grid, String), String> {
+        let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" whose DTM is the ground.")?;
+        let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let r = self.analyses.results.iter().find(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
+        let g = r.grids.get(k).ok_or("That result has no such grid.")?;
+        if g.name != "DTM" {
+            return Err(format!("{} is not a DTM: the ground is a DTM (make one in the Terrain block).", g.name));
+        }
+        let grid = g.grid.clone().ok_or_else(|| format!("{} is made again when {} opens; it can be used then.", g.name, r.cloud))?;
+        Ok((grid, self.grid_label(args)))
+    }
+
     /// A result's grid in words: "DTM of site.las (result 3)".
     pub(crate) fn grid_label(&self, args: &Value) -> String {
         let id = args.get("result").and_then(Value::as_u64).unwrap_or(0);
