@@ -217,6 +217,21 @@ async function tour(browser, theme) {
   await run(page, "view.top");
   await settle(page);
   await shoot(page, theme, "18-extraction");
+
+  // Tracking: progress over the pad against the surface, with the Tracking tools.
+  await run(page, "survey.block", { block: "tracking" });
+  await run(page, "draw.select", { id: "tour-pad" });
+  await run(page, "layout.show_survey");
+  const measure = page.getByRole("button", { name: /^Measure how much of the surface/ });
+  if (await measure.count()) {
+    await measure.click();
+    await page.waitForTimeout(3000);
+  }
+  await run(page, "layout.show_survey");
+  await run(page, "layout.show_results");
+  await run(page, "view.top");
+  await settle(page);
+  await shoot(page, theme, "19-tracking");
   await page.close();
 }
 

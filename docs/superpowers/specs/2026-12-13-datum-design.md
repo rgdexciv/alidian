@@ -218,8 +218,9 @@ Product source only: hand-written Rust in `crates/*/src` against TypeScript, TSX
 | End of Engineering (charts and profiles, cross-sections, volumes and stockpiles, cut and fill, slope and aspect, drainage and floods; the Engineering tools) | 28,689 | 2,334 | 92.5% |
 | End of Inspection (deviation from a level, a fitted plane or a surface, shown in colour; change at marks; verticality; flatness and F-numbers; clearance and encroachment; pavement; overbreak; the Inspection tools) | 30,772 | 2,334 | 92.9% |
 | End of Extraction (an inventory of poles, signs and trees; curbs; powerlines fitted as catenaries; planes of buildings and OBJ; the Extraction tools) | 32,106 | 2,335 | 93.2% |
+| End of Tracking (progress zone by zone against a design surface; change detection between two scans, its boxes and colours; the printable report made in Rust; the Tracking tools) | 33,216 | 2,340 | 93.4% |
 
-Over the 90% target since the end of Annotation. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The section 10 blocks are mostly Rust, with their panels as data; the share is measured again at the end of each block. Alongside: 212 lines of GLSL shaders, 14,583 lines of Rust tests, 2,950 lines of browser tests (at the end of Extraction).
+Over the 90% target since the end of Annotation. What the TypeScript is: the one widget renderer, the dock (dividers, tabs, drag to dock), the host of the 3D view and its input, the store, the worker bridge, the command list, the file drop and the toolbar. Every panel, the toolbar and every decision behind them (layout, drop side, keys, ramps) are Rust. The section 10 blocks are mostly Rust, with their panels as data; the share is measured again at the end of each block. Alongside: 212 lines of GLSL shaders, 15,393 lines of Rust tests, 3,016 lines of browser tests (at the end of Tracking).
 
 ## 10. Later blocks (not in the first build)
 

@@ -8,7 +8,7 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// The blocks of spec section 10 that are built, in their order.
-const BLOCKS: [(&str, &str); 5] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering"), ("inspection", "Inspection"), ("extraction", "Extraction")];
+const BLOCKS: [(&str, &str); 6] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering"), ("inspection", "Inspection"), ("extraction", "Extraction"), ("tracking", "Tracking")];
 
 /// The Survey panel's choices: the block shown, the cloud its tools work on,
 /// and each tool's settings.
@@ -59,11 +59,17 @@ pub struct Survey {
     pub curbs: [f64; 2],
     pub wires_above: f64,
     pub planes_least: f64,
+    /// Tracking: how near a scan must come to the design surface to reach
+    /// it, how far a point may move and still be unchanged, and the earlier
+    /// scan the cloud worked on is compared with.
+    pub progress_tolerance: f64,
+    pub change_tolerance: f64,
+    pub earlier: Option<u32>,
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5], clearance_wires: false, inventory_above: 0.5, curbs: [0.05, 0.35], wires_above: 3.0, planes_least: 500.0 }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5], clearance_wires: false, inventory_above: 0.5, curbs: [0.05, 0.35], wires_above: 3.0, planes_least: 500.0, progress_tolerance: 0.05, change_tolerance: 0.1, earlier: None }
     }
 }
 
@@ -99,6 +105,8 @@ fn setting(key: &str) -> Option<(f64, f64)> {
         "curbs.low" | "curbs.high" => (0.01, 2.0),
         "wires.above" => (0.0, 200.0),
         "planes.least" => (10.0, 1e7),
+        "progress.tolerance" => (0.005, 5.0),
+        "change.tolerance" => (0.01, 10.0),
         _ => return None,
     })
 }
@@ -158,15 +166,15 @@ impl Session {
                 }
                 None => Err("There is no such block.".into()),
             },
-            "survey.cloud" | "survey.onto" => (|| {
+            "survey.cloud" | "survey.onto" | "survey.earlier" => (|| {
                 let scene = args.get("scene").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"scene\".")?;
                 if !self.survey_clouds().iter().any(|(id, _)| *id == scene) {
                     return Err("There is no such cloud.".to_string());
                 }
-                if id == "survey.cloud" {
-                    self.survey.cloud = Some(scene);
-                } else {
-                    self.survey.onto = Some(scene);
+                match id {
+                    "survey.cloud" => self.survey.cloud = Some(scene),
+                    "survey.onto" => self.survey.onto = Some(scene),
+                    _ => self.survey.earlier = Some(scene),
                 }
                 Ok(())
             })(),
@@ -235,6 +243,8 @@ impl Session {
                     "curbs.high" => s.curbs[1] = value,
                     "wires.above" => s.wires_above = value,
                     "planes.least" => s.planes_least = value.round(),
+                    "progress.tolerance" => s.progress_tolerance = value,
+                    "change.tolerance" => s.change_tolerance = value,
                     _ => s.voxel = value,
                 }
                 Ok(())
@@ -313,6 +323,10 @@ impl Session {
         }
         if self.survey.block == "extraction" {
             out.extend(self.extraction_tools(scene, busy.is_some()));
+            return out;
+        }
+        if self.survey.block == "tracking" {
+            out.extend(self.tracking_tools(scene, &name, busy.is_some()));
             return out;
         }
         let go = |label: &str, title: &str, job: Job| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: run("analysis.run", json!({ "scene": scene, "job": job })) }, busy.is_some());
@@ -597,6 +611,51 @@ impl Session {
         out
     }
 
+    /// The Tracking block's tools: progress against a design surface, change
+    /// against an earlier scan, and the project's report; each says what it needs.
+    fn tracking_tools(&self, scene: u32, name: &str, busy: bool) -> Vec<Widget> {
+        let primary = |label: &str, title: &str, r: crate::panel::Run, off: bool| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: r }, off);
+        let mut out = Vec::new();
+        // Progress: the share of a design surface the scan reaches, zone by zone.
+        let grids = self.survey_grids();
+        let chosen = self.survey.grid.filter(|(r, k)| grids.iter().any(|(gr, gk, _)| gr == r && gk == k)).or_else(|| grids.first().map(|(r, k, _)| (*r, *k)));
+        let zones = self.chosen_polygons(&Value::Null).map(|p| p.len()).unwrap_or(0);
+        let tolerance = self.survey.progress_tolerance;
+        let mut progress = Vec::new();
+        if !grids.is_empty() {
+            progress.push(Widget::Choice { label: "Design surface".into(), columns: 1, options: grids.iter().map(|(gr, gk, label)| option(label, &format!("Measure against {label}"), chosen == Some((*gr, *gk)), run("survey.grid", json!({ "result": gr, "grid": gk })))).collect() });
+        }
+        progress.push(number("Within (m)", tolerance, "progress.tolerance"));
+        if chosen.is_none() {
+            progress.push(text("Needs a design surface: a DTM or DSM (make one in the Terrain block, or of an earlier scan).", "warn"));
+        }
+        if zones == 0 {
+            progress.push(text("Select the zones to measure: polygons drawn round them (up to 100).", "warn"));
+        }
+        if let (Some((r, k)), true) = (chosen, zones > 0) {
+            progress.push(primary("Measure progress", &format!("Measure how much of the surface {name} reaches in the {zones} selected zone(s)"), run("analysis.progress", json!({ "scene": scene, "result": r, "grid": k, "tolerance": tolerance })), busy));
+        }
+        out.push(tool("Progress", "Zone by zone, the share of the design surface's cells the scan reaches within the tolerance, and its mean height over the design there.", progress));
+        // Change: an earlier scan against this one.
+        let others: Vec<(u32, String)> = self.survey_clouds().into_iter().filter(|(id, _)| *id != scene).collect();
+        let mut change = Vec::new();
+        match self.survey.earlier.filter(|e| others.iter().any(|(id, _)| id == e)).or_else(|| others.first().map(|(id, _)| *id)) {
+            None => {
+                change.push(number("Within (m)", self.survey.change_tolerance, "change.tolerance"));
+                change.push(text(format!("Open an earlier scan of the same place: {name} is compared with it."), "warn"));
+            }
+            Some(earlier) => {
+                change.push(Widget::Choice { label: "Earlier scan".into(), columns: 1, options: others.iter().map(|(id, n)| option(n, &format!("Compare {name} with {n}"), *id == earlier, run("survey.earlier", json!({ "scene": id })))).collect() });
+                change.push(number("Within (m)", self.survey.change_tolerance, "change.tolerance"));
+                let off = busy || self.analyses_running_on(earlier).is_some();
+                change.push(primary("Detect change", &format!("What {name} added and removed since the earlier scan"), run("analysis.change_detect", json!({ "a": earlier, "b": scene, "tolerance": self.survey.change_tolerance })), off));
+            }
+        }
+        out.push(tool("Change detection", "Each point unchanged, added or removed where the other scan covered the place, clusters of change drawn as Added and Removed boxes, and the points coloured by change.", change));
+        out.push(tool("Report", "The project on one printable page: its clouds, every result with its tables and charts, and the view as it is now; print it or save it as PDF.", vec![action("Make the report", "report", Value::Null, false)]));
+        out
+    }
+
     /// The DTM a ground is taken from: the chosen surface when it is a DTM,
     /// else the newest DTM of the cloud worked on, else the newest DTM.
     fn survey_dtm(&self, scene: u32) -> Option<(u32, usize)> {
@@ -805,6 +864,13 @@ impl Session {
                     items.push(text(format!("Shown in colour: blue below -{tolerance:.3} m, grey within, red above +{tolerance:.3} m; darker grey where unknown."), "dim"));
                 } else {
                     buttons.push(button("Show in colour", "Colour the points by this deviation", run("analysis.deviation_show", json!({ "result": r.id }))));
+                }
+            }
+            if r.held.is_some() && !r.failed {
+                if self.color_mode() == crate::color::Mode::Change && self.change_shown().is_some_and(|(id, _)| id == r.id) {
+                    items.push(text("Shown in colour: green added, red removed, grey unchanged; dark grey where the other scan did not reach.", "dim"));
+                } else {
+                    buttons.push(button("Show in colour", "Colour the points by this change", run("analysis.change_show", json!({ "result": r.id }))));
                 }
             }
             if r.stale && r.transform.is_none() {
