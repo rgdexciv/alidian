@@ -207,6 +207,8 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.flatness", "Measure the flatness of the floor in the selected polygon", "Survey", &[], false),
     spec("analysis.clearance", "Find the nearest points to the selected line", "Survey", &[], false),
     spec("analysis.encroachment", "Find what stands too high in the selected zone", "Survey", &[], false),
+    spec("analysis.overbreak", "Measure a tunnel's overbreak along the selected line", "Survey", &[], false),
+    spec("analysis.pavement", "Measure a road's cross-fall, ruts and roughness along the selected line", "Survey", &[], false),
     spec("georef.add_text", "Pair the last Point mark with typed coordinates", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),

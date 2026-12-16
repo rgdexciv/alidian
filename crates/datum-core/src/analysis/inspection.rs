@@ -45,6 +45,40 @@ impl Session {
                 self.touch("analysis");
                 Ok(())
             })()),
+            "analysis.overbreak" => Some((|| {
+                let (name, line) = self.chosen_line(args)?;
+                let number = |key: &str, or: f64| args.get(key).and_then(Value::as_f64).unwrap_or(or);
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Overbreak { name, line, radius: number("radius", 3.0), every: number("every", 5.0), slab: number("slab", 0.5) })?;
+                self.touch("analysis");
+                Ok(())
+            })()),
+            "analysis.pavement" => Some((|| {
+                let grid = self.named_grid(args)?;
+                let (name, line) = self.chosen_line(args)?;
+                let number = |key: &str, or: f64| args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(or);
+                let (every, width) = (number("every", 10.0), number("width", 7.0));
+                let p = super::pavement::pavement(&grid, &line, every, width)?;
+                let cell = |v: Option<f64>, scale: f64, places: usize| v.map_or_else(String::new, |v| format!("{:.*}", places, v * scale));
+                let rows: Vec<Vec<String>> = p.stations.iter().map(|s| vec![format!("{:.2}", s.at), cell(s.fall_left, 1.0, 2), cell(s.fall_right, 1.0, 2), cell(s.rut_left, 1000.0, 1), cell(s.rut_right, 1000.0, 1)]).collect();
+                let mean = |pick: fn(&super::pavement::Station) -> Option<f64>| {
+                    let all: Vec<f64> = p.stations.iter().filter_map(pick).collect();
+                    (!all.is_empty()).then(|| all.iter().sum::<f64>() / all.len() as f64)
+                };
+                let falls = match (mean(|s| s.fall_left), mean(|s| s.fall_right)) {
+                    (Some(l), Some(r)) => format!("; it falls {l:.1}% to the left and {r:.1}% to the right on average"),
+                    _ => String::new(),
+                };
+                let rut = p.deepest.map_or_else(String::new, |(at, d)| format!("; the deepest rut is {:.0} mm, at {at:.1} m", d * 1000.0));
+                let rough = p.roughness.map_or_else(String::new, |r| format!("; it rides with a {r:.2} mm/m change of slope (RMS, every 0.25 m)"));
+                let message = format!("Pavement along {name}: {} stations every {every} m across {width} m{falls}{rut}{rough}. From {}.", p.stations.len(), self.grid_label(args));
+                let ruts: Vec<[f64; 2]> = p.stations.iter().filter_map(|s| [s.rut_left, s.rut_right].into_iter().flatten().reduce(f64::max).map(|d| [s.at, d])).collect();
+                let charts = vec![p.profile, super::chart::Chart { title: format!("{name}: deepest rut at each station"), x: "Along".into(), y: "Rut".into(), line: ruts, breaks: Vec::new(), dots: Vec::new() }];
+                let table = super::Table { title: "Pavement".into(), columns: ["Station (m)", "Falls left (%)", "Falls right (%)", "Rut left (mm)", "Rut right (mm)"].map(String::from).to_vec(), rows };
+                let (scene, cloud) = self.grid_source(args);
+                self.engine_result(scene, cloud, Job::Pavement { line, every, width }, message, vec![table], Vec::new(), charts);
+                Ok(())
+            })()),
             "analysis.verticality" => Some((|| {
                 let (name, center, size, yaw) = self.chosen_box(args)?;
                 let scene = self.analysis_scene(args)?;

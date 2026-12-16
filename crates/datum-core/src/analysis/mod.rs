@@ -274,6 +274,10 @@ pub enum Job {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ground: Option<Grid>,
     },
+    /// A tunnel's overbreak against its design radius, section by section.
+    Overbreak { name: String, line: Vec<[f64; 3]>, radius: f64, every: f64, slab: f64 },
+    /// A road's cross-fall, ruts and roughness from a surface grid (in the engine).
+    Pavement { line: Vec<[f64; 3]>, every: f64, width: f64 },
     /// What stands too high inside a zone, as boxes.
     Encroachment {
         name: String,
@@ -373,6 +377,8 @@ impl Job {
             Job::Verticality { .. } => "Verticality",
             Job::Flatness { .. } => "Flatness",
             Job::Clearance { .. } => "Clearance",
+            Job::Overbreak { .. } => "Overbreak",
+            Job::Pavement { .. } => "Pavement",
             Job::Encroachment { .. } => "Encroachment",
         }
     }
@@ -554,8 +560,9 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Verticality { name, center, size, yaw } => inspect::verticality(cloud, name, *center, *size, *yaw, progress),
         Job::Flatness { name, polygon } => inspect::flatness(cloud, name, polygon, progress),
         Job::Clearance { name, line, reach, ground } => inspect::clearance(cloud, name, line, *reach, ground.as_ref(), progress),
+        Job::Overbreak { name, line, radius, every, slab } => inspect::overbreak(cloud, name, line, *radius, *every, *slab, progress),
         Job::Encroachment { name, polygon, above, ground } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), progress),
-        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change => Err("This is worked out from a grid, in the engine.".into()),
+        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
 
@@ -588,6 +595,7 @@ pub mod panels;
 pub mod engineering;
 pub mod inspect;
 pub mod inspection;
+pub mod pavement;
 pub mod register;
 pub mod slope;
 pub mod surface;

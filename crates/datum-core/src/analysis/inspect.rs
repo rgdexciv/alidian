@@ -472,7 +472,7 @@ fn f_number(f: f64) -> String {
     }
 }
 
-/// The F-number of a set of readings (in inches): \`k\` / (3 σ + |mean|).
+/// The F-number of a set of readings (in inches): `k` / (3 σ + |mean|).
 fn f_of(values: &[f64], k: f64) -> f64 {
     if values.is_empty() {
         return f64::NAN;
@@ -668,7 +668,7 @@ fn binned(values: &[f64], bin: f64, length: f64) -> (Vec<[f64; 2]>, Vec<usize>) 
 }
 
 /// Clearance from a drawn line (a wire, a soffit, a gauge): the nearest of
-/// the cloud's points within \`reach\` of it in 3D (noise, wires and towers
+/// the cloud's points within `reach` of it in 3D (noise, wires and towers
 /// left out), where along the line that is, the least distance bin by bin
 /// along it, and with a DTM the line's height above the ground along it.
 pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
@@ -690,28 +690,7 @@ pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, g
     let bin = (length / 2000.0).max(1.0);
     let bins = (length / bin).ceil() as usize + 1;
     // Segments by the plan cells their reach covers.
-    let cell = (2.0 * reach).max(length / 2000.0);
-    let mut places: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
-    let mut budget = MOST_PLACES;
-    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for (s, w) in line.windows(2).enumerate() {
-        let (a, b) = (w[0], w[1]);
-        for k in 0..3 {
-            lo[k] = lo[k].min(a[k].min(b[k]) - reach);
-            hi[k] = hi[k].max(a[k].max(b[k]) + reach);
-        }
-        let (x0, x1) = (((a[0].min(b[0]) - reach) / cell).floor(), ((a[0].max(b[0]) + reach) / cell).floor());
-        let (y0, y1) = (((a[1].min(b[1]) - reach) / cell).floor(), ((a[1].max(b[1]) + reach) / cell).floor());
-        budget -= (x1 - x0 + 1.0) * (y1 - y0 + 1.0);
-        if !(budget >= 0.0) {
-            return Err("The line is too long for a clearance at this reach: split it, or look less far.".into());
-        }
-        for cx in x0 as i64..=x1 as i64 {
-            for cy in y0 as i64..=y1 as i64 {
-                places.entry((cx, cy)).or_default().push(s);
-            }
-        }
-    }
+    let (places, lo, hi, cell) = segment_places(&line, reach, length)?;
     let mut least = vec![f64::INFINITY; bins];
     let (mut within, mut best): (u64, Option<(f64, f64, [f64; 3])>) = (0, None);
     let total = cloud.count().max(1) as f64;
@@ -818,7 +797,7 @@ const MOST_VOXELS: usize = 2_000_000;
 const MOST_BOXES: usize = 500;
 const MOST_ZONE_SIDE: f64 = 5000.0;
 
-/// What stands more than \`above\` metres over the ground inside a zone (the
+/// What stands more than `above` metres over the ground inside a zone (the
 /// ground: a DTM, else the lowest point in each 2 m cell), gathered into
 /// clusters of touching half-metre voxels, each a box with its height.
 pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
@@ -963,4 +942,182 @@ pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: 
         .collect();
     let table = Table { title: "Encroachments".into(), columns: ["Encroachment", "Points", "Above ground (m)", "X", "Y", "Z", "Size (m)"].map(String::from).to_vec(), rows };
     Ok(Outcome { message, tables: vec![table], boxes: found, ..Outcome::default() })
+}
+
+/// Bins round a tunnel's axis, each this many degrees.
+const BIN_DEGREES: f64 = 5.0;
+const MOST_SECTIONS_ALONG: f64 = 2000.0;
+
+/// A tunnel dug along a line against its design radius, section by section:
+/// the points within half `slab` of each station (every `every` metres, and
+/// at the end), how far each stands beyond the design (overbreak) or within
+/// it (underbreak), and the areas between the design circle and the mean
+/// dug profile in 5° bins round the axis.
+pub fn overbreak(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], radius: f64, every: f64, slab: f64, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().take(MOST_LINE_POINTS).collect();
+    if line.len() < 2 {
+        return Err("A tunnel needs its axis, a line of two points or more.".into());
+    }
+    if !(0.3..=50.0).contains(&radius) {
+        return Err("A design radius is from 0.3 m to 50 m.".into());
+    }
+    if !(0.1..=1000.0).contains(&every) || !(0.02..=10.0).contains(&slab) || slab > every {
+        return Err("Sections are 0.1 m to 1000 m apart, each 2 cm to 10 m thick (no thicker than the gap between them).".into());
+    }
+    let at = plan_stations(&line);
+    let length = at.last().copied().unwrap_or(0.0);
+    if !(length > 0.0 && length.is_finite()) {
+        return Err("The tunnel's axis has no length in plan.".into());
+    }
+    let full = (length / every).floor();
+    let count = full + 1.0 + if length - full * every > 1e-9 { 1.0 } else { 0.0 };
+    if !(count <= MOST_SECTIONS_ALONG) {
+        return Err(format!("Sections every {every} m along {length:.1} m would make {count:.0}: at most {MOST_SECTIONS_ALONG}."));
+    }
+    let stations: Vec<f64> = (0..count as usize).map(|k| (k as f64 * every).min(length)).collect();
+    let reach = 2.0 * radius;
+    let (places, lo, hi, cell) = segment_places(&line, reach, length)?;
+    let bins = (360.0 / BIN_DEGREES) as usize;
+    // Each section: points, most over, most under, and each bin's sum of distances and count.
+    let mut found = vec![(0u64, f64::NEG_INFINITY, f64::NEG_INFINITY, vec![(0.0f64, 0u32); bins]); stations.len()];
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    let last = line.len() - 2;
+    cloud.each_in(lo, hi, &mut |c| {
+        for (i, p) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) {
+                continue;
+            }
+            let Some(segments) = places.get(&((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)) else {
+                continue;
+            };
+            // The nearest place on the axis, square to it.
+            let mut near: Option<(f64, usize, f64)> = None;
+            for s in segments {
+                let (Some(a), Some(b)) = (line.get(*s), line.get(s + 1)) else {
+                    continue;
+                };
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                if !(len2 > 0.0) {
+                    continue;
+                }
+                let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2;
+                if (t <= 0.0 && *s == 0) || (t >= 1.0 && *s == last) {
+                    continue;
+                }
+                let t = t.clamp(0.0, 1.0);
+                let gap = ((p[0] - a[0] - t * d[0]).powi(2) + (p[1] - a[1] - t * d[1]).powi(2) + (p[2] - a[2] - t * d[2]).powi(2)).sqrt();
+                if gap <= reach && near.is_none_or(|(g, _, _)| gap < g) {
+                    near = Some((gap, *s, t));
+                }
+            }
+            let Some((rho, s, t)) = near else {
+                continue;
+            };
+            let (Some(a), Some(b), Some(s0), Some(s1)) = (line.get(s), line.get(s + 1), at.get(s), at.get(s + 1)) else {
+                continue;
+            };
+            let along = s0 + t * (s1 - s0);
+            let k = stations.partition_point(|x| *x < along);
+            let nearest = [k.checked_sub(1), Some(k)].into_iter().flatten().filter(|k| *k < stations.len()).min_by(|x, y| (stations[*x] - along).abs().total_cmp(&(stations[*y] - along).abs()));
+            let Some(k) = nearest.filter(|k| (stations[*k] - along).abs() <= slab * 0.5) else {
+                continue;
+            };
+            // Which way round the axis: from a frame square to it, up first.
+            let tangent = unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]).unwrap_or([1.0, 0.0, 0.0]);
+            let z = [0.0, 0.0, 1.0];
+            let lift = tangent[2];
+            let up = unit([z[0] - lift * tangent[0], z[1] - lift * tangent[1], z[2] - lift * tangent[2]]).unwrap_or([1.0, 0.0, 0.0]);
+            let side = [tangent[1] * up[2] - tangent[2] * up[1], tangent[2] * up[0] - tangent[0] * up[2], tangent[0] * up[1] - tangent[1] * up[0]];
+            let foot = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+            let v = [p[0] - foot[0], p[1] - foot[1], p[2] - foot[2]];
+            let angle = (v[0] * up[0] + v[1] * up[1] + v[2] * up[2]).atan2(v[0] * side[0] + v[1] * side[1] + v[2] * side[2]).to_degrees().rem_euclid(360.0);
+            if let Some(f) = found.get_mut(k) {
+                f.0 += 1;
+                f.1 = f.1.max(rho - radius);
+                f.2 = f.2.max(radius - rho);
+                if let Some(bin) = f.3.get_mut(((angle / BIN_DEGREES) as usize).min(bins - 1)) {
+                    bin.0 += rho;
+                    bin.1 += 1;
+                }
+            }
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    let width = BIN_DEGREES.to_radians();
+    let (mut rows, mut over_line, mut under_line) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut most_over, mut most_under, mut sections): (Option<(f64, f64)>, Option<(f64, f64)>, usize) = (None, None, 0);
+    for (s, (points, over, under, bins)) in stations.iter().zip(&found) {
+        if *points == 0 {
+            rows.push(vec![format!("{s:.2}"), "0".into(), String::new(), String::new(), String::new(), String::new()]);
+            continue;
+        }
+        sections += 1;
+        let (over, under) = (over.max(0.0), under.max(0.0));
+        let (mut over_area, mut under_area) = (0.0, 0.0);
+        for (sum, n) in bins.iter().filter(|(_, n)| *n > 0) {
+            let mean = sum / f64::from(*n);
+            let half_ring = 0.5 * (mean * mean - radius * radius) * width;
+            if half_ring > 0.0 {
+                over_area += half_ring;
+            } else {
+                under_area -= half_ring;
+            }
+        }
+        if most_over.is_none_or(|(o, _)| over > o) {
+            most_over = Some((over, *s));
+        }
+        if most_under.is_none_or(|(u, _)| under > u) {
+            most_under = Some((under, *s));
+        }
+        over_line.push([*s, over]);
+        under_line.push([*s, under]);
+        rows.push(vec![format!("{s:.2}"), points.to_string(), format!("{over:.3}"), format!("{under:.3}"), format!("{over_area:.3}"), format!("{under_area:.3}")]);
+    }
+    let (Some((over, at_over)), Some((under, at_under))) = (most_over, most_under) else {
+        return Err(format!("No point of the cloud lies within {reach} m of {name}'s axis at its sections."));
+    };
+    let message = format!("{name}: overbreak up to {over:.3} m, underbreak up to {under:.3} m over {sections} sections (the most over at {at_over:.1} m along, the most under at {at_under:.1} m) against a {radius} m radius.");
+    let table = Table { title: "Overbreak".into(), columns: ["Station (m)", "Points", "Most over (m)", "Most under (m)", "Area over (m²)", "Area under (m²)"].map(String::from).to_vec(), rows };
+    let charts = vec![
+        Chart { title: format!("{name}: overbreak along it"), x: "Along".into(), y: "Overbreak".into(), line: over_line, breaks: Vec::new(), dots: Vec::new() },
+        Chart { title: format!("{name}: underbreak along it"), x: "Along".into(), y: "Underbreak".into(), line: under_line, breaks: Vec::new(), dots: Vec::new() },
+    ];
+    Ok(Outcome { message, tables: vec![table], charts, ..Outcome::default() })
+}
+
+/// A line's segments by the plan cells within `reach` of them (cells at
+/// least twice the reach), and the box they cover; refused past 2 million places.
+#[allow(clippy::type_complexity)]
+fn segment_places(line: &[[f64; 3]], reach: f64, length: f64) -> Result<(std::collections::HashMap<(i64, i64), Vec<usize>>, [f64; 3], [f64; 3], f64), String> {
+    let cell = (2.0 * reach).max(length / 2000.0);
+    let mut places: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    let mut budget = MOST_PLACES;
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for (s, w) in line.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        for k in 0..3 {
+            lo[k] = lo[k].min(a[k].min(b[k]) - reach);
+            hi[k] = hi[k].max(a[k].max(b[k]) + reach);
+        }
+        let (x0, x1) = (((a[0].min(b[0]) - reach) / cell).floor(), ((a[0].max(b[0]) + reach) / cell).floor());
+        let (y0, y1) = (((a[1].min(b[1]) - reach) / cell).floor(), ((a[1].max(b[1]) + reach) / cell).floor());
+        budget -= (x1 - x0 + 1.0) * (y1 - y0 + 1.0);
+        if !(budget >= 0.0) {
+            return Err("The line is too long for its reach: split it, or look less far.".into());
+        }
+        for cx in x0 as i64..=x1 as i64 {
+            for cy in y0 as i64..=y1 as i64 {
+                places.entry((cx, cy)).or_default().push(s);
+            }
+        }
+    }
+    Ok((places, lo, hi, cell))
 }
