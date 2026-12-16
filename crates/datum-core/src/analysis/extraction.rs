@@ -88,7 +88,10 @@ impl Session {
                 let grid = self.named_grid(args)?;
                 let number = |key: &str, or: f64| args.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(or);
                 let (low, high) = (number("low", 0.05), number("high", 0.35));
-                let found = super::extract::curbs(&grid, low, high)?;
+                // The longest first: those past what one run draws are said, not drawn.
+                let mut found = super::extract::curbs(&grid, low, high)?;
+                let all = found.len();
+                found.truncate(MOST_A_RUN);
                 let total: f64 = found.iter().map(|(l, _)| l.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>()).sum();
                 let mean = if found.is_empty() { 0.0 } else { found.iter().map(|(_, s)| s).sum::<f64>() / found.len() as f64 };
                 let rows = found.iter().enumerate().map(|(k, (l, s))| vec![format!("{}", k + 1), format!("{:.2}", l.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>()), format!("{:.1}", s * 100.0)]).collect();
@@ -97,7 +100,7 @@ impl Session {
                 let message = if made == 0 {
                     format!("No curb: the ground steps by {:.0} to {:.0} cm nowhere. From {}.", low * 100.0, high * 100.0, self.grid_label(args))
                 } else {
-                    format!("{made} curb{} traced, {total:.0} m in all, stepping {:.0} cm on average. From {}.", if made == 1 { "" } else { "s" }, mean * 100.0, self.grid_label(args))
+                    format!("{made} curb{} traced, {total:.0} m in all, stepping {:.0} cm on average.{} From {}.", if made == 1 { "" } else { "s" }, mean * 100.0, if all > MOST_A_RUN { format!(" {all} found: the {MOST_A_RUN} longest are drawn.") } else { String::new() }, self.grid_label(args))
                 };
                 let table = super::Table { title: "Curbs".into(), columns: ["Curb", "Length (m)", "Step (cm)"].map(String::from).to_vec(), rows };
                 let (scene, cloud) = self.grid_source(args);

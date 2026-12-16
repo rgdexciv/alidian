@@ -530,7 +530,7 @@ impl Session {
                             } else if r.transform.is_some() && !r.applied {
                                 // Found for the cloud where it was.
                                 r.stale = true;
-                            } else if matches!(r.job, Job::Deviation { .. } | Job::Verticality { .. } | Job::Flatness { .. } | Job::Clearance { .. } | Job::Encroachment { .. } | Job::Overbreak { .. } | Job::Inventory { .. } | Job::Wires { .. } | Job::Progress { .. } | Job::ChangeDetect { .. }) {
+                            } else if matches!(r.job, Job::Deviation { .. } | Job::Verticality { .. } | Job::Flatness { .. } | Job::Clearance { .. } | Job::Encroachment { .. } | Job::Overbreak { .. } | Job::Inventory { .. } | Job::Wires { .. } | Job::Planes { .. } | Job::Progress { .. } | Job::ChangeDetect { .. }) {
                                 // Measured on the cloud where it was: its figures no longer hold.
                                 r.stale = true;
                             }
