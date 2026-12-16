@@ -295,6 +295,15 @@ pub enum Job {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         ground_label: String,
     },
+    /// The share of a design surface a scan reaches, zone by zone.
+    Progress {
+        zones: Vec<(String, Vec<[f64; 2]>)>,
+        tolerance: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<Grid>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+    },
     /// Planes of buildings in a zone: walls, floors and roofs.
     Planes { name: String, polygon: Vec<[f64; 2]>, least: usize },
     /// Poles, signs and trees standing in a zone, as boxes.
@@ -418,6 +427,7 @@ impl Job {
             Job::Curbs { .. } => "Curbs",
             Job::Wires { .. } => "Wires",
             Job::Planes { .. } => "Planes",
+            Job::Progress { .. } => "Progress",
         }
     }
 
@@ -429,6 +439,7 @@ impl Job {
             Job::Clearance { name, line, reach, ground_label, wires, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None, ground_label: ground_label.clone(), wires: *wires },
             Job::Encroachment { name, polygon, above, ground_label, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
             Job::Inventory { name, polygon, above, ground_label, .. } => Job::Inventory { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
+            Job::Progress { zones, tolerance, label, .. } => Job::Progress { zones: zones.clone(), tolerance: *tolerance, surface: None, label: label.clone() },
             Job::Wires { name, polygon, above, ground_label, .. } => Job::Wires { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
             other => other.clone(),
         }
@@ -608,6 +619,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Inventory { name, polygon, above, ground, ground_label } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
         Job::Wires { name, polygon, above, ground, ground_label } => extract::wires(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
         Job::Planes { name, polygon, least } => extract::planes(cloud, name, polygon, *least, progress),
+        Job::Progress { zones, tolerance, surface, label } => track::progress(cloud, zones, *tolerance, surface.as_ref(), label, progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
@@ -644,6 +656,8 @@ pub mod extraction;
 pub mod inspect;
 pub mod inspection;
 pub mod pavement;
+pub mod track;
+pub mod tracking;
 pub mod register;
 pub mod slope;
 pub mod surface;
