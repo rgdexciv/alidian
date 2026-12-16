@@ -264,6 +264,8 @@ pub enum Job {
     Change,
     /// The lean of a column of points in an upright box.
     Verticality { name: String, center: [f64; 3], size: [f64; 3], yaw: f64 },
+    /// A floor's plane, deviations and F-numbers inside a polygon.
+    Flatness { name: String, polygon: Vec<[f64; 2]> },
     /// Each point's signed distance to a reference, with figures and a histogram.
     Deviation {
         against: inspect::Reference,
@@ -353,6 +355,7 @@ impl Job {
             Job::Deviation { .. } => "Deviation",
             Job::Change => "Change at marks",
             Job::Verticality { .. } => "Verticality",
+            Job::Flatness { .. } => "Flatness",
         }
     }
 
@@ -526,6 +529,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
         Job::Deviation { against, tolerance, surface } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), progress),
         Job::Verticality { name, center, size, yaw } => inspect::verticality(cloud, name, *center, *size, *yaw, progress),
+        Job::Flatness { name, polygon } => inspect::flatness(cloud, name, polygon, progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change => Err("This is worked out from a grid, in the engine.".into()),
     }
 }

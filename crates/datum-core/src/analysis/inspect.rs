@@ -447,3 +447,184 @@ pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 
     let table = Table { title: "Verticality".into(), columns: vec!["Measure".into(), "Value".into()], rows };
     Ok(Outcome { message, tables: vec![table], charts: vec![chart], ..Outcome::default() })
 }
+
+/// ASTM E1155 reads a floor every foot along sample lines; here the lines
+/// run both ways, this far apart.
+const FOOT: f64 = 0.3048;
+const LINE_GAP: f64 = 3.0;
+/// The floor's heights are kept in cells this fine (coarser for a big floor, to keep within the cells).
+const FLOOR_CELL: f64 = 0.05;
+const MOST_FLOOR_CELLS: f64 = 8_000_000.0;
+/// The widest floor measured, in metres.
+const MOST_FLOOR_SIDE: f64 = 2000.0;
+/// F-numbers past this are given as "999+".
+const MOST_F: f64 = 999.0;
+
+/// An F-number in words: one place, or "999+" for a floor flatter or more
+/// level than can be told.
+fn f_number(f: f64) -> String {
+    if f.is_nan() {
+        "not known".into()
+    } else if f >= MOST_F {
+        "999+".into()
+    } else {
+        format!("{f:.1}")
+    }
+}
+
+/// The F-number of a set of readings (in inches): \`k\` / (3 σ + |mean|).
+fn f_of(values: &[f64], k: f64) -> f64 {
+    if values.is_empty() {
+        return f64::NAN;
+    }
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let spread = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+    let below = 3.0 * spread + mean.abs();
+    if below > 0.0 {
+        k / below
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// Lines' F-numbers put together as E1155 pools readings: the root of
+/// all readings over each line's readings divided by its F-number squared
+/// (its worked example: 100 readings at 24.5 and 80 at 40 give 28.8).
+pub fn composite(lines: &[(usize, f64)]) -> f64 {
+    let n: usize = lines.iter().map(|(n, _)| n).sum();
+    let weighed: f64 = lines.iter().map(|(n, f)| *n as f64 / (f * f)).sum();
+    if n == 0 {
+        f64::NAN
+    } else if weighed > 0.0 {
+        (n as f64 / weighed).sqrt()
+    } else {
+        f64::INFINITY
+    }
+}
+
+/// A floor inside a polygon: the plane fitted to its points, their
+/// deviations from it, and its F-numbers (ASTM E1155): flatness FF from the
+/// change between successive one-foot slopes, levelness FL from ten-foot
+/// differences in height, read every foot along lines 3 m apart both ways.
+pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    let (plane, fitted) = fit_plane(cloud, polygon)?;
+    let Reference::Plane { at, normal } = plane else {
+        return Err("The floor gives no plane.".into());
+    };
+    let n = unit(normal).ok_or("The floor gives no plane.")?;
+    if n[2].abs() < 0.5 {
+        return Err("The points in the polygon are not a floor: their plane stands more than 60° from level.".into());
+    }
+    let ring: Vec<[f64; 3]> = polygon.iter().map(|p| [p[0], p[1], 0.0]).collect();
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in polygon {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if hi[0] - lo[0] > MOST_FLOOR_SIDE || hi[1] - lo[1] > MOST_FLOOR_SIDE {
+        return Err(format!("A floor is measured within {MOST_FLOOR_SIDE} m a side: draw a smaller polygon."));
+    }
+    let cell = FLOOR_CELL.max(((hi[0] - lo[0]) * (hi[1] - lo[1]) / MOST_FLOOR_CELLS).sqrt());
+    let mut heights = Grid::new(lo, hi, cell)?;
+    let mut sums = vec![(0.0f64, 0u32); heights.values.len()];
+    let (mut count, mut mean, mut m2, mut lowest, mut highest) = (0u64, 0.0f64, 0.0f64, f64::INFINITY, f64::NEG_INFINITY);
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) || !inside(w[0], w[1], &ring) {
+                continue;
+            }
+            let d = (w[0] - at[0]) * n[0] + (w[1] - at[1]) * n[1] + (w[2] - at[2]) * n[2];
+            count += 1;
+            let step = d - mean;
+            mean += step / count as f64;
+            m2 += step * (d - mean);
+            lowest = lowest.min(d);
+            highest = highest.max(d);
+            // Kept as deviations from the plane, which do not depend on where
+            // in its cell a point lies, as heights on a slope would.
+            if let Some((cc, rr)) = heights.cell_of(w[0], w[1]) {
+                if let Some(s) = sums.get_mut(rr * heights.cols + cc) {
+                    s.0 += d;
+                    s.1 += 1;
+                }
+            }
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    for (v, (sum, k)) in heights.values.iter_mut().zip(&sums) {
+        *v = if *k > 0 { (sum / f64::from(*k)) as f32 } else { f32::NAN };
+    }
+    // Readings every foot along lines both ways (the plane's height there,
+    // and the deviation in height); a run breaks where the floor does.
+    let inch = |m: f64| m / 0.0254;
+    let plane_at = |x: f64, y: f64| at[2] - (n[0] * (x - at[0]) + n[1] * (y - at[1])) / n[2];
+    let (mut ff_lines, mut fl_lines, mut lines, mut readings) = (Vec::new(), Vec::new(), 0usize, 0usize);
+    for along_x in [true, false] {
+        let (a, b) = if along_x { (1, 0) } else { (0, 1) };
+        let mut across = lo[a] + LINE_GAP * 0.5;
+        while across < hi[a] {
+            let mut runs: Vec<Vec<f64>> = vec![Vec::new()];
+            let mut t = lo[b];
+            while t <= hi[b] {
+                let (x, y) = if along_x { (t, across) } else { (across, t) };
+                let reading = inside(x, y, &ring).then(|| heights.sample(x, y)).flatten();
+                match (reading, runs.last_mut()) {
+                    (Some(d), Some(run)) => run.push(plane_at(x, y) + f64::from(d) / n[2]),
+                    (None, Some(run)) if !run.is_empty() => runs.push(Vec::new()),
+                    _ => {}
+                }
+                t += FOOT;
+            }
+            let mut used = false;
+            for run in runs.iter().filter(|r| r.len() >= 3) {
+                let slopes: Vec<f64> = run.windows(2).map(|w| inch(w[1] - w[0])).collect();
+                let q: Vec<f64> = slopes.windows(2).map(|w| w[1] - w[0]).collect();
+                let tens: Vec<f64> = run.windows(11).map(|w| inch(w[10] - w[0])).collect();
+                ff_lines.push((q.len(), f_of(&q, 4.57)));
+                if !tens.is_empty() {
+                    fl_lines.push((tens.len(), f_of(&tens, 12.5)));
+                }
+                readings += run.len();
+                used = true;
+            }
+            lines += usize::from(used);
+            across += LINE_GAP;
+        }
+    }
+    if ff_lines.is_empty() {
+        return Err("The polygon is too small for F-numbers: a sample line needs three readings a foot apart on the floor.".into());
+    }
+    let (ff, fl) = (composite(&ff_lines), composite(&fl_lines));
+    let spread = (m2 / count.max(1) as f64).max(0.0).sqrt();
+    let mm = |m: f64| format!("{:.1} mm", m * 1000.0);
+    let range = highest - lowest;
+    let fl_words = if fl.is_nan() { "FL not known (lines shorter than 10 ft)".to_string() } else { format!("FL {}", f_number(fl)) };
+    let message = format!("{name}: FF {}, {fl_words}; σ {} from its plane, range {}, over {count} points on {lines} sample lines.", f_number(ff), mm(spread), mm(range));
+    let rows = vec![
+        vec!["Points".to_string(), count.to_string()],
+        vec!["Plane fitted to".to_string(), format!("{fitted} points")],
+        vec!["Plane from level".to_string(), format!("{:.3}°", tilt(n))],
+        vec!["Mean deviation".to_string(), format!("{:+.1} mm", mean * 1000.0)],
+        vec!["Standard deviation".to_string(), mm(spread)],
+        vec!["Lowest".to_string(), format!("{:+.1} mm", lowest * 1000.0)],
+        vec!["Highest".to_string(), format!("{:+.1} mm", highest * 1000.0)],
+        vec!["Range".to_string(), mm(range)],
+        vec!["FF".to_string(), f_number(ff)],
+        vec!["FL".to_string(), f_number(fl)],
+        vec!["Sample lines".to_string(), lines.to_string()],
+        vec!["Readings".to_string(), readings.to_string()],
+    ];
+    let table = Table { title: "Flatness".into(), columns: vec!["Measure".into(), "Value".into()], rows };
+    Ok(Outcome { message, tables: vec![table], ..Outcome::default() })
+}

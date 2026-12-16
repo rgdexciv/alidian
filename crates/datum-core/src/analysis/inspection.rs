@@ -20,6 +20,13 @@ impl Session {
         match id {
             "analysis.deviation" => Some(self.deviation_command(args)),
             "analysis.change" => Some(self.change_command(args)),
+            "analysis.flatness" => Some((|| {
+                let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the floor's polygon.")?;
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Flatness { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect() })?;
+                self.touch("analysis");
+                Ok(())
+            })()),
             "analysis.verticality" => Some((|| {
                 let (name, center, size, yaw) = self.chosen_box(args)?;
                 let scene = self.analysis_scene(args)?;
