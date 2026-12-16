@@ -3,7 +3,8 @@
 //! above that ground gathered into clusters) and the inventory itself:
 //! poles, signs and trees told apart by their shape.
 
-use super::inspect::FoundBox;
+use super::classify::eigen_sym3;
+use super::inspect::{least_axis, FoundBox};
 use super::volume::inside;
 use super::{Cloud, Grid, Outcome, Table};
 use std::collections::HashMap;
@@ -613,5 +614,288 @@ pub fn wires(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, gr
         message.push_str(&format!(" {} points in the zone had no ground under them and were not measured.", counts.unground));
     }
     let table = Table { title: "Wires".into(), columns: ["Wire", "Span (m)", "Sag (m)", "Lowest above ground (m)", "Catenary (m)", "Points", "Fit RMS (m)"].map(String::from).to_vec(), rows };
+    Ok(Outcome { message, tables: vec![table], shapes, ..Outcome::default() })
+}
+
+/// Planes are grown over 10 cm voxel middles. A middle's normal is fitted to
+/// its neighbours within 30 cm; a region takes the middles beside it whose
+/// normals lie within 10° of its seed's and that lie within 5 cm of its plane.
+const PLANE_VOXEL: f64 = 0.1;
+const PLANE_REACH: f64 = 0.3;
+const PLANE_ANGLE: f64 = 10.0;
+const PLANE_DISTANCE: f64 = 0.05;
+const MOST_PLANE_VOXELS: usize = 3_000_000;
+
+/// The corners round points in a plane (Andrew's monotone chain), anticlockwise.
+fn hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let turn = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len() + 1);
+    for pass in 0..2 {
+        let start = out.len();
+        let list: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 { Box::new(points.iter()) } else { Box::new(points.iter().rev()) };
+        for p in list {
+            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], *p) <= 0.0 {
+                out.pop();
+            }
+            out.push(*p);
+        }
+        out.pop();
+    }
+    out
+}
+
+/// Planes in building points inside a zone (walls, floors, roofs): regions of
+/// like normals of at least `least` points, each outlined round its points on
+/// its plane and labelled by how it lies: a wall within 10° of upright; a
+/// floor or roof within 10° of level (a roof when no level plane lies over
+/// it); else a sloping roof.
+pub fn planes(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], least: usize, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    use super::Near;
+    use glam::DVec3;
+    let (ring, lo, hi) = zone(polygon)?;
+    let least = least.clamp(10, 10_000_000) as u64;
+    // Voxel middles, from a local origin so far-off coordinates keep their precision.
+    let mut cells: HashMap<(i64, i64, i64), ([f64; 3], u32)> = HashMap::new();
+    let mut base_z: Option<f64> = None;
+    let mut too_many = false;
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
+        for (i, p) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) || !inside(p[0], p[1], &ring) {
+                continue;
+            }
+            let bz = *base_z.get_or_insert(p[2]);
+            let local = [p[0] - lo[0], p[1] - lo[1], p[2] - bz];
+            let key = ((local[0] / PLANE_VOXEL).floor() as i64, (local[1] / PLANE_VOXEL).floor() as i64, (local[2] / PLANE_VOXEL).floor() as i64);
+            if cells.len() >= MOST_PLANE_VOXELS && !cells.contains_key(&key) {
+                too_many = true;
+                return false;
+            }
+            let cell = cells.entry(key).or_insert(([0.0; 3], 0));
+            for k in 0..3 {
+                cell.0[k] += local[k];
+            }
+            cell.1 += 1;
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    if too_many {
+        return Err(format!("{name} holds more than {MOST_PLANE_VOXELS} ten-centimetre voxels of points: draw a smaller zone round one building."));
+    }
+    if cells.is_empty() {
+        return Err(format!("No point of the cloud lies in {name}."));
+    }
+    let base = [lo[0], lo[1], base_z.unwrap_or(0.0)];
+    let mut keys: Vec<(i64, i64, i64)> = cells.keys().copied().collect();
+    keys.sort_unstable();
+    let (middles, weights): (Vec<DVec3>, Vec<u32>) = keys.iter().filter_map(|k| cells.get(k)).map(|(s, n)| (DVec3::new(s[0], s[1], s[2]) / f64::from(*n), *n)).unzip();
+    let near = Near::build(&middles, PLANE_REACH);
+    // Each middle's normal, and how flat its neighbourhood lies.
+    let mut normals: Vec<Option<(DVec3, f64)>> = vec![None; middles.len()];
+    for (i, m) in middles.iter().enumerate() {
+        let around = near.within(*m, PLANE_REACH);
+        if around.len() < 6 {
+            continue;
+        }
+        let k = around.len() as f64;
+        let mean = around.iter().filter_map(|j| middles.get(*j)).fold(DVec3::ZERO, |a, p| a + *p) / k;
+        let mut cov = [[0.0f64; 3]; 3];
+        for p in around.iter().filter_map(|j| middles.get(*j)) {
+            let d = (*p - mean).to_array();
+            for a in 0..3 {
+                for b in 0..3 {
+                    cov[a][b] += d[a] * d[b] / k;
+                }
+            }
+        }
+        let [_, middle, least_value] = eigen_sym3(cov);
+        if !(middle > 0.0) || least_value > 0.05 * middle {
+            continue;
+        }
+        if let (Some(n), Some(slot)) = (least_axis(cov, least_value), normals.get_mut(i)) {
+            *slot = Some((DVec3::from_array(n), least_value / middle));
+        }
+    }
+    // Regions, grown from the flattest seeds.
+    let mut order: Vec<usize> = (0..middles.len()).filter(|i| normals.get(*i).is_some_and(|n| n.is_some())).collect();
+    order.sort_by(|a, b| {
+        let flat = |i: &usize| normals.get(*i).copied().flatten().map_or(f64::MAX, |n| n.1);
+        flat(a).total_cmp(&flat(b))
+    });
+    let cos_angle = PLANE_ANGLE.to_radians().cos();
+    let mut taken = vec![false; middles.len()];
+    let mut regions: Vec<Vec<usize>> = Vec::new();
+    let mut small = 0usize;
+    for seed in order {
+        if taken.get(seed).copied().unwrap_or(true) {
+            continue;
+        }
+        let (Some(Some((n0, _))), Some(p0)) = (normals.get(seed).copied(), middles.get(seed).copied()) else {
+            continue;
+        };
+        if let Some(t) = taken.get_mut(seed) {
+            *t = true;
+        }
+        let (mut stack, mut members) = (vec![seed], Vec::new());
+        while let Some(i) = stack.pop() {
+            members.push(i);
+            let Some(here) = middles.get(i).copied() else {
+                continue;
+            };
+            for j in near.within(here, PLANE_REACH) {
+                let joins = !taken.get(j).copied().unwrap_or(true)
+                    && normals.get(j).copied().flatten().is_some_and(|(nj, _)| nj.dot(n0).abs() >= cos_angle)
+                    && middles.get(j).is_some_and(|m| (*m - p0).dot(n0).abs() <= PLANE_DISTANCE);
+                if joins {
+                    if let Some(t) = taken.get_mut(j) {
+                        *t = true;
+                    }
+                    stack.push(j);
+                }
+            }
+        }
+        let weight: u64 = members.iter().filter_map(|i| weights.get(*i)).map(|w| u64::from(*w)).sum();
+        if weight >= least {
+            regions.push(members);
+        } else {
+            small += 1;
+        }
+    }
+    // Edges: middles near a plane's edge have normals mixed with the next
+    // plane's, so growth stops short of them. Each plane takes the untaken
+    // middles beside it that lie on it, whatever their normals.
+    for members in regions.iter_mut() {
+        let pts: Vec<DVec3> = members.iter().filter_map(|i| middles.get(*i).copied()).collect();
+        let k = pts.len() as f64;
+        let mean = pts.iter().fold(DVec3::ZERO, |a, p| a + *p) / k;
+        let mut cov = [[0.0f64; 3]; 3];
+        for p in &pts {
+            let d = (*p - mean).to_array();
+            for a in 0..3 {
+                for b in 0..3 {
+                    cov[a][b] += d[a] * d[b] / k;
+                }
+            }
+        }
+        let [_, _, least_value] = eigen_sym3(cov);
+        let Some(n) = least_axis(cov, least_value).map(DVec3::from_array) else {
+            continue;
+        };
+        let mut added = Vec::new();
+        for i in members.iter() {
+            let Some(here) = middles.get(*i).copied() else {
+                continue;
+            };
+            for j in near.within(here, PLANE_REACH) {
+                if !taken.get(j).copied().unwrap_or(true) && middles.get(j).is_some_and(|m| (*m - mean).dot(n).abs() <= PLANE_DISTANCE) {
+                    if let Some(t) = taken.get_mut(j) {
+                        *t = true;
+                    }
+                    added.push(j);
+                }
+            }
+        }
+        members.extend(added);
+    }
+    // Each region: its plane, its outline on it, and how it lies.
+    struct Found {
+        kind: &'static str,
+        outline: Vec<[f64; 3]>,
+        area: f64,
+        tilt: f64,
+        mean_z: f64,
+        lo: [f64; 2],
+        hi: [f64; 2],
+        points: u64,
+    }
+    let mut found: Vec<Found> = Vec::new();
+    for members in &regions {
+        let pts: Vec<DVec3> = members.iter().filter_map(|i| middles.get(*i).copied()).collect();
+        let k = pts.len() as f64;
+        let mean = pts.iter().fold(DVec3::ZERO, |a, p| a + *p) / k;
+        let mut cov = [[0.0f64; 3]; 3];
+        for p in &pts {
+            let d = (*p - mean).to_array();
+            for a in 0..3 {
+                for b in 0..3 {
+                    cov[a][b] += d[a] * d[b] / k;
+                }
+            }
+        }
+        let [_, _, least_value] = eigen_sym3(cov);
+        let Some(n) = least_axis(cov, least_value).map(DVec3::from_array) else {
+            continue;
+        };
+        let n = if n.z < 0.0 { -n } else { n };
+        let u = if n.z.abs() < 0.9 { DVec3::Z.cross(n).normalize_or_zero() } else { DVec3::X.reject_from(n).normalize_or_zero() };
+        let v = n.cross(u);
+        let corners = hull(pts.iter().map(|p| [(*p - mean).dot(u), (*p - mean).dot(v)]).collect());
+        if corners.len() < 3 {
+            continue;
+        }
+        let area = 0.5 * corners.iter().zip(corners.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>().abs();
+        let outline: Vec<[f64; 3]> = corners.iter().map(|c| (mean + u * c[0] + v * c[1]).to_array()).map(|p| [p[0] + base[0], p[1] + base[1], p[2] + base[2]]).collect();
+        let tilt = n.z.abs().clamp(0.0, 1.0).acos().to_degrees();
+        let kind = if tilt <= PLANE_ANGLE {
+            "level"
+        } else if tilt >= 90.0 - PLANE_ANGLE {
+            "wall"
+        } else {
+            "roof"
+        };
+        let (mut plo, mut phi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in &outline {
+            for a in 0..2 {
+                plo[a] = plo[a].min(p[a]);
+                phi[a] = phi[a].max(p[a]);
+            }
+        }
+        let points: u64 = members.iter().filter_map(|i| weights.get(*i)).map(|w| u64::from(*w)).sum();
+        found.push(Found { kind, outline, area, tilt, mean_z: mean.z + base[2], lo: plo, hi: phi, points });
+    }
+    // A level plane is a roof when no other level plane lies over it.
+    let levels: Vec<(f64, [f64; 2], [f64; 2])> = found.iter().filter(|f| f.kind == "level").map(|f| (f.mean_z, f.lo, f.hi)).collect();
+    let mut shapes = Vec::new();
+    let mut rows = Vec::new();
+    for f in &found {
+        let kind = if f.kind == "level" {
+            let covered = levels.iter().any(|(z, lo, hi)| *z > f.mean_z + 0.5 && lo[0] < f.hi[0] && hi[0] > f.lo[0] && lo[1] < f.hi[1] && hi[1] > f.lo[1]);
+            if covered {
+                "floor"
+            } else {
+                "roof"
+            }
+        } else {
+            f.kind
+        };
+        rows.push(vec![format!("{}", shapes.len() + 1), kind.to_string(), format!("{:.2}", f.area), format!("{:.1}", f.tilt), format!("{:.2}", f.mean_z), f.points.to_string()]);
+        shapes.push(FoundShape { kind: kind.into(), points: f.outline.clone(), closed: true, values: vec![("area".into(), f.area), ("tilt".into(), f.tilt)] });
+        if shapes.len() >= MOST_BOXES {
+            break;
+        }
+    }
+    let count = |k: &str| shapes.iter().filter(|s| s.kind == k).count();
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut message = format!("{name}: {}, {}, {}", plural(count("wall"), "wall", "walls"), plural(count("floor"), "floor", "floors"), plural(count("roof"), "roof", "roofs"));
+    message.push_str(&format!(" from {} points.", weights.iter().map(|w| u64::from(*w)).sum::<u64>()));
+    if small > 0 {
+        message.push_str(&format!(" {small} patches under {least} points left out."));
+    }
+    if found.len() > MOST_BOXES {
+        message.push_str(&format!(" {} planes found: the first {MOST_BOXES} are drawn.", found.len()));
+    }
+    let table = Table { title: "Planes".into(), columns: ["Plane", "Kind", "Area (m²)", "Tilt (°)", "Height (m)", "Points"].map(String::from).to_vec(), rows };
     Ok(Outcome { message, tables: vec![table], shapes, ..Outcome::default() })
 }

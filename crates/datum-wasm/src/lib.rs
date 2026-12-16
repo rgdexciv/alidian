@@ -691,6 +691,10 @@ impl Engine {
     }
 
     /// Every drawn object as an ASCII DXF.
+    pub fn drawing_obj(&self) -> String {
+        datum_core::draw::export::obj(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
+    }
+
     pub fn drawing_dxf(&self) -> String {
         datum_core::draw::export::dxf(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
     }

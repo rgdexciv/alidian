@@ -295,6 +295,8 @@ pub enum Job {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         ground_label: String,
     },
+    /// Planes of buildings in a zone: walls, floors and roofs.
+    Planes { name: String, polygon: Vec<[f64; 2]>, least: usize },
     /// Poles, signs and trees standing in a zone, as boxes.
     Inventory {
         name: String,
@@ -415,6 +417,7 @@ impl Job {
             Job::Inventory { .. } => "Inventory",
             Job::Curbs { .. } => "Curbs",
             Job::Wires { .. } => "Wires",
+            Job::Planes { .. } => "Planes",
         }
     }
 
@@ -604,6 +607,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Encroachment { name, polygon, above, ground, ground_label } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
         Job::Inventory { name, polygon, above, ground, ground_label } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
         Job::Wires { name, polygon, above, ground, ground_label } => extract::wires(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
+        Job::Planes { name, polygon, least } => extract::planes(cloud, name, polygon, *least, progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }

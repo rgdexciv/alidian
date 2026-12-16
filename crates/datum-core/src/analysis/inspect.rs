@@ -102,7 +102,7 @@ fn is_noise(class: Option<u8>) -> bool {
 
 /// The direction a symmetric 3x3 matrix spreads least in: the eigenvector
 /// of its eigenvalue `l`, from the rows of `m - l I`.
-fn least_axis(m: [[f64; 3]; 3], l: f64) -> Option<[f64; 3]> {
+pub(crate) fn least_axis(m: [[f64; 3]; 3], l: f64) -> Option<[f64; 3]> {
     let row = |i: usize| -> [f64; 3] { [0, 1, 2].map(|j| m[i][j] - if i == j { l } else { 0.0 }) };
     let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let (r0, r1, r2) = (row(0), row(1), row(2));

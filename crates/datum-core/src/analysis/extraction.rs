@@ -65,6 +65,14 @@ impl Session {
                 self.touch("analysis");
                 Ok(())
             })(),
+            "analysis.planes" => (|| {
+                let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the polygon round the building.")?;
+                let least = args.get("least").and_then(Value::as_u64).unwrap_or(500) as usize;
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Planes { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), least })?;
+                self.touch("analysis");
+                Ok(())
+            })(),
             "analysis.wires" => (|| {
                 let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the zone's polygon.")?;
                 let above = args.get("above").and_then(Value::as_f64).unwrap_or(3.0);

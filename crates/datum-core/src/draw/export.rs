@@ -109,3 +109,26 @@ pub fn dxf(objects: &[Object]) -> String {
 
 /// The twelve edges of a box, as pairs of corners from `cuboid_corners`.
 pub const BOX_EDGES: [(usize, usize); 12] = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)];
+
+/// The drawing's polygons as an OBJ file: one face each, named by its
+/// object, its corners in the drawing's coordinates (metres).
+pub fn obj(objects: &[Object]) -> String {
+    let mut out = String::from("# Datum: drawn polygons as faces, in the drawing's coordinates (metres)\n");
+    let mut next = 1usize;
+    for o in objects {
+        let Shape::Polygon { points } = &o.shape else {
+            continue;
+        };
+        if points.len() < 3 || !points.iter().flatten().all(|v| v.is_finite()) {
+            continue;
+        }
+        out.push_str(&format!("o {}\n", o.name.replace(['\n', '\r'], " ")));
+        for p in points {
+            out.push_str(&format!("v {:.3} {:.3} {:.3}\n", p[0], p[1], p[2]));
+        }
+        let corners: Vec<String> = (next..next + points.len()).map(|i| i.to_string()).collect();
+        out.push_str(&format!("f {}\n", corners.join(" ")));
+        next += points.len();
+    }
+    out
+}
