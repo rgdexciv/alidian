@@ -866,6 +866,9 @@ impl Session {
                     buttons.push(button("Show in colour", "Colour the points by this deviation", run("analysis.deviation_show", json!({ "result": r.id }))));
                 }
             }
+            if r.held.is_none() && !r.failed && !r.stale && matches!(r.job, Job::ChangeDetect { .. }) {
+                items.push(text("Its colours were let go (the two newest changes keep theirs, and none survive closing the project): detect it again to see them.", "dim"));
+            }
             if r.held.is_some() && !r.failed {
                 if self.color_mode() == crate::color::Mode::Change && self.change_shown().is_some_and(|(id, _)| id == r.id) {
                     items.push(text("Shown in colour: green added, red removed, grey unchanged; dark grey where the other scan did not reach.", "dim"));
@@ -874,7 +877,7 @@ impl Session {
                 }
             }
             if r.stale && r.transform.is_none() {
-                items.push(text(format!("Measured before {} moved: its figures no longer hold; measure again.", r.cloud), "warn"));
+                items.push(text(format!("Measured before {} moved: its figures no longer hold; measure again.", r.measured_on()), "warn"));
             }
             if r.transform.is_some() && !r.failed {
                 buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || r.stale || self.scene(r.scene).is_none()));

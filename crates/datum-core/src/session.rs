@@ -55,6 +55,9 @@ pub struct Scene {
     /// Asked for, not yet arrived.
     pending: HashSet<u32>,
     selected: Vec<u32>,
+    /// Given when the scene opens and again when it moves: work begun on it
+    /// before then no longer fits it (its slot may hold another file since).
+    pub(crate) stamp: u64,
 }
 
 /// A loaded node as the renderer needs it.
@@ -179,6 +182,8 @@ pub struct Session {
     pub(crate) survey: crate::analysis::panels::Survey,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
+    /// The last scene stamp given.
+    stamped: u64,
 }
 
 impl Default for Session {
@@ -263,6 +268,7 @@ impl Session {
             survey: crate::analysis::panels::Survey::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
+            stamped: 0,
         }
     }
 
@@ -284,7 +290,8 @@ impl Session {
         if first && !tree.nodes.is_empty() {
             self.camera.fit(Vec3::from(tree.min) + Vec3::from(shift), Vec3::from(tree.max) + Vec3::from(shift));
         }
-        self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new() });
+        self.stamped += 1;
+        self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new(), stamp: self.stamped });
         self.pick_mode();
         self.touch_all(&["scene", "look"]);
         self.analysis_cloud_opened(slot as u32);
@@ -324,6 +331,11 @@ impl Session {
 
     pub fn scene(&self, id: u32) -> Option<&Scene> {
         self.scenes.get(id as usize)?.as_ref()
+    }
+
+    /// A scene's stamp, while it is open.
+    pub(crate) fn scene_stamp(&self, id: u32) -> Option<u64> {
+        self.scene(id).map(|s| s.stamp)
     }
 
     /// Whether a scene has its parts here and none on the way (an empty
@@ -677,11 +689,14 @@ impl Session {
         };
         self.drop_parts(scene, &nodes);
         let origin = self.origin.unwrap_or(tree.origin);
+        self.stamped += 1;
+        let stamp = self.stamped;
         let Some(Some(s)) = self.scenes.get_mut(scene as usize) else {
             return Err("the cloud is no longer open.".into());
         };
         s.shift = [0, 1, 2].map(|k| (tree.origin[k] - origin[k]) as f32);
         s.tree = tree;
+        s.stamp = stamp;
         s.pending.clear();
         s.selected.clear();
         self.candidates.retain(|(sc, _)| *sc != scene);

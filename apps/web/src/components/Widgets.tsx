@@ -108,8 +108,16 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "save-obj" && engine) save(new Blob([engine.drawing_obj()], { type: "model/obj" }), "datum-drawing.obj");
   else if (what === "report" && engine) {
     // Rust writes the page; it opens in a window of its own, to print or save as PDF.
-    const html = engine.report_html(new Date().toISOString().slice(0, 10), picture(1) ?? undefined);
-    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const blob = new Blob([engine.report_html(day, picture(1) ?? undefined)], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    // The window reads the page at once; a blocked window still gets the report, as a file.
+    if (window.open(url, "_blank")) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    else {
+      URL.revokeObjectURL(url);
+      save(blob, "datum-report.html");
+    }
   }
   else if (what === "save-project" && engine) save(new Blob([engine.project_json()], { type: "application/json" }), "datum-project.datum");
   else if (what === "open-project") chooseProject();

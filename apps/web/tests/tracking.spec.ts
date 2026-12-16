@@ -47,5 +47,17 @@ test("two scans show what was added and removed", async ({ page }) => {
   await expect(report).toHaveTitle("Datum report");
   await expect(report.locator("body")).toContainText("week1.las");
   await expect(report.locator("body")).toContainText("Change detection");
+  // The page's own day, not the UTC one.
+  const today = await page.evaluate(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
+  await expect(report.locator(".date")).toHaveText(today);
+  // A blocked window: the report is saved as a file instead.
+  await page.evaluate(() => {
+    window.open = () => null;
+  });
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Make the report" }).click()]);
+  expect(file.suggestedFilename()).toBe("datum-report.html");
   expect(errors).toEqual([]);
 });

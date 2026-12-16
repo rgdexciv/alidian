@@ -41,6 +41,21 @@ pub struct AnalysisResult {
     /// A change detection's two occupancies, held while the project is open to colour points.
     #[serde(skip)]
     pub held: Option<Box<ChangeHeld>>,
+    /// The other cloud a result was made from (a change detection's earlier
+    /// scan): the result no longer holds when that cloud moves.
+    #[serde(skip)]
+    pub(crate) also: Option<u32>,
+}
+
+impl AnalysisResult {
+    /// The cloud whose move leaves its figures behind: either scan of a
+    /// change detection, else its own cloud.
+    pub(crate) fn measured_on(&self) -> String {
+        match &self.job {
+            Job::ChangeDetect { earlier, later, .. } => format!("{earlier} or {later}"),
+            _ => self.cloud.clone(),
+        }
+    }
 }
 
 /// The two scans of a change detection and their occupancies.
@@ -155,7 +170,7 @@ pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, Str
                 })
                 .collect();
             let title = r.job.title();
-            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job.light(), reference: r.reference, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(super::chart::MOST_CHARTS).map(super::chart::Chart::tidy).collect(), source: r.source, held: None }
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job.light(), reference: r.reference, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(super::chart::MOST_CHARTS).map(super::chart::Chart::tidy).collect(), source: r.source, held: None, also: None }
         })
         .collect())
 }
@@ -176,11 +191,11 @@ pub(crate) enum Follow {
     /// The cloud's points near a profile's line, for its chart.
     Dots { result: u32 },
     /// Change detection, step one: the earlier scan's occupancy came back.
-    ChangeA { a: u32, b: u32, tolerance: f64 },
+    ChangeA { a: u32, b: u32, tolerance: f64, stamps: [u64; 2] },
     /// Step two: the later scan against it (its additions, and its occupancy).
-    ChangeB { a: u32, b: u32, tolerance: f64, earlier: Box<super::track::Occupancy> },
+    ChangeB { a: u32, b: u32, tolerance: f64, stamps: [u64; 2], earlier: Box<super::track::Occupancy> },
     /// Step three: the earlier scan against the later's (its removals).
-    ChangeC { a: u32, b: u32, tolerance: f64, earlier: Box<super::track::Occupancy>, later: Box<super::track::Occupancy>, added: Box<(Vec<super::inspect::FoundBox>, [u64; 4])> },
+    ChangeC { a: u32, b: u32, tolerance: f64, stamps: [u64; 2], earlier: Box<super::track::Occupancy>, later: Box<super::track::Occupancy>, added: Box<(Vec<super::inspect::FoundBox>, [u64; 4])> },
 }
 
 /// The analyses waiting, running and done.
@@ -241,7 +256,7 @@ impl Session {
         let id = self.analyses.next_result_id();
         let title = job.title();
         let points = self.scene(scene).map_or(0, |s| s.tree.total);
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts: charts.into_iter().take(super::chart::MOST_CHARTS).collect(), reference: None, source: None, held: None });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts: charts.into_iter().take(super::chart::MOST_CHARTS).collect(), reference: None, source: None, held: None, also: None });
         self.say(&message);
         self.touch_all(&["analysis", "status"]);
         id
@@ -296,7 +311,7 @@ impl Session {
         let result = match id {
             "analysis.run" => (|| {
                 let job: Job = args.get("job").cloned().map(serde_json::from_value).transpose().map_err(|_| "There is no such analysis.".to_string())?.ok_or("This needs the \"job\" to run.")?;
-                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. } | Job::Colour { .. }) {
+                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. } | Job::Colour { .. } | Job::Occupancy { .. } | Job::Compare { .. } | Job::ChangeDetect { .. }) {
                     return Err(format!("{} is run from its own tool.", job.title()));
                 }
                 let scene = self.analysis_scene(args)?;
@@ -374,6 +389,7 @@ impl Session {
                 let keep = self.analyses.shown.filter(|(r, k)| *r != removed.id && self.surface_of(*r, *k).is_ok());
                 self.surface_show(keep);
                 self.deviation_check();
+                self.change_check();
                 Ok(())
             })(),
             "analysis.show" => (|| {
@@ -470,7 +486,7 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new(), reference: None, source: None, held: None });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new(), reference: None, source: None, held: None, also: None });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
@@ -535,6 +551,12 @@ impl Session {
                                 r.stale = true;
                             }
                         }
+                        // A change detection was made from both clouds: when either moves, its figures and colours no longer hold.
+                        for r in self.analyses.results.iter_mut().filter(|r| r.also == Some(scene) || r.held.as_ref().is_some_and(|h| h.a == scene || h.b == scene)) {
+                            r.stale = true;
+                            r.held = None;
+                        }
+                        self.change_check();
                         // Control points were marked on the cloud: they move with it.
                         if let Some((Some(m), true)) = applied {
                             let m = glam::DMat4::from_cols_array(&m);
@@ -578,7 +600,7 @@ impl Session {
         }
         let id = self.analyses.next_result_id();
         let points = self.scene(scene).map_or(0, |s| s.tree.total);
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(super::chart::MOST_CHARTS).map(super::chart::Chart::tidy).collect(), reference: if failed { None } else { outcome.reference }, source: None, held: None });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(super::chart::MOST_CHARTS).map(super::chart::Chart::tidy).collect(), reference: if failed { None } else { outcome.reference }, source: None, held: None, also: None });
         // A deviation is shown as soon as it is measured.
         if matches!(spec, Job::Deviation { .. }) && !failed {
             self.deviation_show(id);
@@ -638,6 +660,10 @@ impl Session {
         for r in self.analyses.results.iter_mut().filter(|r| r.scene == NO_SCENE && r.cloud == name && (r.points == 0 || r.points == total)) {
             r.scene = scene;
         }
+        // A change detection's earlier scan is found again by name too (after a close, or from a project file): its move still leaves the figures behind.
+        for r in self.analyses.results.iter_mut().filter(|r| r.also.is_none() && !r.failed && matches!(&r.job, Job::ChangeDetect { earlier, .. } if *earlier == name)) {
+            r.also = Some(scene);
+        }
         if self.analyses.running.values().any(|(s, _)| *s == scene) {
             return;
         }
@@ -663,6 +689,10 @@ impl Session {
         for r in self.analyses.results.iter_mut() {
             if r.held.as_ref().is_some_and(|h| h.a == scene || h.b == scene) {
                 r.held = None;
+            }
+            // Its slot may hold another file next; the scan is found again by name when it opens.
+            if r.also == Some(scene) {
+                r.also = None;
             }
         }
         self.change_check();

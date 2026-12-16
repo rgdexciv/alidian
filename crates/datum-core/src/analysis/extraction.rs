@@ -49,7 +49,7 @@ fn value_name(key: &str) -> Option<(&'static str, &'static str, &'static str)> {
 
 /// The most of one label the drawing holds, and the most drawn in one run.
 const MOST_OF_A_LABEL: usize = 5000;
-const MOST_A_RUN: usize = 500;
+pub(crate) const MOST_A_RUN: usize = 500;
 
 fn number_attr(key: &str, name: &str) -> AttrSpec {
     AttrSpec { key: key.into(), name: name.into(), kind: AttrKind::Number { min: None, max: None, unit: "m".into() }, required: false, default: None, per_frame: false }

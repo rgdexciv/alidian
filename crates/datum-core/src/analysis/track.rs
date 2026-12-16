@@ -25,80 +25,101 @@ pub fn progress(cloud: &dyn Cloud, zones: &[(String, Vec<[f64; 2]>)], tolerance:
     if zones.is_empty() || zones.len() > MOST_ZONES {
         return Err(format!("Progress is measured in 1 to {MOST_ZONES} zones."));
     }
-    // Each cell: reached, and the sum and count of the scan's heights over the surface.
-    let cells = g.values.len();
-    let mut reached = vec![false; cells];
-    let mut above = vec![(0.0f64, 0u32); cells];
-    let total = cloud.count().max(1) as f64;
-    let (mut seen, mut told) = (0u64, 0.0f32);
+    // Each zone's cells (its box on the grid), and the window holding them all:
+    // only the cells under the zones are kept, not a second copy of a large surface.
+    let span = |v: f64, o: f64, n: usize| ((v - o) / g.cell).floor().clamp(0.0, n.saturating_sub(1) as f64) as usize;
     let far = [g.origin[0] + g.cols as f64 * g.cell, g.origin[1] + g.rows as f64 * g.cell];
-    cloud.each_in([g.origin[0], g.origin[1], f64::MIN], [far[0], far[1], f64::MAX], &mut |c| {
-        for (i, p) in c.world.iter().enumerate() {
-            if is_noise(c.class.get(i).copied()) {
-                continue;
+    let rings: Vec<Vec<[f64; 3]>> = zones.iter().map(|(_, polygon)| polygon.iter().filter(|p| p.iter().all(|v| v.is_finite())).map(|p| [p[0], p[1], 0.0]).collect()).collect();
+    let spans: Vec<Option<[usize; 4]>> = rings
+        .iter()
+        .map(|ring| {
+            if ring.len() < 3 {
+                return None;
             }
-            let (Some((cc, rr)), Some(design)) = (g.cell_of(p[0], p[1]), g.sample(p[0], p[1])) else {
-                continue;
-            };
-            let d = p[2] - f64::from(design);
-            let k = rr * g.cols + cc;
-            if d.abs() <= tolerance {
-                if let Some(r) = reached.get_mut(k) {
-                    *r = true;
-                }
-            }
-            if let Some(a) = above.get_mut(k) {
-                a.0 += d;
-                a.1 += 1;
-            }
-        }
-        seen += c.world.len() as u64;
-        let done = (seen as f64 / total) as f32;
-        if done - told >= 0.05 {
-            told = done;
-            report(done.min(1.0));
-        }
-        true
-    });
-    let mut rows = Vec::with_capacity(zones.len());
-    let mut words = Vec::with_capacity(zones.len());
-    for (name, polygon) in zones {
-        let ring: Vec<[f64; 3]> = polygon.iter().filter(|p| p.iter().all(|v| v.is_finite())).map(|p| [p[0], p[1], 0.0]).collect();
-        let (mut design, mut got, mut sum, mut count) = (0u64, 0u64, 0.0f64, 0u64);
-        if ring.len() >= 3 {
             let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-            for p in &ring {
+            for p in ring {
                 for k in 0..2 {
                     lo[k] = lo[k].min(p[k]);
                     hi[k] = hi[k].max(p[k]);
                 }
             }
-            // Only the cells under the zone's box, kept on the grid before they become indexes.
-            let span = |v: f64, o: f64, n: usize| ((v - o) / g.cell).floor().clamp(0.0, n.saturating_sub(1) as f64) as usize;
-            let (c0, c1) = (span(lo[0], g.origin[0], g.cols), span(hi[0], g.origin[0], g.cols));
-            let (r0, r1) = (span(lo[1], g.origin[1], g.rows), span(hi[1], g.origin[1], g.rows));
             let overlaps = hi[0] >= g.origin[0] && hi[1] >= g.origin[1] && lo[0] <= far[0] && lo[1] <= far[1];
-            if overlaps {
-                for r in r0..=r1 {
-                    for c in c0..=c1 {
-                        let [x, y] = g.centre(c, r);
-                        if g.get(c, r).is_none() || !inside(x, y, &ring) {
-                            continue;
-                        }
-                        design += 1;
-                        let k = r * g.cols + c;
-                        got += u64::from(reached.get(k).copied().unwrap_or(false));
-                        if let Some((s, n)) = above.get(k) {
-                            sum += s;
-                            count += u64::from(*n);
-                        }
+            overlaps.then(|| [span(lo[0], g.origin[0], g.cols), span(hi[0], g.origin[0], g.cols), span(lo[1], g.origin[1], g.rows), span(hi[1], g.origin[1], g.rows)])
+        })
+        .collect();
+    let window = spans.iter().flatten().fold(None, |w: Option<[usize; 4]>, s| Some(w.map_or(*s, |w| [w[0].min(s[0]), w[1].max(s[1]), w[2].min(s[2]), w[3].max(s[3])])));
+    let wide = window.map_or(0, |w| w[1] - w[0] + 1);
+    let cells = window.map_or(0, |w| wide * (w[3] - w[2] + 1));
+    let at = move |c: usize, r: usize| -> Option<usize> {
+        let w = window?;
+        ((w[0]..=w[1]).contains(&c) && (w[2]..=w[3]).contains(&r)).then(|| (r - w[2]) * wide + (c - w[0]))
+    };
+    // Each cell: reached, and the sum and count of the scan's heights over the surface.
+    let mut reached = vec![false; cells];
+    let mut above = vec![(0.0f64, 0u32); cells];
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    if let Some(w) = window {
+        let lo = [g.origin[0] + w[0] as f64 * g.cell, g.origin[1] + w[2] as f64 * g.cell, f64::MIN];
+        let hi = [g.origin[0] + (w[1] + 1) as f64 * g.cell, g.origin[1] + (w[3] + 1) as f64 * g.cell, f64::MAX];
+        cloud.each_in(lo, hi, &mut |c| {
+            for (i, p) in c.world.iter().enumerate() {
+                if is_noise(c.class.get(i).copied()) {
+                    continue;
+                }
+                let (Some((cc, rr)), Some(design)) = (g.cell_of(p[0], p[1]), g.sample(p[0], p[1])) else {
+                    continue;
+                };
+                let Some(k) = at(cc, rr) else {
+                    continue;
+                };
+                let d = p[2] - f64::from(design);
+                if d.abs() <= tolerance {
+                    if let Some(r) = reached.get_mut(k) {
+                        *r = true;
+                    }
+                }
+                if let Some(a) = above.get_mut(k) {
+                    a.0 += d;
+                    a.1 += 1;
+                }
+            }
+            seen += c.world.len() as u64;
+            let done = (seen as f64 / total) as f32;
+            if done - told >= 0.05 {
+                told = done;
+                report(done.min(1.0));
+            }
+            true
+        });
+    }
+    let mut rows = Vec::with_capacity(zones.len());
+    let mut words = Vec::with_capacity(zones.len());
+    for (((name, _), ring), zone) in zones.iter().zip(&rings).zip(&spans) {
+        let (mut design, mut got, mut sum, mut count) = (0u64, 0u64, 0.0f64, 0u64);
+        if let Some([c0, c1, r0, r1]) = *zone {
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    let [x, y] = g.centre(c, r);
+                    if g.get(c, r).is_none() || !inside(x, y, ring) {
+                        continue;
+                    }
+                    design += 1;
+                    let Some(k) = at(c, r) else {
+                        continue;
+                    };
+                    got += u64::from(reached.get(k).copied().unwrap_or(false));
+                    if let Some((s, n)) = above.get(k) {
+                        sum += s;
+                        count += u64::from(*n);
                     }
                 }
             }
         }
-        let share = if design > 0 { format!("{:.1}%", 100.0 * got as f64 / design as f64) } else { "not known".to_string() };
+        // With no point of the scan over its design, a zone was not looked at: nothing is known of it.
+        let share = if design > 0 && count > 0 { format!("{:.1}%", 100.0 * got as f64 / design as f64) } else { "not known".to_string() };
         let mean = if count > 0 { format!("{:+.3}", sum / count as f64) } else { String::new() };
-        words.push(format!("{name} {share}"));
+        words.push(if design > 0 && count == 0 { format!("{name} not known (no points of the scan there)") } else { format!("{name} {share}") });
         rows.push(vec![name.clone(), design.to_string(), got.to_string(), share, mean]);
     }
     let what = if label.is_empty() { "the design surface".to_string() } else { label.to_string() };
@@ -114,6 +135,8 @@ pub fn progress(cloud: &dyn Cloud, zones: &[(String, Vec<[f64; 2]>)], tolerance:
 pub const MOST_OCCUPANCY: usize = 2_000_000;
 const COVER_REACH: f64 = 0.2;
 const AXIS: i64 = 1 << 21;
+/// The most voxels the coverage reaches (40 voxels of the finest, 5 mm).
+const REACH_MOST: i64 = 40;
 
 /// A cloud's occupancy: the voxels of side `voxel` its points fill, and
 /// the columns of voxels (in plan) holding any of them, counted from
@@ -153,7 +176,7 @@ mod packed {
         if p.n > MOST_OCCUPANCY {
             return Err(D::Error::custom("The occupancy holds too many voxels."));
         }
-        let bytes = crate::analysis::grid::decode(&p.data, p.n * 8).map_err(D::Error::custom)?;
+        let bytes = crate::analysis::grid::decode(&p.data, p.n * 8).map_err(|_| D::Error::custom("The occupancy could not be read."))?;
         let mut keys: Vec<u64> = bytes.chunks_exact(8).map(|c| u64::from_le_bytes(<[u8; 8]>::try_from(c).unwrap_or([0; 8]))).collect();
         if !keys.windows(2).all(|w| w[0] <= w[1]) {
             keys.sort_unstable();
@@ -168,36 +191,37 @@ impl Occupancy {
         ((0..AXIS).contains(&i) && (0..AXIS).contains(&j) && (0..AXIS).contains(&k)).then(|| ((i as u64) << 42) | ((j as u64) << 21) | k as u64)
     }
 
+    /// A point's voxel. Far outside the grid it stays far outside (past any
+    /// reach), so a place west or south of the cloud never lands on its edge.
     fn index(&self, p: [f64; 3]) -> [i64; 3] {
-        [0, 1, 2].map(|a| ((p[a] - self.origin[a]) / self.voxel).floor().clamp(-2.0, AXIS as f64 + 2.0) as i64)
+        [0, 1, 2].map(|a| ((p[a] - self.origin[a]) / self.voxel).floor().clamp(-(REACH_MOST + 64) as f64, (AXIS + REACH_MOST + 64) as f64) as i64)
     }
 
-    fn cover_key(&self, p: [f64; 3], di: i64, dj: i64) -> Option<u64> {
-        let [i, j, _] = self.index(p);
-        let (ci, cj) = (i + di, j + dj);
+    fn cover_key(&self, ci: i64, cj: i64) -> Option<u64> {
         (ci >= 0 && cj >= 0 && ci < AXIS && cj < AXIS).then(|| ((ci as u64) << 32) | cj as u64)
     }
 
+    /// Whether any key from `lo` to `hi` is in a sorted list: one search.
+    fn any_between(keys: &[u64], lo: u64, hi: u64) -> bool {
+        keys.get(keys.partition_point(|k| *k < lo)).is_some_and(|k| *k <= hi)
+    }
+
     /// Whether a point lies within a voxel of where this cloud has points.
+    /// A column's three voxels lie together in the list: nine searches.
     pub fn holds(&self, p: [f64; 3]) -> bool {
         let [i, j, k] = self.index(p);
-        for di in -1..=1 {
-            for dj in -1..=1 {
-                for dk in -1..=1 {
-                    if self.key(i + di, j + dj, k + dk).is_some_and(|key| self.filled.binary_search(&key).is_ok()) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        let (k0, k1) = ((k - 1).max(0), (k + 1).min(AXIS - 1));
+        k0 <= k1 && (-1..=1).any(|di| (-1..=1).any(|dj| matches!((self.key(i + di, j + dj, k0), self.key(i + di, j + dj, k1)), (Some(lo), Some(hi)) if Self::any_between(&self.filled, lo, hi))))
     }
 
     /// Whether this cloud has points near a place in plan (within about its
     /// spacing: 20 cm, or four voxels when they are larger), at any height.
+    /// A row of columns lies together in the list: one search a row.
     pub fn covers(&self, p: [f64; 3]) -> bool {
-        let r = (COVER_REACH.max(4.0 * self.voxel) / self.voxel).ceil().clamp(1.0, 20.0) as i64;
-        (-r..=r).any(|di| (-r..=r).any(|dj| self.cover_key(p, di, dj).is_some_and(|key| self.covered.binary_search(&key).is_ok())))
+        let r = (COVER_REACH.max(4.0 * self.voxel) / self.voxel).ceil().clamp(1.0, REACH_MOST as f64) as i64;
+        let [i, j, _] = self.index(p);
+        let (j0, j1) = ((j - r).max(0), (j + r).min(AXIS - 1));
+        j0 <= j1 && (-r..=r).any(|di| matches!((self.cover_key(i + di, j0), self.cover_key(i + di, j1)), (Some(lo), Some(hi)) if Self::any_between(&self.covered, lo, hi)))
     }
 }
 
@@ -236,7 +260,7 @@ fn occupy(cloud: &dyn Cloud, voxel: f64, into: &mut Occupancy, each: &mut dyn Fn
             if let Some(key) = into.key(a, b, k) {
                 filled.insert(key);
             }
-            if let Some(key) = into.cover_key(*p, 0, 0) {
+            if let Some(key) = into.cover_key(a, b) {
                 covered.insert(key);
             }
             if filled.len() > MOST_OCCUPANCY {

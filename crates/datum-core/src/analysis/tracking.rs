@@ -5,11 +5,18 @@ use super::Job;
 use crate::session::Session;
 use serde_json::Value;
 
+/// How many change detections keep their occupancies to colour points.
+const MOST_HELD: usize = 2;
+
 impl Session {
     pub(crate) fn tracking_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
         let result = match id {
             "analysis.progress" => (|| {
-                let zones: Vec<(String, Vec<[f64; 2]>)> = self.chosen_polygons(args)?.into_iter().take(100).map(|(name, ring)| (name, ring.iter().map(|p| [p[0], p[1]]).collect())).collect();
+                let chosen = self.chosen_polygons(args)?;
+                if chosen.len() > 100 {
+                    return Err(format!("Progress is measured in up to 100 zones; {} are selected.", chosen.len()));
+                }
+                let zones: Vec<(String, Vec<[f64; 2]>)> = chosen.into_iter().map(|(name, ring)| (name, ring.iter().map(|p| [p[0], p[1]]).collect())).collect();
                 let surface = self.named_grid(args)?;
                 let label = self.grid_label(args);
                 let tolerance = args.get("tolerance").and_then(Value::as_f64).unwrap_or(0.05);
@@ -44,15 +51,15 @@ impl Session {
         if a == b {
             return Err("Change is detected between two scans: choose another.".into());
         }
-        if self.scene(a).is_none() || self.scene(b).is_none() {
+        let (Some(sa), Some(sb)) = (self.scene_stamp(a), self.scene_stamp(b)) else {
             return Err("There is no such cloud.".into());
-        }
+        };
         let tolerance = args.get("tolerance").and_then(Value::as_f64).unwrap_or(0.1);
         if !(0.01..=10.0).contains(&tolerance) {
             return Err("A change is looked for within 1 cm to 10 m.".into());
         }
         let job = self.analysis_queue(a, Job::Occupancy { voxel: tolerance * 0.5 })?;
-        self.analyses.follow.insert(job, Follow::ChangeA { a, b, tolerance });
+        self.analyses.follow.insert(job, Follow::ChangeA { a, b, tolerance, stamps: [sa, sb] });
         let names = (self.scene(a).map(|s| s.name.clone()).unwrap_or_default(), self.scene(b).map(|s| s.name.clone()).unwrap_or_default());
         self.say(&format!("Change detection, {} against {}: reading {}.", names.1, names.0, names.0));
         self.touch("analysis");
@@ -61,52 +68,51 @@ impl Session {
 
     /// The next step of a change detection, or its result.
     pub(crate) fn change_step(&mut self, step: Follow, outcome: super::Outcome, failure: Option<String>) {
-        let name = |s: &Session, id: u32| s.scene(id).map(|x| x.name.clone());
+        let (a, b, tolerance, stamps) = match &step {
+            Follow::ChangeA { a, b, tolerance, stamps } | Follow::ChangeB { a, b, tolerance, stamps, .. } | Follow::ChangeC { a, b, tolerance, stamps, .. } => (*a, *b, *tolerance, *stamps),
+            _ => return,
+        };
+        // A scan moved, or closed and its slot given to another file: what the chain holds no longer fits.
+        let name = |s: &Session, id: u32, stamp: u64| s.scene(id).filter(|x| x.stamp == stamp).map(|x| x.name.clone());
+        let (Some(a_name), Some(b_name)) = (name(self, a, stamps[0]), name(self, b, stamps[1])) else {
+            return self.change_failed(a, b, tolerance, stamps, "one of the scans was moved or closed while it ran.");
+        };
         match step {
-            Follow::ChangeA { a, b, tolerance } => {
+            Follow::ChangeA { .. } => {
                 let earlier = match (failure, outcome.occupancy) {
-                    (Some(why), _) => return self.change_failed(a, b, tolerance, &why),
-                    (None, None) => return self.change_failed(a, b, tolerance, "the earlier scan gave no occupancy."),
+                    (Some(why), _) => return self.change_failed(a, b, tolerance, stamps, &format!("reading {a_name}: {why}")),
+                    (None, None) => return self.change_failed(a, b, tolerance, stamps, "the earlier scan gave no occupancy."),
                     (None, Some(o)) => o,
-                };
-                let (Some(a_name), Some(b_name)) = (name(self, a), name(self, b)) else {
-                    return self.change_failed(a, b, tolerance, "one of the scans was closed.");
                 };
                 let job = Job::Compare { name: b_name.clone(), other_name: a_name.clone(), found: "added".into(), other: Some(earlier.clone()), own: true };
                 match self.analysis_queue(b, job) {
                     Ok(n) => {
-                        self.analyses.follow.insert(n, Follow::ChangeB { a, b, tolerance, earlier: Box::new(earlier) });
+                        self.analyses.follow.insert(n, Follow::ChangeB { a, b, tolerance, stamps, earlier: Box::new(earlier) });
                         self.say(&format!("Change detection: {b_name} against {a_name}."));
                     }
-                    Err(why) => self.change_failed(a, b, tolerance, &why),
+                    Err(why) => self.change_failed(a, b, tolerance, stamps, &why),
                 }
             }
-            Follow::ChangeB { a, b, tolerance, earlier } => {
+            Follow::ChangeB { earlier, .. } => {
                 let later = match (failure, outcome.occupancy) {
-                    (Some(why), _) => return self.change_failed(a, b, tolerance, &why),
-                    (None, None) => return self.change_failed(a, b, tolerance, "the later scan gave no occupancy."),
+                    (Some(why), _) => return self.change_failed(a, b, tolerance, stamps, &format!("reading {b_name}: {why}")),
+                    (None, None) => return self.change_failed(a, b, tolerance, stamps, "the later scan gave no occupancy."),
                     (None, Some(o)) => o,
                 };
                 let added = (outcome.boxes, outcome.change.unwrap_or_default());
-                let (Some(a_name), Some(b_name)) = (name(self, a), name(self, b)) else {
-                    return self.change_failed(a, b, tolerance, "one of the scans was closed.");
-                };
                 let job = Job::Compare { name: a_name.clone(), other_name: b_name.clone(), found: "removed".into(), other: Some(later.clone()), own: false };
                 match self.analysis_queue(a, job) {
                     Ok(n) => {
-                        self.analyses.follow.insert(n, Follow::ChangeC { a, b, tolerance, earlier, later: Box::new(later), added: Box::new(added) });
+                        self.analyses.follow.insert(n, Follow::ChangeC { a, b, tolerance, stamps, earlier, later: Box::new(later), added: Box::new(added) });
                         self.say(&format!("Change detection: {a_name} against {b_name}."));
                     }
-                    Err(why) => self.change_failed(a, b, tolerance, &why),
+                    Err(why) => self.change_failed(a, b, tolerance, stamps, &why),
                 }
             }
-            Follow::ChangeC { a, b, tolerance, earlier, later, added } => {
+            Follow::ChangeC { earlier, later, added, .. } => {
                 if let Some(why) = failure {
-                    return self.change_failed(a, b, tolerance, &why);
+                    return self.change_failed(a, b, tolerance, stamps, &format!("reading {a_name}: {why}"));
                 }
-                let (Some(a_name), Some(b_name)) = (name(self, a), name(self, b)) else {
-                    return self.change_failed(a, b, tolerance, "one of the scans was closed.");
-                };
                 let (added_boxes, [b_same, b_added, b_away, b_clusters]) = *added;
                 let [a_same, a_removed, a_away, a_clusters] = outcome.change.unwrap_or_default();
                 let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -115,19 +121,38 @@ impl Session {
                     plural(b_clusters, "cluster", "clusters"),
                     plural(a_clusters, "cluster", "clusters")
                 );
+                // Most points changed on both sides: more likely the scans' noise or spacing than the site.
+                if b_added > b_same && a_removed > a_same {
+                    message.push_str(&format!(" Most points changed in both scans: the tolerance ({tolerance} m) may be finer than the scans' noise or spacing; try a larger one."));
+                }
                 let rows = vec![
-                    vec![b_name.clone(), b_same.to_string(), format!("{b_added} added"), b_away.to_string(), b_clusters.to_string()],
-                    vec![a_name.clone(), a_same.to_string(), format!("{a_removed} removed"), a_away.to_string(), a_clusters.to_string()],
+                    vec![b_name.clone(), b_same.to_string(), b_added.to_string(), String::new(), b_away.to_string(), b_clusters.to_string()],
+                    vec![a_name.clone(), a_same.to_string(), String::new(), a_removed.to_string(), a_away.to_string(), a_clusters.to_string()],
                 ];
-                let table = super::Table { title: "Change".into(), columns: ["Scan", "Unchanged", "Changed", "Where the other has no points", "Clusters"].map(String::from).to_vec(), rows };
-                let mut boxes = added_boxes;
-                boxes.extend(outcome.boxes);
-                if let Err(why) = self.found_boxes(&boxes) {
-                    message.push_str(&format!(" Not drawn: {why}"));
+                let table = super::Table { title: "Change".into(), columns: ["Scan", "Unchanged", "Added", "Removed", "Where the other has no points", "Clusters"].map(String::from).to_vec(), rows };
+                // Both kinds share the drawing's room: half each, the rest to whichever has more.
+                let most = super::extraction::MOST_A_RUN;
+                let removed_boxes = outcome.boxes;
+                let take_added = added_boxes.len().min(most.saturating_sub(removed_boxes.len().min(most / 2)));
+                let take_removed = removed_boxes.len().min(most - take_added);
+                let boxes: Vec<_> = added_boxes.into_iter().take(take_added).chain(removed_boxes.into_iter().take(take_removed)).collect();
+                match self.found_boxes(&boxes) {
+                    Err(why) => message.push_str(&format!(" Not drawn: {why}")),
+                    Ok(drawn) if (drawn as u64) < b_clusters + a_clusters => message.push_str(&format!(" The {drawn} largest of {} clusters are drawn.", b_clusters + a_clusters)),
+                    Ok(_) => {}
                 }
                 let id = self.engine_result(b, b_name.clone(), Job::ChangeDetect { earlier: a_name, later: b_name, tolerance }, message, vec![table], Vec::new(), Vec::new());
                 if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == id) {
                     r.held = Some(Box::new(super::session::ChangeHeld { a, earlier: *earlier, b, later: *later }));
+                    r.also = Some(a);
+                }
+                // Only the newest detections keep their occupancies: each holds up to tens of megabytes.
+                let mut kept = 0;
+                for r in self.analyses.results.iter_mut().rev().filter(|r| r.held.is_some()) {
+                    kept += 1;
+                    if kept > MOST_HELD {
+                        r.held = None;
+                    }
                 }
                 self.change_show(id);
             }
@@ -136,10 +161,18 @@ impl Session {
     }
 
     /// A change detection that could not finish: a failed result, saying why.
-    fn change_failed(&mut self, a: u32, b: u32, tolerance: f64, why: &str) {
-        let name = |s: &Session, id: u32, or: &str| s.scene(id).map_or_else(|| or.to_string(), |x| x.name.clone());
-        let (a_name, b_name) = (name(self, a, "the earlier scan"), name(self, b, "the later scan"));
-        let (scene, cloud) = if self.scene(b).is_some() { (b, b_name.clone()) } else { (a, a_name.clone()) };
+    fn change_failed(&mut self, a: u32, b: u32, tolerance: f64, stamps: [u64; 2], why: &str) {
+        // A scan is named only while it is the one the chain began with.
+        let fits = |s: &Session, id: u32, stamp: u64| s.scene_stamp(id) == Some(stamp);
+        let name = |s: &Session, id: u32, stamp: u64, or: &str| s.scene(id).filter(|_| fits(s, id, stamp)).map_or_else(|| or.to_string(), |x| x.name.clone());
+        let (a_name, b_name) = (name(self, a, stamps[0], "the earlier scan"), name(self, b, stamps[1], "the later scan"));
+        let (scene, cloud) = if fits(self, b, stamps[1]) {
+            (b, b_name.clone())
+        } else if fits(self, a, stamps[0]) {
+            (a, a_name.clone())
+        } else {
+            (super::session::NO_SCENE, b_name.clone())
+        };
         let id = self.engine_result(scene, cloud, Job::ChangeDetect { earlier: a_name, later: b_name, tolerance }, format!("Change detection failed: {why}"), Vec::new(), Vec::new(), Vec::new());
         if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == id) {
             r.failed = true;
@@ -195,9 +228,12 @@ impl Session {
             node.points
                 .pos
                 .iter()
-                .map(|p| {
+                .enumerate()
+                .map(|(i, p)| {
                     let w = [0, 1, 2].map(|k| origin[k] + f64::from(p[k]));
-                    if other.holds(w) {
+                    if matches!(node.points.class.get(i), Some(7 | 18)) {
+                        AWAY
+                    } else if other.holds(w) {
                         SAME
                     } else if other.covers(w) {
                         changed
@@ -219,8 +255,10 @@ impl Session {
         use super::track::{chart_svg, escape, png_data_url};
         let mut out = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Datum report</title><style>body{font:14px/1.45 system-ui,sans-serif;color:#111;margin:32px;max-width:960px}h1{font-size:22px;margin:0}h2{font-size:17px;margin:28px 0 8px}h3{font-size:15px;margin:20px 0 4px}.date{color:#555}table{border-collapse:collapse;margin:6px 0 12px}th,td{border:1px solid #ccc;padding:3px 8px;text-align:left;font-size:13px}caption{text-align:left;font-weight:600;padding:4px 0}img{max-width:100%;border:1px solid #ccc}section{break-inside:avoid}@media print{body{margin:12mm}}</style></head><body>");
         out.push_str(&format!("<h1>Datum report</h1><p class=\"date\">{}</p>", escape(date)));
-        if let Some(p) = picture.filter(|p| png_data_url(p)) {
-            out.push_str(&format!("<img src=\"{p}\" alt=\"The view\">"));
+        match picture {
+            Some(p) if png_data_url(p) => out.push_str(&format!("<img src=\"{p}\" alt=\"The view\">")),
+            Some(_) => out.push_str("<p>The view's picture could not be included (not a PNG, or larger than 20 MB).</p>"),
+            None => {}
         }
         out.push_str("<h2>Clouds</h2><table><tr><th>Cloud</th><th>Points</th><th>East (m)</th><th>North (m)</th><th>Height (m)</th></tr>");
         for (_, s) in self.scenes() {
@@ -231,6 +269,14 @@ impl Session {
         out.push_str(&format!("<h2>Results</h2><p>{} results; the drawing holds {} objects.</p>", self.analyses.results.len(), self.drawing.objects.iter().count()));
         for r in &self.analyses.results {
             out.push_str(&format!("<section><h3>{} &mdash; {}</h3><p>{}</p>", escape(r.title), escape(&r.cloud), escape(&r.message)));
+            // The panel's warnings travel with the figures.
+            if r.failed {
+                out.push_str("<p><strong>This did not finish: it has no figures.</strong></p>");
+            } else if r.stale && r.transform.is_none() {
+                out.push_str(&format!("<p><strong>Measured before {} moved: its figures no longer hold.</strong></p>", escape(&r.measured_on())));
+            } else if r.stale {
+                out.push_str(&format!("<p><strong>Found before {} last moved: it no longer fits.</strong></p>", escape(&r.cloud)));
+            }
             for t in &r.tables {
                 out.push_str(&format!("<table><caption>{}</caption><tr>", escape(&t.title)));
                 for c in &t.columns {

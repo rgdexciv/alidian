@@ -321,6 +321,7 @@ impl Session {
             reference: None,
             source: None,
             held: None,
+            also: None,
             grids: Vec::new(),
             charts: Vec::new(),
         });
