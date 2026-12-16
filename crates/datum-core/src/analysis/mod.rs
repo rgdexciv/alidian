@@ -295,6 +295,20 @@ pub enum Job {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         ground_label: String,
     },
+    /// The voxels a cloud fills, for change detection.
+    Occupancy { voxel: f64 },
+    /// A cloud against another's occupancy: what changed, as boxes of the kind `found`.
+    Compare {
+        name: String,
+        other_name: String,
+        found: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other: Option<track::Occupancy>,
+        #[serde(default)]
+        own: bool,
+    },
+    /// Two scans compared (the chain's result, made in the engine).
+    ChangeDetect { earlier: String, later: String, tolerance: f64 },
     /// The share of a design surface a scan reaches, zone by zone.
     Progress {
         zones: Vec<(String, Vec<[f64; 2]>)>,
@@ -428,6 +442,9 @@ impl Job {
             Job::Wires { .. } => "Wires",
             Job::Planes { .. } => "Planes",
             Job::Progress { .. } => "Progress",
+            Job::Occupancy { .. } => "Occupancy",
+            Job::Compare { .. } => "Comparison",
+            Job::ChangeDetect { .. } => "Change detection",
         }
     }
 
@@ -439,6 +456,7 @@ impl Job {
             Job::Clearance { name, line, reach, ground_label, wires, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None, ground_label: ground_label.clone(), wires: *wires },
             Job::Encroachment { name, polygon, above, ground_label, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
             Job::Inventory { name, polygon, above, ground_label, .. } => Job::Inventory { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
+            Job::Compare { name, other_name, found, own, .. } => Job::Compare { name: name.clone(), other_name: other_name.clone(), found: found.clone(), other: None, own: *own },
             Job::Progress { zones, tolerance, label, .. } => Job::Progress { zones: zones.clone(), tolerance: *tolerance, surface: None, label: label.clone() },
             Job::Wires { name, polygon, above, ground_label, .. } => Job::Wires { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None, ground_label: ground_label.clone() },
             other => other.clone(),
@@ -556,6 +574,12 @@ pub struct Outcome {
     /// Lines and polygons found (wires, walls), to draw.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub shapes: Vec<extract::FoundShape>,
+    /// A cloud's occupancy, for change detection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occupancy: Option<track::Occupancy>,
+    /// A comparison's points unchanged, changed, not covered, and its clusters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<[u64; 4]>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -620,7 +644,9 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Wires { name, polygon, above, ground, ground_label } => extract::wires(cloud, name, polygon, *above, ground.as_ref(), ground_label, progress),
         Job::Planes { name, polygon, least } => extract::planes(cloud, name, polygon, *least, progress),
         Job::Progress { zones, tolerance, surface, label } => track::progress(cloud, zones, *tolerance, surface.as_ref(), label, progress),
-        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } => Err("This is worked out from a grid, in the engine.".into()),
+        Job::Occupancy { voxel } => track::occupancy(cloud, *voxel, progress).map(|o| Outcome { message: format!("{} voxels filled.", o.filled.len()), occupancy: Some(o), ..Outcome::default() }),
+        Job::Compare { name, other_name, found, other, own } => track::compare(cloud, name, other_name, found, other.as_ref(), *own, progress),
+        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } | Job::ChangeDetect { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
 

@@ -15,6 +15,8 @@ fn label_of(kind: &str) -> (&'static str, &'static str, [u8; 3], bool) {
         "sign" => ("sign", "Sign", [236, 184, 46], true),
         "tree" => ("tree", "Tree", [76, 166, 86], true),
         "object" => ("object", "Object", [156, 122, 206], true),
+        "added" => ("added", "Added", [64, 186, 96], true),
+        "removed" => ("removed", "Removed", [222, 66, 58], true),
         _ => ("encroachment", "Encroachment", [214, 69, 65], false),
     }
 }

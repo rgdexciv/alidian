@@ -535,6 +535,9 @@ impl Session {
         if mode == Mode::Deviation {
             return self.deviation_shown().is_some();
         }
+        if mode == Mode::Change {
+            return self.change_shown().is_some();
+        }
         match mode.needs() {
             None => true,
             Some(attr) => self.scenes().any(|(_, s)| s.tree.attrs.contains(attr)),
@@ -590,7 +593,7 @@ impl Session {
                 let (dist, span) = (f64::from(self.camera.dist), f64::from(self.camera.span));
                 return [(dist - span).max(0.0), dist + span];
             }
-            Mode::Rgb | Mode::Class | Mode::Single | Mode::Label | Mode::Deviation => return [0.0, 1.0],
+            Mode::Rgb | Mode::Class | Mode::Single | Mode::Label | Mode::Deviation | Mode::Change => return [0.0, 1.0],
         }
         if lo.is_finite() && hi.is_finite() && hi > lo {
             [lo, hi]

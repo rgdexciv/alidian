@@ -1,5 +1,6 @@
 //! Tracking in the session: its commands.
 
+use super::session::Follow;
 use super::Job;
 use crate::session::Session;
 use serde_json::Value;
@@ -17,8 +18,194 @@ impl Session {
                 self.touch("analysis");
                 Ok(())
             })(),
+            "analysis.change_detect" => self.change_detect(args),
+            "analysis.change_show" => (|| {
+                let id = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"result\" to show.")?;
+                if !self.analyses.results.iter().any(|r| r.id == id && r.held.is_some()) {
+                    return Err("That change is not held now: detect it again to see it in colour.".into());
+                }
+                self.change_show(id);
+                Ok(())
+            })(),
             _ => return None,
         };
         Some(result)
+    }
+}
+
+impl Session {
+    /// Detect change between an earlier scan `a` and a later `b`: a chain
+    /// of A's occupancy, B against it, then A against B's.
+    pub(crate) fn change_detect(&mut self, args: &Value) -> Result<(), String> {
+        let scene = |key: &str| args.get(key).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+        let (Some(a), Some(b)) = (scene("a"), scene("b")) else {
+            return Err("Name the earlier scan \"a\" and the later \"b\".".into());
+        };
+        if a == b {
+            return Err("Change is detected between two scans: choose another.".into());
+        }
+        if self.scene(a).is_none() || self.scene(b).is_none() {
+            return Err("There is no such cloud.".into());
+        }
+        let tolerance = args.get("tolerance").and_then(Value::as_f64).unwrap_or(0.1);
+        if !(0.01..=10.0).contains(&tolerance) {
+            return Err("A change is looked for within 1 cm to 10 m.".into());
+        }
+        let job = self.analysis_queue(a, Job::Occupancy { voxel: tolerance * 0.5 })?;
+        self.analyses.follow.insert(job, Follow::ChangeA { a, b, tolerance });
+        let names = (self.scene(a).map(|s| s.name.clone()).unwrap_or_default(), self.scene(b).map(|s| s.name.clone()).unwrap_or_default());
+        self.say(&format!("Change detection, {} against {}: reading {}.", names.1, names.0, names.0));
+        self.touch("analysis");
+        Ok(())
+    }
+
+    /// The next step of a change detection, or its result.
+    pub(crate) fn change_step(&mut self, step: Follow, outcome: super::Outcome, failure: Option<String>) {
+        let name = |s: &Session, id: u32| s.scene(id).map(|x| x.name.clone());
+        match step {
+            Follow::ChangeA { a, b, tolerance } => {
+                let earlier = match (failure, outcome.occupancy) {
+                    (Some(why), _) => return self.change_failed(a, b, tolerance, &why),
+                    (None, None) => return self.change_failed(a, b, tolerance, "the earlier scan gave no occupancy."),
+                    (None, Some(o)) => o,
+                };
+                let (Some(a_name), Some(b_name)) = (name(self, a), name(self, b)) else {
+                    return self.change_failed(a, b, tolerance, "one of the scans was closed.");
+                };
+                let job = Job::Compare { name: b_name.clone(), other_name: a_name.clone(), found: "added".into(), other: Some(earlier.clone()), own: true };
+                match self.analysis_queue(b, job) {
+                    Ok(n) => {
+                        self.analyses.follow.insert(n, Follow::ChangeB { a, b, tolerance, earlier: Box::new(earlier) });
+                        self.say(&format!("Change detection: {b_name} against {a_name}."));
+                    }
+                    Err(why) => self.change_failed(a, b, tolerance, &why),
+                }
+            }
+            Follow::ChangeB { a, b, tolerance, earlier } => {
+                let later = match (failure, outcome.occupancy) {
+                    (Some(why), _) => return self.change_failed(a, b, tolerance, &why),
+                    (None, None) => return self.change_failed(a, b, tolerance, "the later scan gave no occupancy."),
+                    (None, Some(o)) => o,
+                };
+                let added = (outcome.boxes, outcome.change.unwrap_or_default());
+                let (Some(a_name), Some(b_name)) = (name(self, a), name(self, b)) else {
+                    return self.change_failed(a, b, tolerance, "one of the scans was closed.");
+                };
+                let job = Job::Compare { name: a_name.clone(), other_name: b_name.clone(), found: "removed".into(), other: Some(later.clone()), own: false };
+                match self.analysis_queue(a, job) {
+                    Ok(n) => {
+                        self.analyses.follow.insert(n, Follow::ChangeC { a, b, tolerance, earlier, later: Box::new(later), added: Box::new(added) });
+                        self.say(&format!("Change detection: {a_name} against {b_name}."));
+                    }
+                    Err(why) => self.change_failed(a, b, tolerance, &why),
+                }
+            }
+            Follow::ChangeC { a, b, tolerance, earlier, later, added } => {
+                if let Some(why) = failure {
+                    return self.change_failed(a, b, tolerance, &why);
+                }
+                let (Some(a_name), Some(b_name)) = (name(self, a), name(self, b)) else {
+                    return self.change_failed(a, b, tolerance, "one of the scans was closed.");
+                };
+                let (added_boxes, [b_same, b_added, b_away, b_clusters]) = *added;
+                let [a_same, a_removed, a_away, a_clusters] = outcome.change.unwrap_or_default();
+                let plural = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+                let mut message = format!(
+                    "{b_name} against {a_name}, within {tolerance} m: {b_added} points added in {}, {a_removed} points removed in {}; {b_same} unchanged in {b_name}, {a_same} in {a_name}; {b_away} points of {b_name} where {a_name} has no points, {a_away} of {a_name} where {b_name} has no points.",
+                    plural(b_clusters, "cluster", "clusters"),
+                    plural(a_clusters, "cluster", "clusters")
+                );
+                let rows = vec![
+                    vec![b_name.clone(), b_same.to_string(), format!("{b_added} added"), b_away.to_string(), b_clusters.to_string()],
+                    vec![a_name.clone(), a_same.to_string(), format!("{a_removed} removed"), a_away.to_string(), a_clusters.to_string()],
+                ];
+                let table = super::Table { title: "Change".into(), columns: ["Scan", "Unchanged", "Changed", "Where the other has no points", "Clusters"].map(String::from).to_vec(), rows };
+                let mut boxes = added_boxes;
+                boxes.extend(outcome.boxes);
+                if let Err(why) = self.found_boxes(&boxes) {
+                    message.push_str(&format!(" Not drawn: {why}"));
+                }
+                let id = self.engine_result(b, b_name.clone(), Job::ChangeDetect { earlier: a_name, later: b_name, tolerance }, message, vec![table], Vec::new(), Vec::new());
+                if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == id) {
+                    r.held = Some(Box::new(super::session::ChangeHeld { a, earlier: *earlier, b, later: *later }));
+                }
+                self.change_show(id);
+            }
+            _ => {}
+        }
+    }
+
+    /// A change detection that could not finish: a failed result, saying why.
+    fn change_failed(&mut self, a: u32, b: u32, tolerance: f64, why: &str) {
+        let name = |s: &Session, id: u32, or: &str| s.scene(id).map_or_else(|| or.to_string(), |x| x.name.clone());
+        let (a_name, b_name) = (name(self, a, "the earlier scan"), name(self, b, "the later scan"));
+        let (scene, cloud) = if self.scene(b).is_some() { (b, b_name.clone()) } else { (a, a_name.clone()) };
+        let id = self.engine_result(scene, cloud, Job::ChangeDetect { earlier: a_name, later: b_name, tolerance }, format!("Change detection failed: {why}"), Vec::new(), Vec::new(), Vec::new());
+        if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == id) {
+            r.failed = true;
+        }
+    }
+
+    /// Show a change detection in the Change colour mode.
+    pub(crate) fn change_show(&mut self, result: u32) {
+        self.analyses.change = Some(result);
+        self.analyses.change_rev = self.analyses.change_rev.wrapping_add(1);
+        self.set_mode(crate::color::Mode::Change);
+        self.touch_all(&["analysis", "settings"]);
+    }
+
+    /// After results or clouds go: a change no longer held is not shown, and its mode gives way.
+    pub(crate) fn change_check(&mut self) {
+        if self.analyses.change.is_some_and(|id| !self.analyses.results.iter().any(|r| r.id == id && r.held.is_some())) {
+            self.analyses.change = None;
+        }
+        self.analyses.change_rev = self.analyses.change_rev.wrapping_add(1);
+        if self.color_mode() == crate::color::Mode::Change && !self.mode_available(crate::color::Mode::Change) {
+            self.pick_mode();
+            self.touch("look");
+        }
+    }
+
+    /// The change detection shown: the chosen one, else the newest held.
+    pub(crate) fn change_shown(&self) -> Option<(u32, &super::session::ChangeHeld)> {
+        let results = &self.analyses.results;
+        let chosen = self.analyses.change.and_then(|id| results.iter().find(|r| r.id == id));
+        let r = chosen.filter(|r| r.held.is_some()).or_else(|| results.iter().rev().find(|r| r.held.is_some()))?;
+        Some((r.id, r.held.as_deref()?))
+    }
+
+    /// The colours of a part's points under the Change mode: the earlier
+    /// scan's points red where removed, the later's green where added, grey
+    /// where unchanged, darker grey where the other scan has no points.
+    pub(crate) fn change_rgba(&self, key: u32) -> Option<Vec<[u8; 4]>> {
+        const SAME: [u8; 4] = [176, 178, 184, 255];
+        const AWAY: [u8; 4] = [84, 86, 94, 255];
+        let (_, held) = self.change_shown()?;
+        let (scene, _) = crate::session::split_key(key);
+        let (other, changed) = if scene == held.a {
+            (&held.later, [222u8, 66, 58, 255])
+        } else if scene == held.b {
+            (&held.earlier, [64, 186, 96, 255])
+        } else {
+            return None;
+        };
+        let origin = self.scene(scene)?.tree.origin;
+        let node = self.node(key)?;
+        Some(
+            node.points
+                .pos
+                .iter()
+                .map(|p| {
+                    let w = [0, 1, 2].map(|k| origin[k] + f64::from(p[k]));
+                    if other.holds(w) {
+                        SAME
+                    } else if other.covers(w) {
+                        changed
+                    } else {
+                        AWAY
+                    }
+                })
+                .collect(),
+        )
     }
 }

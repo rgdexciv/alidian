@@ -8,7 +8,7 @@ use datum_core::session::Session;
 use serde_json::{json, Value};
 
 /// Ground every metre over 70 by 30 m at 0 m; poles 12.5 m tall at x = 0 and
-/// x = 60; between them, along y = each of \`ys\`, a wire hanging as a
+/// x = 60; between them, along y = each of `ys`, a wire hanging as a
 /// catenary of parameter 200 m from 12 m at the poles: its sag 2.254 m.
 fn span(ys: &[f64]) -> Built {
     let mut points: Vec<[f64; 3]> = Vec::new();

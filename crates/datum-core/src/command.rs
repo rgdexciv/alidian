@@ -214,6 +214,8 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.wires", "Find wires hanging in the selected zone", "Survey", &[], false),
     spec("analysis.planes", "Find walls, floors and roofs in the selected zone", "Survey", &[], false),
     spec("analysis.progress", "Measure progress against a design surface in the selected zones", "Survey", &[], false),
+    spec("analysis.change_detect", "Detect change between an earlier and a later scan", "Survey", &[], false),
+    spec("analysis.change_show", "Show a change detection in colour", "Survey", &[], false),
     spec("georef.add_text", "Pair the last Point mark with typed coordinates", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),

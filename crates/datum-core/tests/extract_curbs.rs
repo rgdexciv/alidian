@@ -8,7 +8,7 @@ use datum_core::octree::{self, BuildOpts};
 use datum_core::session::Session;
 use serde_json::{json, Value};
 
-/// 20 by 10 m in 10 cm cells, at heights \`z(x, y)\`.
+/// 20 by 10 m in 10 cm cells, at heights `z(x, y)`.
 fn ground(z: impl Fn(f64, f64) -> f64) -> Grid {
     let mut g = Grid::new([0.0, 0.0], [20.0, 10.0], 0.1).unwrap();
     for r in 0..g.rows {

@@ -18,10 +18,12 @@ pub enum Mode {
     Label,
     /// How far each point stands from the reference of a deviation measured.
     Deviation,
+    /// What changed between two scans: added, removed, unchanged, not covered.
+    Change,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 9] = [Mode::Rgb, Mode::Intensity, Mode::Height, Mode::Class, Mode::Return, Mode::Distance, Mode::Single, Mode::Label, Mode::Deviation];
+    pub const ALL: [Mode; 10] = [Mode::Rgb, Mode::Intensity, Mode::Height, Mode::Class, Mode::Return, Mode::Distance, Mode::Single, Mode::Label, Mode::Deviation, Mode::Change];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -34,6 +36,7 @@ impl Mode {
             Mode::Single => "single",
             Mode::Label => "label",
             Mode::Deviation => "deviation",
+            Mode::Change => "change",
         }
     }
 
@@ -48,6 +51,7 @@ impl Mode {
             Mode::Single => "One colour",
             Mode::Label => "Painted labels",
             Mode::Deviation => "Deviation",
+            Mode::Change => "Change",
         }
     }
 
@@ -62,7 +66,7 @@ impl Mode {
             Mode::Intensity => Some(Attrs::INTENSITY),
             Mode::Class => Some(Attrs::CLASS),
             Mode::Return => Some(Attrs::RETURNS),
-            Mode::Height | Mode::Distance | Mode::Single | Mode::Label | Mode::Deviation => None,
+            Mode::Height | Mode::Distance | Mode::Single | Mode::Label | Mode::Deviation | Mode::Change => None,
         }
     }
 
@@ -74,6 +78,7 @@ impl Mode {
             Mode::Class => "This cloud has no classes.",
             Mode::Return => "This cloud has no return numbers.",
             Mode::Deviation => "Measure a deviation first: Survey, Inspection.",
+            Mode::Change => "Detect change between two scans first: Survey, Tracking.",
             _ => "",
         }
     }
@@ -94,7 +99,7 @@ impl Mode {
     /// The number the point shader knows this mode by.
     pub fn shader_id(self) -> i32 {
         // Painted labels and deviations are drawn as true colour, from colours worked out per point.
-        let shown = if matches!(self, Mode::Label | Mode::Deviation) { Mode::Rgb } else { self };
+        let shown = if matches!(self, Mode::Label | Mode::Deviation | Mode::Change) { Mode::Rgb } else { self };
         Mode::ALL.iter().position(|m| *m == shown).unwrap_or(0) as i32
     }
 }

@@ -251,6 +251,7 @@ impl Session {
                 let (id, held) = self.deviation_shown().map_or((0, false), |(id, _, _, grid)| (id, grid.is_some()));
                 (u64::from(self.analyses.deviation_rev) << 40) | (u64::from(id) << 8) | (u64::from(held) << 4) | 2
             }
+            Mode::Change => (u64::from(self.analyses.change_rev) << 40) | (u64::from(self.change_shown().map_or(0, |(id, _)| id)) << 8) | 3,
             _ => 0,
         }
     }
@@ -261,6 +262,7 @@ impl Session {
         match self.color_mode() {
             Mode::Label => self.label_rgba(key, own),
             Mode::Deviation => self.deviation_rgba(key),
+            Mode::Change => self.change_rgba(key),
             _ => None,
         }
     }

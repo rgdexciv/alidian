@@ -8,7 +8,7 @@ use datum_core::octree::{self, BuildOpts};
 use datum_core::session::Session;
 use serde_json::{json, Value};
 
-/// A road 40 m long along y = 4, 8 m wide, in 5 cm cells: \`z(along, offset)\`,
+/// A road 40 m long along y = 4, 8 m wide, in 5 cm cells: `z(along, offset)`,
 /// offset positive to the right looking east.
 fn road(z: impl Fn(f64, f64) -> f64) -> Grid {
     let mut g = Grid::new([0.0, 0.0], [40.0, 8.0], 0.05).unwrap();

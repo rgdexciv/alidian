@@ -106,3 +106,234 @@ pub fn progress(cloud: &dyn Cloud, zones: &[(String, Vec<[f64; 2]>)], tolerance:
     let table = Table { title: "Progress".into(), columns: ["Zone", "Design cells", "Reached", "Share", "Scan above the design (m)"].map(String::from).to_vec(), rows };
     Ok(Outcome { message, tables: vec![table], ..Outcome::default() })
 }
+
+/// The most voxels an occupancy holds, how near (in plan) the other scan's
+/// points must be for a place to count as covered (at least 20 cm, or four
+/// voxels), and the most voxels one axis may span (keys pack three 21-bit
+/// indexes).
+pub const MOST_OCCUPANCY: usize = 2_000_000;
+const COVER_REACH: f64 = 0.2;
+const AXIS: i64 = 1 << 21;
+
+/// A cloud's occupancy: the voxels of side `voxel` its points fill, and
+/// the columns of voxels (in plan) holding any of them, counted from
+/// `origin`; both sorted.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Occupancy {
+    pub origin: [f64; 3],
+    pub voxel: f64,
+    #[serde(with = "packed")]
+    pub filled: Vec<u64>,
+    #[serde(with = "packed")]
+    pub covered: Vec<u64>,
+}
+
+/// Keys travel as base64 of little-endian u64s, with their count.
+mod packed {
+    use super::MOST_OCCUPANCY;
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Packed {
+        n: usize,
+        data: String,
+    }
+
+    pub fn serialize<S: Serializer>(keys: &[u64], s: S) -> Result<S::Ok, S::Error> {
+        let mut bytes = Vec::with_capacity(keys.len() * 8);
+        for k in keys {
+            bytes.extend_from_slice(&k.to_le_bytes());
+        }
+        Packed { n: keys.len(), data: crate::analysis::grid::encode(&bytes) }.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
+        let p = Packed::deserialize(d)?;
+        if p.n > MOST_OCCUPANCY {
+            return Err(D::Error::custom("The occupancy holds too many voxels."));
+        }
+        let bytes = crate::analysis::grid::decode(&p.data, p.n * 8).map_err(D::Error::custom)?;
+        let mut keys: Vec<u64> = bytes.chunks_exact(8).map(|c| u64::from_le_bytes(<[u8; 8]>::try_from(c).unwrap_or([0; 8]))).collect();
+        if !keys.windows(2).all(|w| w[0] <= w[1]) {
+            keys.sort_unstable();
+        }
+        Ok(keys)
+    }
+}
+
+impl Occupancy {
+    /// A voxel's key, when it lies within reach of the origin.
+    fn key(&self, i: i64, j: i64, k: i64) -> Option<u64> {
+        ((0..AXIS).contains(&i) && (0..AXIS).contains(&j) && (0..AXIS).contains(&k)).then(|| ((i as u64) << 42) | ((j as u64) << 21) | k as u64)
+    }
+
+    fn index(&self, p: [f64; 3]) -> [i64; 3] {
+        [0, 1, 2].map(|a| ((p[a] - self.origin[a]) / self.voxel).floor().clamp(-2.0, AXIS as f64 + 2.0) as i64)
+    }
+
+    fn cover_key(&self, p: [f64; 3], di: i64, dj: i64) -> Option<u64> {
+        let [i, j, _] = self.index(p);
+        let (ci, cj) = (i + di, j + dj);
+        (ci >= 0 && cj >= 0 && ci < AXIS && cj < AXIS).then(|| ((ci as u64) << 32) | cj as u64)
+    }
+
+    /// Whether a point lies within a voxel of where this cloud has points.
+    pub fn holds(&self, p: [f64; 3]) -> bool {
+        let [i, j, k] = self.index(p);
+        for di in -1..=1 {
+            for dj in -1..=1 {
+                for dk in -1..=1 {
+                    if self.key(i + di, j + dj, k + dk).is_some_and(|key| self.filled.binary_search(&key).is_ok()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether this cloud has points near a place in plan (within about its
+    /// spacing: 20 cm, or four voxels when they are larger), at any height.
+    pub fn covers(&self, p: [f64; 3]) -> bool {
+        let r = (COVER_REACH.max(4.0 * self.voxel) / self.voxel).ceil().clamp(1.0, 20.0) as i64;
+        (-r..=r).any(|di| (-r..=r).any(|dj| self.cover_key(p, di, dj).is_some_and(|key| self.covered.binary_search(&key).is_ok())))
+    }
+}
+
+/// A cloud's occupancy at a voxel's size (noise left out).
+pub fn occupancy(cloud: &dyn Cloud, voxel: f64, report: &mut dyn FnMut(f32)) -> Result<Occupancy, String> {
+    let mut found = Occupancy::default();
+    let (filled, covered) = occupy(cloud, voxel, &mut found, &mut |_| {}, report)?;
+    found.filled = filled;
+    found.covered = covered;
+    Ok(found)
+}
+
+/// Fill an occupancy's origin and voxel from the cloud's box, and gather its
+/// keys, handing each point to `each` as it goes.
+fn occupy(cloud: &dyn Cloud, voxel: f64, into: &mut Occupancy, each: &mut dyn FnMut([f64; 3]), report: &mut dyn FnMut(f32)) -> Result<(Vec<u64>, Vec<u64>), String> {
+    if !(0.005..=5.0).contains(&voxel) {
+        return Err("A change is looked for within 1 cm to 10 m.".into());
+    }
+    let (lo, hi) = cloud.bounds().ok_or("The cloud has no points.")?;
+    let origin = [0, 1, 2].map(|a| lo[a] - 2.0 * voxel);
+    if (0..3).any(|a| (hi[a] - origin[a]) / voxel >= (AXIS - 4) as f64) {
+        return Err(format!("The scan spans too far for a {voxel} m voxel: use a larger tolerance, or clip the scans."));
+    }
+    *into = Occupancy { origin, voxel, filled: Vec::new(), covered: Vec::new() };
+    let (mut filled, mut covered) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let mut too_many = false;
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    cloud.each(&mut |c| {
+        for (i, p) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) {
+                continue;
+            }
+            each(*p);
+            let [a, b, k] = into.index(*p);
+            if let Some(key) = into.key(a, b, k) {
+                filled.insert(key);
+            }
+            if let Some(key) = into.cover_key(*p, 0, 0) {
+                covered.insert(key);
+            }
+            if filled.len() > MOST_OCCUPANCY {
+                too_many = true;
+                return false;
+            }
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            report(done.min(1.0));
+        }
+        true
+    });
+    if too_many {
+        return Err(format!("The scan fills more than {MOST_OCCUPANCY} voxels of {voxel} m: use a larger tolerance, or clip the scans."));
+    }
+    let (mut filled, mut covered): (Vec<u64>, Vec<u64>) = (filled.into_iter().collect(), covered.into_iter().collect());
+    filled.sort_unstable();
+    covered.sort_unstable();
+    Ok((filled, covered))
+}
+
+/// One scan against another's occupancy: each point unchanged (within a
+/// voxel of the other's points), changed (the other covers the place but has
+/// nothing there), or not covered; changed points gathered into clusters
+/// (boxes of `kind`); with this scan's own occupancy when asked for.
+#[allow(clippy::too_many_arguments)]
+pub fn compare(cloud: &dyn Cloud, name: &str, other_name: &str, kind: &str, other: Option<&Occupancy>, own: bool, report: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    use super::extract::{clusters, measure, Voxel, Voxels, LEAST_CLUSTER, MOST_BOXES, MOST_VOXELS, VOXEL};
+    let other = other.ok_or("The other scan's occupancy did not come along: run change detection again.")?;
+    if !(other.voxel.is_finite() && other.voxel > 0.0) || !other.origin.iter().all(|v| v.is_finite()) {
+        return Err("The other scan's occupancy is damaged.".into());
+    }
+    let (mut unchanged, mut changed, mut uncovered) = (0u64, 0u64, 0u64);
+    let mut voxels: Voxels = Voxels::new();
+    let mut too_many = false;
+    let mut look = |p: [f64; 3]| {
+        if other.holds(p) {
+            unchanged += 1;
+        } else if other.covers(p) {
+            changed += 1;
+            let key = ((p[0] / VOXEL).floor() as i64, (p[1] / VOXEL).floor() as i64, (p[2] / VOXEL).floor() as i64);
+            if voxels.len() >= MOST_VOXELS && !voxels.contains_key(&key) {
+                too_many = true;
+                return;
+            }
+            let v = voxels.entry(key).or_insert(Voxel { count: 0, lo: p, hi: p, low: p[2], high: p[2] });
+            v.count += 1;
+            for a in 0..3 {
+                v.lo[a] = v.lo[a].min(p[a]);
+                v.hi[a] = v.hi[a].max(p[a]);
+            }
+        } else {
+            uncovered += 1;
+        }
+    };
+    let mut mine = Occupancy::default();
+    if own {
+        let (filled, covered) = occupy(cloud, other.voxel, &mut mine, &mut look, report)?;
+        mine.filled = filled;
+        mine.covered = covered;
+    } else {
+        let total = cloud.count().max(1) as f64;
+        let (mut seen, mut told) = (0u64, 0.0f32);
+        cloud.each(&mut |c| {
+            for (i, p) in c.world.iter().enumerate() {
+                if !is_noise(c.class.get(i).copied()) {
+                    look(*p);
+                }
+            }
+            seen += c.world.len() as u64;
+            let done = (seen as f64 / total) as f32;
+            if done - told >= 0.05 {
+                told = done;
+                report(done.min(1.0));
+            }
+            true
+        });
+    }
+    if too_many {
+        return Err(format!("More than {MOST_VOXELS} half-metre voxels of {name} changed: is the tolerance below the scans' noise? Try a larger one."));
+    }
+    let mut boxes = Vec::new();
+    for members in clusters(&voxels) {
+        let Some((points, lo, hi, _, width)) = measure(&voxels, &members, |_| true) else {
+            continue;
+        };
+        if points >= LEAST_CLUSTER {
+            let size = [0, 1, 2].map(|a| (hi[a] - lo[a]).max(0.1));
+            boxes.push(super::inspect::FoundBox { center: [0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5), size, height: size[2], points, kind: kind.into(), width });
+        }
+    }
+    boxes.sort_by(|a, b| b.points.cmp(&a.points).then(a.center[0].total_cmp(&b.center[0])));
+    let clusters_found = boxes.len();
+    boxes.truncate(MOST_BOXES);
+    let message = format!("{name} against {other_name}: {changed} points {kind} in {clusters_found} clusters, {unchanged} unchanged, {uncovered} where {other_name} has no points.");
+    Ok(Outcome { message, boxes, change: Some([unchanged, changed, uncovered, clusters_found as u64]), occupancy: own.then_some(mine), ..Outcome::default() })
+}
