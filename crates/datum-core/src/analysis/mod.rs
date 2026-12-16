@@ -260,6 +260,8 @@ pub enum Job {
     Slope,
     Drainage { threshold: usize },
     Flood { level: f64 },
+    /// Two surfaces read at every Point mark: settlement and heave.
+    Change,
     /// Each point's signed distance to a reference, with figures and a histogram.
     Deviation {
         against: inspect::Reference,
@@ -347,6 +349,7 @@ impl Job {
             Job::Drainage { .. } => "Drainage",
             Job::Flood { .. } => "Flood",
             Job::Deviation { .. } => "Deviation",
+            Job::Change => "Change at marks",
         }
     }
 
@@ -519,7 +522,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
         Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
         Job::Deviation { against, tolerance, surface } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), progress),
-        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } => Err("This is worked out from a grid, in the engine.".into()),
+        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
 

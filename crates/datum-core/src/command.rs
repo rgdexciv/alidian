@@ -202,6 +202,7 @@ static COMMANDS: &[Spec] = &[
     spec("survey.second", "Choose the second surface to compare with", "Survey", &[], false),
     spec("analysis.deviation", "Measure each point's deviation from a reference", "Survey", &[], false),
     spec("analysis.deviation_show", "Show a deviation in colour", "Survey", &[], false),
+    spec("analysis.change", "Compare two surfaces at the Point marks", "Survey", &[], false),
     spec("georef.add_text", "Pair the last Point mark with typed coordinates", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),

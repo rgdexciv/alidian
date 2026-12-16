@@ -45,7 +45,7 @@ impl Session {
     }
 
     /// The cloud a result's grid came from: its place in the list and its name.
-    fn grid_source(&self, args: &Value) -> (u32, String) {
+    pub(crate) fn grid_source(&self, args: &Value) -> (u32, String) {
         let id = args.get("result").and_then(Value::as_u64).unwrap_or(0);
         self.analyses.results.iter().find(|r| u64::from(r.id) == id).map_or((super::session::NO_SCENE, String::new()), |r| (r.scene, r.cloud.clone()))
     }

@@ -19,6 +19,7 @@ impl Session {
     pub(crate) fn inspection_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
         match id {
             "analysis.deviation" => Some(self.deviation_command(args)),
+            "analysis.change" => Some(self.change_command(args)),
             "analysis.deviation_show" => Some((|| {
                 let id = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"result\" to show.")?;
                 let r = self.analyses.results.iter().find(|r| r.id == id).ok_or("There is no such result.")?;
@@ -60,6 +61,54 @@ impl Session {
         };
         let scene = self.analysis_scene(args)?;
         self.analysis_queue(scene, Job::Deviation { against, tolerance, surface })?;
+        self.touch("analysis");
+        Ok(())
+    }
+
+    /// Settlement and heave: an earlier surface `a` and a later `b` read at
+    /// every Point mark. A mark off either surface is said, not taken as zero.
+    fn change_command(&mut self, args: &Value) -> Result<(), String> {
+        let then_args = args.get("a").ok_or("This needs the earlier surface, \"a\".")?;
+        let now_args = args.get("b").ok_or("This needs the later surface, \"b\".")?;
+        let (then, now) = (self.named_grid(then_args)?, self.named_grid(now_args)?);
+        let marks: Vec<(String, [f64; 3])> = self.measures.iter().filter(|m| m.kind == crate::measure::Kind::Point).filter_map(|m| m.points.first().map(|p| (m.name.clone(), *p))).collect();
+        if marks.is_empty() {
+            return Err("Mark the places to compare with the Point tool first.".into());
+        }
+        let name = |args: &Value| args.get("result").and_then(Value::as_u64).map_or_else(String::new, |id| format!("result {id}"));
+        let mut rows = Vec::with_capacity(marks.len());
+        let (mut off, mut settled, mut heaved): (usize, Option<(f64, &str)>, Option<(f64, &str)>) = (0, None, None);
+        for (mark, p) in &marks {
+            let (a, b) = (then.sample(p[0], p[1]).map(f64::from), now.sample(p[0], p[1]).map(f64::from));
+            let height = |v: Option<f64>| v.map_or_else(String::new, |v| format!("{v:.3}"));
+            let change = match (a, b) {
+                (Some(a), Some(b)) => {
+                    let d = b - a;
+                    if d < 0.0 && settled.is_none_or(|(most, _)| d < most) {
+                        settled = Some((d, mark));
+                    }
+                    if d > 0.0 && heaved.is_none_or(|(most, _)| d > most) {
+                        heaved = Some((d, mark));
+                    }
+                    format!("{d:+.3}")
+                }
+                _ => {
+                    off += 1;
+                    "off a surface".into()
+                }
+            };
+            rows.push(vec![mark.clone(), format!("{:.3}", p[0]), format!("{:.3}", p[1]), height(a), height(b), change]);
+        }
+        let settlement = settled.map_or_else(|| "no settlement".to_string(), |(d, m)| format!("largest settlement {:.3} m at {m}", -d));
+        let heave = heaved.map_or_else(|| "no heave".to_string(), |(d, m)| format!("largest heave {d:.3} m at {m}"));
+        let mut message = format!("Change at {} marks from {} to {}: {settlement}, {heave}", marks.len(), name(then_args), name(now_args));
+        if off > 0 {
+            message.push_str(&format!("; {off} mark{} off a surface", if off == 1 { "" } else { "s" }));
+        }
+        message.push('.');
+        let table = super::Table { title: "Change at marks".into(), columns: ["Mark", "X", "Y", "Then (m)", "Now (m)", "Change (m)"].map(String::from).to_vec(), rows };
+        let (scene, cloud) = self.grid_source(now_args);
+        self.engine_result(scene, cloud, Job::Change, message, vec![table], Vec::new(), Vec::new());
         self.touch("analysis");
         Ok(())
     }
