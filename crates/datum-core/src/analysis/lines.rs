@@ -10,6 +10,21 @@ use crate::draw::{Object, ObjectId, Shape};
 use crate::session::Session;
 use serde_json::{json, Value};
 
+/// Whether a grid holds heights (a DTM or a DSM): the surfaces the survey
+/// tools measure. Slope, aspect, flow, depth and cut-and-fill grids do not.
+pub(crate) fn is_height(name: &str) -> bool {
+    matches!(name, "DTM" | "DSM")
+}
+
+/// The unit a grid's cells are in.
+pub(crate) fn unit_of(name: &str) -> &'static str {
+    match name {
+        "Slope" | "Aspect" => "°",
+        "Flow" => "cells",
+        _ => "m",
+    }
+}
+
 /// Lines made from grids (contours, slope breaks, streams) the drawing holds at most, and their points.
 const MOST_GRID_LINES: usize = 10_000;
 const MOST_GRID_POINTS: usize = 500_000;
@@ -57,7 +72,17 @@ impl Session {
         let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
         let r = self.analyses.results.iter().find(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
         let g = r.grids.get(k).ok_or("That result has no such grid.")?;
+        if !is_height(&g.name) {
+            return Err(format!("{} is not a surface of heights: choose a DTM or DSM.", g.name));
+        }
         g.grid.clone().ok_or_else(|| format!("{} is made again when {} opens; it can be used then.", g.name, r.cloud))
+    }
+
+    /// A result's grid in words: "DTM of site.las (result 3)".
+    pub(crate) fn grid_label(&self, args: &Value) -> String {
+        let id = args.get("result").and_then(Value::as_u64).unwrap_or(0);
+        let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
+        self.analyses.results.iter().find(|r| u64::from(r.id) == id).and_then(|r| r.grids.get(k).map(|g| format!("{} of {} (result {})", g.name, r.cloud, r.id))).unwrap_or_else(|| "a grid".into())
     }
 
     /// Make lines as drawn objects, in one step named `step`. Lines made

@@ -18,15 +18,24 @@ pub struct Mesh {
 
 /// The mesh of a grid, at most `most_side` vertices along either side.
 pub fn mesh(grid: &Grid, ramp: &[[u8; 4]; 256], most_side: usize) -> Mesh {
+    mesh_over(grid, None, ramp, most_side)
+}
+
+/// The mesh of a surface of heights, coloured by its heights or, given
+/// `colour` (a grid of the same size: slope, flow, depth), by that grid's
+/// values: grey where those are unknown.
+pub fn mesh_over(grid: &Grid, colour: Option<&Grid>, ramp: &[[u8; 4]; 256], most_side: usize) -> Mesh {
+    let colour = colour.filter(|c| c.cols == grid.cols && c.rows == grid.rows);
     let most_side = most_side.clamp(2, 2048);
     let block = grid.cols.max(grid.rows).div_ceil(most_side).max(1);
     let (vc, vr) = (grid.cols.div_ceil(block), grid.rows.div_ceil(block));
     // Each block's mean height and the middle of the cells it holds.
     let mut heights = vec![f32::NAN; vc * vr];
+    let mut tints = vec![f32::NAN; if colour.is_some() { vc * vr } else { 0 }];
     let mut places = vec![[0.0f64; 2]; vc * vr];
     for br in 0..vr {
         for bc in 0..vc {
-            let (mut sum, mut n) = (0.0f64, 0u32);
+            let (mut sum, mut n, mut tint, mut tinted) = (0.0f64, 0u32, 0.0f64, 0u32);
             let (c0, r0) = (bc * block, br * block);
             let (c1, r1) = ((c0 + block).min(grid.cols), (r0 + block).min(grid.rows));
             for r in r0..r1 {
@@ -35,9 +44,16 @@ pub fn mesh(grid: &Grid, ramp: &[[u8; 4]; 256], most_side: usize) -> Mesh {
                         sum += f64::from(v);
                         n += 1;
                     }
+                    if let Some(v) = colour.and_then(|g| g.get(c, r)) {
+                        tint += f64::from(v);
+                        tinted += 1;
+                    }
                 }
             }
             let k = br * vc + bc;
+            if let Some(t) = tints.get_mut(k).filter(|_| tinted > 0) {
+                *t = (tint / f64::from(tinted)) as f32;
+            }
             let a = grid.centre(c0, r0);
             let b = grid.centre(c1.saturating_sub(1), r1.saturating_sub(1));
             if let (Some(h), Some(p)) = (heights.get_mut(k), places.get_mut(k)) {
@@ -53,7 +69,9 @@ pub fn mesh(grid: &Grid, ramp: &[[u8; 4]; 256], most_side: usize) -> Mesh {
         return Mesh::default();
     }
     let base = [grid.origin[0], grid.origin[1], f64::from(stats.0)];
-    let span = (stats.1 - stats.0).max(1e-6);
+    // The colours are spread over the colouring grid's values, or the heights.
+    let range = if colour.is_some() { tints.iter().filter(|t| !t.is_nan()).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), t| (lo.min(*t), hi.max(*t))) } else { stats };
+    let span = (range.1 - range.0).max(1e-6);
     let h = |c: usize, r: usize| heights.get(r * vc + c).copied().filter(|v| !v.is_nan());
     let step = block as f64 * grid.cell;
     let light = DVec3::new(-1.0, 1.0, 2.0).normalize();
@@ -83,8 +101,13 @@ pub fn mesh(grid: &Grid, ramp: &[[u8; 4]; 256], most_side: usize) -> Mesh {
             };
             let normal = DVec3::new(-dzdx, -dzdy, 1.0).normalize();
             let shade = 0.55 + 0.45 * normal.dot(light).max(0.0);
-            let t = ((z - stats.0) / span).clamp(0.0, 1.0);
-            let [cr, cg, cb, _] = ramp.get((t * 255.0).round() as usize).copied().unwrap_or([200, 200, 200, 255]);
+            let value = if colour.is_some() { tints.get(r * vc + c).copied().unwrap_or(f32::NAN) } else { z };
+            let [cr, cg, cb, _] = if value.is_nan() {
+                [150, 152, 156, 255]
+            } else {
+                let t = ((value - range.0) / span).clamp(0.0, 1.0);
+                ramp.get((t * 255.0).round() as usize).copied().unwrap_or([200, 200, 200, 255])
+            };
             let lit = |v: u8| (f64::from(v) * shade).round().clamp(0.0, 255.0) as u8;
             let place = places.get(r * vc + c).copied().unwrap_or([0.0; 2]);
             if let Some(s) = slot.get_mut(r * vc + c) {

@@ -317,7 +317,7 @@ pub fn deviation(cloud: &dyn Cloud, against: &Reference, tolerance: f64, surface
         line.push([from, *points as f64]);
         line.push([from + width, *points as f64]);
     }
-    let chart = Chart { title: "Deviations".into(), x: "Deviation (m)".into(), y: "Points".into(), line, breaks: Vec::new(), dots: Vec::new() };
+    let chart = Chart { title: "Deviations".into(), x: "Deviation".into(), y: "Points".into(), line, breaks: Vec::new(), dots: Vec::new() };
     Ok(Outcome { message, tables: vec![table], charts: vec![chart], reference: Some(reference), ..Outcome::default() })
 }
 

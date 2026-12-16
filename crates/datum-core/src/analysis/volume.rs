@@ -24,6 +24,8 @@ pub struct Volume {
     pub fill_area: f64,
     pub area: f64,
     pub unknown_area: f64,
+    /// The polygon's area beyond the grid's edges: not measured.
+    pub off_area: f64,
 }
 
 /// Whether a place lies inside a polygon (crossings of a ray to the east).
@@ -54,8 +56,11 @@ pub fn volume(grid: &Grid, polygon: &[[f64; 3]], against: Against) -> Result<Vol
     }
     let cell = grid.cell;
     let a = cell * cell;
-    let col = |x: f64| ((x - grid.origin[0]) / cell - 0.5).floor().max(0.0) as usize;
-    let row = |y: f64| ((y - grid.origin[1]) / cell - 0.5).floor().max(0.0) as usize;
+    // Columns and rows are kept on the grid in f64 before they become
+    // indexes, so a far corner can neither wrap nor overflow them.
+    let (last_col, last_row) = (grid.cols.saturating_sub(1) as f64, grid.rows.saturating_sub(1) as f64);
+    let col = |x: f64| ((x - grid.origin[0]) / cell - 0.5).floor().clamp(0.0, last_col) as usize;
+    let row = |y: f64| ((y - grid.origin[1]) / cell - 0.5).floor().clamp(0.0, last_row) as usize;
     let (c0, c1) = (col(lo[0]), (col(hi[0]) + 1).min(grid.cols.saturating_sub(1)));
     let (r0, r1) = (row(lo[1]), (row(hi[1]) + 1).min(grid.rows.saturating_sub(1)));
     let mut v = Volume::default();
@@ -93,7 +98,48 @@ pub fn volume(grid: &Grid, polygon: &[[f64; 3]], against: Against) -> Result<Vol
         return Err("The polygon holds no cell of the grid: draw it over the ground, or use a finer DTM.".into());
     }
     v.net = v.cut - v.fill;
+    // The part of the polygon beyond the grid's edges is not measured: say how much.
+    let ring: Vec<[f64; 2]> = polygon.iter().map(|p| [p[0], p[1]]).collect();
+    let (x0, y0) = (grid.origin[0], grid.origin[1]);
+    let (x1, y1) = (x0 + grid.cols as f64 * cell, y0 + grid.rows as f64 * cell);
+    let on = [
+        &(|p: [f64; 2]| p[0] - x0) as &dyn Fn([f64; 2]) -> f64,
+        &|p: [f64; 2]| x1 - p[0],
+        &|p: [f64; 2]| p[1] - y0,
+        &|p: [f64; 2]| y1 - p[1],
+    ]
+    .into_iter()
+    .fold(ring.clone(), |kept, side| clip(&kept, side));
+    let whole = area_of(&ring);
+    let off = whole - area_of(&on);
+    v.off_area = if off > 1e-9 * whole.max(1.0) { off } else { 0.0 };
     Ok(v)
+}
+
+/// The area of a polygon in plan (the shoelace formula, taken from its first corner).
+fn area_of(ring: &[[f64; 2]]) -> f64 {
+    let Some(first) = ring.first() else {
+        return 0.0;
+    };
+    let twice: f64 = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| (a[0] - first[0]) * (b[1] - first[1]) - (b[0] - first[0]) * (a[1] - first[1])).sum();
+    (twice * 0.5).abs()
+}
+
+/// The part of a polygon on the side where `side` is not negative (one
+/// pass of Sutherland and Hodgman's clipping).
+fn clip(ring: &[[f64; 2]], side: &dyn Fn([f64; 2]) -> f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::with_capacity(ring.len() + 4);
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let (da, db) = (side(*a), side(*b));
+        if da >= 0.0 {
+            out.push(*a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+    out
 }
 
 /// A stockpile: the volume above the plane that best fits the grid's

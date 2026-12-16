@@ -39,11 +39,13 @@ pub struct Survey {
     pub threshold: f64,
     pub flood: f64,
     pub flood_from_mark: bool,
+    /// The volume is measured against the second surface, not a level.
+    pub volume_surface: bool,
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false }
     }
 }
 
@@ -145,6 +147,10 @@ impl Session {
                 }
                 if key == "flood.from_mark" {
                     self.survey.flood_from_mark = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.flood_from_mark);
+                    return Ok(());
+                }
+                if key == "volume.surface" {
+                    self.survey.volume_surface = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.volume_surface);
                     return Ok(());
                 }
                 let (lo, hi) = setting(key).ok_or("There is no such setting.")?;
@@ -322,13 +328,13 @@ impl Session {
         out
     }
 
-    /// Grids that lines can be made from: result, place, and a name to show.
+    /// Surfaces of heights (DTMs, DSMs) the survey tools work from: result, place, and a name to show.
     fn survey_grids(&self) -> Vec<(u32, usize, String)> {
         self.analyses
             .results
             .iter()
             .rev()
-            .flat_map(|r| r.grids.iter().enumerate().filter(|(_, g)| g.grid.is_some()).map(move |(k, g)| (r.id, k, format!("{} of {} (result {})", g.name, r.cloud, r.id))))
+            .flat_map(|r| r.grids.iter().enumerate().filter(|(_, g)| g.grid.is_some() && super::lines::is_height(&g.name)).map(move |(k, g)| (r.id, k, format!("{} of {} (result {})", g.name, r.cloud, r.id))))
             .take(20)
             .collect()
     }
@@ -419,9 +425,32 @@ impl Session {
             None => sections.push(need_line()),
         }
         out.push(tool("Sections", "Cross-sections across the selected line, every so far.", sections));
-        let mut volume = vec![number("Level (m)", self.survey.level, "volume.level")];
+        let others: Vec<&(u32, usize, String)> = grids.iter().filter(|(gr, gk, _)| (*gr, *gk) != (r, k)).collect();
+        let second = self.survey.second.filter(|s| others.iter().any(|(gr, gk, _)| (*gr, *gk) == *s)).or_else(|| others.first().map(|(gr, gk, _)| (*gr, *gk)));
+        let against_surface = self.survey.volume_surface;
+        let mut volume = vec![Widget::Choice {
+            label: "Against".into(),
+            columns: 2,
+            options: vec![
+                option("A level", "Measure against a level", !against_surface, run("survey.set", json!({ "key": "volume.surface", "value": false }))),
+                option("Another surface", "Measure against the second surface (chosen under Cut/fill)", against_surface, run("survey.set", json!({ "key": "volume.surface", "value": true }))),
+            ],
+        }];
+        if !against_surface {
+            volume.push(number("Level (m)", self.survey.level, "volume.level"));
+        }
         let mut piles = Vec::new();
         match &polygons {
+            Some(list) if against_surface => {
+                match second {
+                    Some((r2, k2)) => {
+                        let label = others.iter().find(|(gr, gk, _)| (*gr, *gk) == (r2, k2)).map_or(String::new(), |(_, _, l)| l.clone());
+                        volume.push(primary("Measure volume", &format!("Measure the volume within {} polygon(s) against {label}", list.len()), run("analysis.volume", json!({ "result": r, "grid": k, "against": { "result": r2, "grid": k2 } }))));
+                    }
+                    None => volume.push(text("Needs a second surface: make another DTM or DSM.", "warn")),
+                }
+                piles.push(primary("Measure stockpiles", &format!("Measure {} stockpile(s) above their edges", list.len()), run("analysis.stockpiles", json!({ "result": r, "grid": k }))));
+            }
             Some(list) => {
                 volume.push(primary("Measure volume", &format!("Measure the volume within {} polygon(s) against the level", list.len()), run("analysis.volume", json!({ "result": r, "grid": k, "level": self.survey.level }))));
                 piles.push(primary("Measure stockpiles", &format!("Measure {} stockpile(s) above their edges", list.len()), run("analysis.stockpiles", json!({ "result": r, "grid": k }))));
@@ -433,8 +462,6 @@ impl Session {
         }
         out.push(tool("Volume", "Cut and fill within the selected polygons against a level.", volume));
         out.push(tool("Stockpiles", "Each selected polygon's pile, above a base fitted to its edge.", piles));
-        let others: Vec<&(u32, usize, String)> = grids.iter().filter(|(gr, gk, _)| (*gr, *gk) != (r, k)).collect();
-        let second = self.survey.second.filter(|s| others.iter().any(|(gr, gk, _)| (*gr, *gk) == *s)).or_else(|| others.first().map(|(gr, gk, _)| (*gr, *gk)));
         let mut cut = Vec::new();
         match second {
             None => cut.push(text("Needs a second surface: make another DTM or DSM.", "warn")),
@@ -489,7 +516,8 @@ impl Session {
                     Some(grid) => {
                         let st = g.stats;
                         let _ = grid;
-                        let span = if st.cells > 0 { format!(", {:.2} to {:.2} m", st.min, st.max) } else { ", no cell known".to_string() };
+                        let unit = super::lines::unit_of(&g.name);
+                        let span = if st.cells > 0 { format!(", {:.2} to {:.2} {unit}", st.min, st.max) } else { ", no cell known".to_string() };
                         let shown = self.analyses.shown() == Some((r.id, k));
                         let toggle = if shown { button("Hide", &format!("Hide {} in the view", g.name), run("analysis.hide", Value::Null)) } else { button("Show", &format!("Show {} in the view", g.name), run("analysis.show", json!({ "result": r.id, "grid": k }))) };
                         items.push(text(format!("{}: {size}{span}", g.name), "dim"));
@@ -498,7 +526,13 @@ impl Session {
                             // The legend: the ramp from the lowest to the highest.
                             let stops = crate::ramp::find(&self.ramp, &self.ramps).map(|r| r.stops().to_vec()).unwrap_or_default();
                             items.push(Widget::Gradient { stops });
-                            items.push(text(format!("Coloured by height: {:.2} m to {:.2} m. The ramp is chosen in the Look panel.", st.min, st.max), "dim"));
+                            let words = if super::lines::is_height(&g.name) {
+                                format!("Coloured by height: {:.2} m to {:.2} m. The ramp is chosen in the Look panel.", st.min, st.max)
+                            } else {
+                                let under = r.source.map(|(sr, sk)| self.grid_label(&json!({ "result": sr, "grid": sk }))).unwrap_or_else(|| "its DTM".into());
+                                format!("Coloured by {}: {:.2} to {:.2} {unit}, drawn on {under}. The ramp is chosen in the Look panel.", g.name, st.min, st.max)
+                            };
+                            items.push(text(words, "dim"));
                         }
                     }
                     None if self.refilling(r.id) => items.push(text(format!("{}: {size}: being made again.", g.name), "dim")),
@@ -508,7 +542,14 @@ impl Session {
             }
             for c in r.charts.iter().take(3) {
                 if c.line.len() >= 2 {
-                    items.push(Widget::Plot { label: c.title.clone(), series: c.line.clone(), marks: Vec::new(), x_label: "Along", y_label: "Height", x_unit: "m", y_unit: "m", decimals: 2, dots: c.dots.clone(), breaks: c.breaks.clone() });
+                    // Rows for its table: about sixty points along it, and its last.
+                    let n = c.line.len();
+                    let mut marks: Vec<usize> = (0..n).step_by(n.div_ceil(60).max(1)).collect();
+                    if marks.last() != Some(&(n - 1)) {
+                        marks.push(n - 1);
+                    }
+                    let unit = |label: &str| if label == "Points" { "points" } else { "m" };
+                    items.push(Widget::Plot { label: c.title.clone(), series: c.line.clone(), marks, x_label: c.x.clone(), y_label: c.y.clone(), x_unit: unit(&c.x), y_unit: unit(&c.y), decimals: 2, dots: c.dots.clone(), breaks: c.breaks.clone() });
                 }
             }
             if r.charts.len() > 3 {

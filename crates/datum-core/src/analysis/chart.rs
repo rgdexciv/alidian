@@ -94,6 +94,8 @@ pub fn profile(grid: &Grid, line: &[[f64; 3]], step: f64) -> Result<Chart, Strin
 
 /// The most sections one run may make.
 pub const MOST_SECTIONS: usize = 200;
+/// The most charts a result keeps (made, or read from a file).
+pub const MOST_CHARTS: usize = MOST_SECTIONS;
 
 /// Sections across a line every `every` metres (and at its end), each
 /// `width` wide and centred on the line, as charts of offset against height.
@@ -110,14 +112,17 @@ pub fn sections(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64, step: f6
     }
     let at = stations(&line);
     let length = at.last().copied().unwrap_or(0.0);
-    let count = (length / every).floor() as usize + 2;
-    if count > MOST_SECTIONS + 1 {
-        return Err(format!("Sections every {every} m along {length:.1} m would make {} of them: at most {MOST_SECTIONS}; use a longer distance between them.", count - 1));
+    // One every `every` from the start and one at the end, counted in f64 so
+    // a long line cannot wrap the count.
+    let full = (length / every).floor();
+    let count = full + 1.0 + if length - full * every > 1e-9 { 1.0 } else { 0.0 };
+    if !(count <= MOST_SECTIONS as f64) {
+        return Err(format!("Sections every {every} m along {length:.1} m would make {count:.0} of them: at most {MOST_SECTIONS}; use a longer distance between them."));
     }
     let mut out = Vec::new();
     let mut seg = 0;
-    let mut s = 0.0;
-    loop {
+    for k in 0..count as usize {
+        let s = (k as f64 * every).min(length);
         while seg + 2 < at.len() && at.get(seg + 1).is_some_and(|x| *x < s) {
             seg += 1;
         }
@@ -128,8 +133,9 @@ pub fn sections(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64, step: f6
         if len > 0.0 {
             let t = ((s - s0) / len).clamp(0.0, 1.0);
             let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-            // Across the line: its direction turned a quarter.
-            let (nx, ny) = (-(b[1] - a[1]) / len, (b[0] - a[0]) / len);
+            // Across the line, from its left to its right looking along it
+            // (offsets to the right positive, as sections are read).
+            let (nx, ny) = ((b[1] - a[1]) / len, -(b[0] - a[0]) / len);
             let half = width * 0.5;
             let across = [[p[0] - nx * half, p[1] - ny * half, 0.0], [p[0] + nx * half, p[1] + ny * half, 0.0]];
             if let Ok(mut chart) = profile(grid, &across, step) {
@@ -137,14 +143,10 @@ pub fn sections(grid: &Grid, line: &[[f64; 3]], every: f64, width: f64, step: f6
                     q[0] -= half;
                 }
                 chart.title = format!("Section at {s:.2} m");
-                chart.x = "Offset".into();
+                chart.x = "Offset, right +".into();
                 out.push((s, chart));
             }
         }
-        if s >= length {
-            break;
-        }
-        s = (s + every).min(length);
     }
     if out.is_empty() {
         return Err("No section crosses the grid's known cells.".into());

@@ -36,6 +36,8 @@ pub struct AnalysisResult {
     pub charts: Vec<super::chart::Chart>,
     /// What a deviation was measured from.
     pub reference: Option<super::inspect::Reference>,
+    /// The surface of heights its grids were worked out from, which they are drawn on.
+    pub source: Option<(u32, usize)>,
 }
 
 /// A result's grid: its cells, or only its size when it was too large to
@@ -117,6 +119,8 @@ struct SavedResult {
     charts: Vec<super::chart::Chart>,
     #[serde(default)]
     reference: Option<super::inspect::Reference>,
+    #[serde(default)]
+    source: Option<(u32, usize)>,
 }
 
 /// Results read from a project file, checked; their clouds are found again by name.
@@ -139,7 +143,7 @@ pub(crate) fn parse_results(v: Option<Value>) -> Result<Vec<AnalysisResult>, Str
                 })
                 .collect();
             let title = r.job.title();
-            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job.light(), reference: r.reference, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect() }
+            AnalysisResult { id: r.id, scene: NO_SCENE, cloud: r.cloud, job: r.job.light(), reference: r.reference, title, message: r.message, failed: r.failed, updated: r.updated, undo: None, tables: r.tables, transform: r.transform, applied: r.applied, stale: r.stale, points: r.points, grids, charts: r.charts.into_iter().take(super::chart::MOST_CHARTS).map(super::chart::Chart::tidy).collect(), source: r.source }
         })
         .collect())
 }
@@ -216,7 +220,7 @@ impl Session {
         let id = self.analyses.next_result_id();
         let title = job.title();
         let points = self.scene(scene).map_or(0, |s| s.tree.total);
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts, reference: None });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job, title, points, message: message.clone(), failed: false, updated: 0, undo: None, tables, transform: None, applied: false, stale: false, grids: grids.into_iter().map(KeptGrid::of).collect(), charts: charts.into_iter().take(super::chart::MOST_CHARTS).collect(), reference: None, source: None });
         self.say(&message);
         self.touch_all(&["analysis", "status"]);
         id
@@ -345,9 +349,9 @@ impl Session {
                 let id = args.get("result").and_then(Value::as_u64).ok_or("This needs the \"result\" to remove.")?;
                 let at = self.analyses.results.iter().position(|r| u64::from(r.id) == id).ok_or("There is no such result.")?;
                 let removed = self.analyses.results.remove(at);
-                if self.analyses.shown.is_some_and(|(r, _)| r == removed.id) {
-                    self.surface_show(None);
-                }
+                // The surface shown goes with its result, or with the DTM it lies on.
+                let keep = self.analyses.shown.filter(|(r, k)| *r != removed.id && self.surface_of(*r, *k).is_ok());
+                self.surface_show(keep);
                 self.deviation_check();
                 Ok(())
             })(),
@@ -360,6 +364,7 @@ impl Session {
                     return Err(format!("{} is made again when {} opens; it can be shown then.", g.name, r.cloud));
                 }
                 let shown = (r.id, k);
+                self.surface_of(shown.0, shown.1)?;
                 self.surface_show(Some(shown));
                 Ok(())
             })(),
@@ -435,7 +440,7 @@ impl Session {
                     let id = self.analyses.next_result_id();
                     let name = self.scene(moving).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
                     let message = format!("Registration failed: {why}");
-                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new(), reference: None });
+                    self.analyses.results.push(AnalysisResult { id, scene: moving, cloud: name, job: Job::Register { fixed: Vec::new(), voxel }, title: "Registration", message: message.clone(), failed: true, updated: 0, undo: None, tables: Vec::new(), transform: None, applied: false, stale: false, points: 0, grids: Vec::new(), charts: Vec::new(), reference: None, source: None });
                     self.say(&message);
                     self.touch_all(&["analysis", "status"]);
                 }
@@ -540,7 +545,7 @@ impl Session {
         }
         let id = self.analyses.next_result_id();
         let points = self.scene(scene).map_or(0, |s| s.tree.total);
-        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(64).map(super::chart::Chart::tidy).collect(), reference: if failed { None } else { outcome.reference } });
+        self.analyses.results.push(AnalysisResult { id, scene, cloud, job: spec.light(), title, points, message: message.clone(), failed, updated: outcome.updated, undo: outcome.undo, tables: outcome.tables, transform, applied: false, stale: false, grids: outcome.grids.into_iter().take(16).map(KeptGrid::of).collect(), charts: outcome.charts.into_iter().take(super::chart::MOST_CHARTS).map(super::chart::Chart::tidy).collect(), reference: if failed { None } else { outcome.reference }, source: None });
         // A deviation is shown as soon as it is measured.
         if matches!(spec, Job::Deviation { .. }) && !failed {
             self.deviation_show(id);
@@ -626,7 +631,7 @@ impl Session {
             .take(200)
             .map(|r| {
                 let grids: Vec<Value> = r.grids.iter().map(|g| json!({ "name": g.name, "cols": g.cols, "rows": g.rows, "cell": g.cell, "grid": g.grid.as_ref().filter(|x| x.values.len() <= KEEP_CELLS) })).collect();
-                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "points": r.points, "grids": grids, "charts": r.charts, "reference": r.reference })
+                json!({ "id": r.id, "cloud": r.cloud, "job": r.job, "message": r.message, "failed": r.failed, "updated": r.updated, "tables": r.tables, "transform": r.transform, "applied": r.applied, "stale": r.stale, "points": r.points, "grids": grids, "charts": r.charts, "reference": r.reference, "source": r.source })
             })
             .collect();
         json!(list)
@@ -646,6 +651,36 @@ impl Session {
             self.analysis_cloud_opened(id);
         }
         self.touch("analysis");
+    }
+
+    /// What a shown grid is drawn as: its own heights, or, for a grid that
+    /// is not heights (slope, flow, depth, cut and fill), the surface it was
+    /// worked out from, coloured by it, while that is held and of its size.
+    pub(crate) fn surface_of(&self, id: u32, k: usize) -> Result<(&Grid, Option<&Grid>), String> {
+        let results = &self.analyses.results;
+        let r = results.iter().find(|r| r.id == id).ok_or("There is no such result.")?;
+        let g = r.grids.get(k).ok_or("That result has no such grid.")?;
+        let grid = g.grid.as_ref().ok_or_else(|| format!("{} is not held now.", g.name))?;
+        if super::lines::is_height(&g.name) {
+            return Ok((grid, None));
+        }
+        let (sr, sk) = r.source.ok_or_else(|| format!("{} is drawn on the DTM it was made from, which is not known.", g.name))?;
+        let height = results
+            .iter()
+            .find(|s| s.id == sr)
+            .and_then(|s| s.grids.get(sk))
+            .and_then(|s| s.grid.as_ref())
+            .filter(|h| h.cols == grid.cols && h.rows == grid.rows)
+            .ok_or_else(|| format!("{} is drawn on the DTM it was made from, which is not held now: make it again first.", g.name))?;
+        Ok((height, Some(grid)))
+    }
+
+    /// Note the surface of heights a result's grids were worked out from (`args`: its result and grid).
+    pub(crate) fn result_source(&mut self, id: u32, args: &Value) {
+        let source = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).map(|r| (r, args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize));
+        if let Some(r) = self.analyses.results.iter_mut().find(|r| r.id == id) {
+            r.source = source;
+        }
     }
 
     fn surface_show(&mut self, shown: Option<(u32, usize)>) {
@@ -670,8 +705,8 @@ impl Session {
     /// The surface to draw, and where its base is in session coordinates.
     pub fn surface_draw(&self) -> Option<(super::surface::Mesh, [f32; 3])> {
         let (id, k) = self.analyses.shown?;
-        let grid = self.analyses.results.iter().find(|r| r.id == id)?.grids.get(k)?.grid.as_ref()?;
-        let mesh = super::surface::mesh(grid, &self.paint().ramp, 512);
+        let (height, colour) = self.surface_of(id, k).ok()?;
+        let mesh = super::surface::mesh_over(height, colour, &self.paint().ramp, 512);
         if mesh.index.is_empty() {
             return None;
         }
