@@ -628,3 +628,339 @@ pub fn flatness(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], progress: &
     let table = Table { title: "Flatness".into(), columns: vec!["Measure".into(), "Value".into()], rows };
     Ok(Outcome { message, tables: vec![table], ..Outcome::default() })
 }
+
+/// Left out of clearances: noise, and the wires, towers and their fittings themselves.
+fn is_wire_or_noise(class: Option<u8>) -> bool {
+    matches!(class, Some(7 | 13 | 14 | 15 | 16 | 18))
+}
+
+/// The farthest a clearance looks from its line, the most segment places
+/// its look-up holds, and the most vertices a line may have.
+const MOST_REACH: f64 = 100.0;
+const MOST_PLACES: f64 = 2_000_000.0;
+const MOST_LINE_POINTS: usize = 2000;
+
+/// The plan distance along a line to each of its corners.
+fn plan_stations(line: &[[f64; 3]]) -> Vec<f64> {
+    let mut at = vec![0.0];
+    for w in line.windows(2) {
+        at.push(at.last().copied().unwrap_or(0.0) + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+    at
+}
+
+/// A run of values along a line as a chart line: one point a bin where the
+/// value is known, a break across bins where it is not.
+fn binned(values: &[f64], bin: f64, length: f64) -> (Vec<[f64; 2]>, Vec<usize>) {
+    let (mut line, mut breaks, mut open) = (Vec::new(), Vec::new(), false);
+    for (k, v) in values.iter().enumerate() {
+        if v.is_finite() {
+            if !open && !line.is_empty() {
+                breaks.push(line.len());
+            }
+            line.push([((k as f64 + 0.5) * bin).min(length), *v]);
+            open = true;
+        } else {
+            open = false;
+        }
+    }
+    (line, breaks)
+}
+
+/// Clearance from a drawn line (a wire, a soffit, a gauge): the nearest of
+/// the cloud's points within \`reach\` of it in 3D (noise, wires and towers
+/// left out), where along the line that is, the least distance bin by bin
+/// along it, and with a DTM the line's height above the ground along it.
+pub fn clearance(cloud: &dyn Cloud, name: &str, line: &[[f64; 3]], reach: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    let line: Vec<[f64; 3]> = line.iter().filter(|p| p.iter().all(|v| v.is_finite())).copied().take(MOST_LINE_POINTS).collect();
+    if line.len() < 2 {
+        return Err("A clearance needs a line of two points or more.".into());
+    }
+    if !(0.05..=MOST_REACH).contains(&reach) {
+        return Err(format!("A clearance looks from 5 cm to {MOST_REACH} m from its line."));
+    }
+    if let Some(g) = ground {
+        g.check()?;
+    }
+    let at = plan_stations(&line);
+    let length = at.last().copied().unwrap_or(0.0);
+    if !(length > 0.0 && length.is_finite()) {
+        return Err("The line has no length in plan.".into());
+    }
+    let bin = (length / 2000.0).max(1.0);
+    let bins = (length / bin).ceil() as usize + 1;
+    // Segments by the plan cells their reach covers.
+    let cell = (2.0 * reach).max(length / 2000.0);
+    let mut places: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    let mut budget = MOST_PLACES;
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for (s, w) in line.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        for k in 0..3 {
+            lo[k] = lo[k].min(a[k].min(b[k]) - reach);
+            hi[k] = hi[k].max(a[k].max(b[k]) + reach);
+        }
+        let (x0, x1) = (((a[0].min(b[0]) - reach) / cell).floor(), ((a[0].max(b[0]) + reach) / cell).floor());
+        let (y0, y1) = (((a[1].min(b[1]) - reach) / cell).floor(), ((a[1].max(b[1]) + reach) / cell).floor());
+        budget -= (x1 - x0 + 1.0) * (y1 - y0 + 1.0);
+        if !(budget >= 0.0) {
+            return Err("The line is too long for a clearance at this reach: split it, or look less far.".into());
+        }
+        for cx in x0 as i64..=x1 as i64 {
+            for cy in y0 as i64..=y1 as i64 {
+                places.entry((cx, cy)).or_default().push(s);
+            }
+        }
+    }
+    let mut least = vec![f64::INFINITY; bins];
+    let (mut within, mut best): (u64, Option<(f64, f64, [f64; 3])>) = (0, None);
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    cloud.each_in(lo, hi, &mut |c| {
+        for (i, p) in c.world.iter().enumerate() {
+            if is_wire_or_noise(c.class.get(i).copied()) {
+                continue;
+            }
+            let Some(segments) = places.get(&((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64)) else {
+                continue;
+            };
+            let mut near: Option<(f64, f64)> = None;
+            for s in segments {
+                let (Some(a), Some(b), Some(s0), Some(s1)) = (line.get(*s), line.get(s + 1), at.get(*s), at.get(s + 1)) else {
+                    continue;
+                };
+                let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                let t = if len2 > 0.0 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                let gap = ((p[0] - a[0] - t * d[0]).powi(2) + (p[1] - a[1] - t * d[1]).powi(2) + (p[2] - a[2] - t * d[2]).powi(2)).sqrt();
+                if gap <= reach && near.is_none_or(|(g, _)| gap < g) {
+                    near = Some((gap, s0 + t * (s1 - s0)));
+                }
+            }
+            if let Some((gap, along)) = near {
+                within += 1;
+                if let Some(slot) = least.get_mut(((along / bin) as usize).min(bins - 1)) {
+                    *slot = slot.min(gap);
+                }
+                if best.is_none_or(|(g, _, _)| gap < g) {
+                    best = Some((gap, along, *p));
+                }
+            }
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    let (points, breaks) = binned(&least, bin, length);
+    let mut charts = vec![Chart { title: format!("{name}: clearance along it"), x: "Along".into(), y: "Clearance".into(), line: points, breaks, dots: Vec::new() }];
+    let mut rows = vec![vec!["Points within reach".to_string(), within.to_string()], vec!["Reach".to_string(), format!("{reach} m")]];
+    let mut message = match best {
+        Some((gap, along, p)) => {
+            rows.push(vec!["Nearest".into(), format!("{gap:.3} m")]);
+            rows.push(vec!["Nearest, along".into(), format!("{along:.2} m")]);
+            rows.push(vec!["Nearest point".into(), format!("{:.3}, {:.3}, {:.3}", p[0], p[1], p[2])]);
+            format!("{name}: the nearest point is {gap:.2} m away, {along:.1} m along, at ({:.2}, {:.2}, {:.2}); {within} points within {reach} m.", p[0], p[1], p[2])
+        }
+        None => format!("No point of the cloud comes within {reach} m of {name}."),
+    };
+    // Height above the ground along the line.
+    if let Some(g) = ground {
+        let mut above = vec![f64::NAN; bins];
+        let mut seg = 0;
+        for (k, slot) in above.iter_mut().enumerate() {
+            let s = ((k as f64 + 0.5) * bin).min(length);
+            while seg + 2 < at.len() && at.get(seg + 1).is_some_and(|x| *x < s) {
+                seg += 1;
+            }
+            let (Some(a), Some(b), Some(s0), Some(s1)) = (line.get(seg), line.get(seg + 1), at.get(seg), at.get(seg + 1)) else {
+                break;
+            };
+            let t = if s1 - s0 > 0.0 { ((s - s0) / (s1 - s0)).clamp(0.0, 1.0) } else { 0.0 };
+            let q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+            if let Some(z) = g.sample(q[0], q[1]) {
+                *slot = q[2] - f64::from(z);
+            }
+        }
+        let lowest = above.iter().enumerate().filter(|(_, v)| v.is_finite()).min_by(|a, b| a.1.total_cmp(b.1)).map(|(k, v)| (*v, ((k as f64 + 0.5) * bin).min(length)));
+        if let Some((h, along)) = lowest {
+            rows.push(vec!["Lowest above the ground".into(), format!("{h:.3} m")]);
+            rows.push(vec!["Lowest, along".into(), format!("{along:.2} m")]);
+            message.push_str(&format!(" The line is {h:.2} m above the ground at its lowest, {along:.1} m along."));
+        } else {
+            message.push_str(" The line does not pass over the DTM.");
+        }
+        let (points, breaks) = binned(&above, bin, length);
+        charts.push(Chart { title: format!("{name}: height above the ground"), x: "Along".into(), y: "Above ground".into(), line: points, breaks, dots: Vec::new() });
+    }
+    let table = Table { title: "Clearance".into(), columns: vec!["Measure".into(), "Value".into()], rows };
+    Ok(Outcome { message, tables: vec![table], charts, ..Outcome::default() })
+}
+
+/// What an encroachment search finds: a cluster of points standing too
+/// high, as an upright box round it, with its height above the ground.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FoundBox {
+    pub center: [f64; 3],
+    pub size: [f64; 3],
+    pub height: f64,
+    pub points: u64,
+}
+
+/// The voxels points are gathered in, the fewest points a cluster keeps,
+/// the most voxels and boxes, and the widest zone.
+const VOXEL: f64 = 0.5;
+const LEAST_CLUSTER: u64 = 5;
+const MOST_VOXELS: usize = 2_000_000;
+const MOST_BOXES: usize = 500;
+const MOST_ZONE_SIDE: f64 = 5000.0;
+
+/// What stands more than \`above\` metres over the ground inside a zone (the
+/// ground: a DTM, else the lowest point in each 2 m cell), gathered into
+/// clusters of touching half-metre voxels, each a box with its height.
+pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    if polygon.len() < 3 || polygon.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("An encroachment zone is a polygon of three corners or more.".into());
+    }
+    if !(0.0..=1000.0).contains(&above) {
+        return Err("The height is from 0 to 1000 m above the ground.".into());
+    }
+    if let Some(g) = ground {
+        g.check()?;
+    }
+    let ring: Vec<[f64; 3]> = polygon.iter().map(|p| [p[0], p[1], 0.0]).collect();
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in polygon {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if hi[0] - lo[0] > MOST_ZONE_SIDE || hi[1] - lo[1] > MOST_ZONE_SIDE {
+        return Err(format!("A zone is at most {MOST_ZONE_SIDE} m a side: draw a smaller one."));
+    }
+    let (box_lo, box_hi) = ([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX]);
+    // Without a DTM, the ground is the lowest point in each 2 m cell.
+    let local = match ground {
+        Some(_) => None,
+        None => {
+            let mut g = Grid::new(lo, hi, 2.0)?;
+            cloud.each_in(box_lo, box_hi, &mut |c| {
+                for (i, p) in c.world.iter().enumerate() {
+                    if is_noise(c.class.get(i).copied()) {
+                        continue;
+                    }
+                    if let Some((cc, rr)) = g.cell_of(p[0], p[1]) {
+                        let low = g.get(cc, rr).map_or(f32::INFINITY, |v| v);
+                        if (p[2] as f32) < low {
+                            g.set(cc, rr, p[2] as f32);
+                        }
+                    }
+                }
+                true
+            });
+            Some(g)
+        }
+    };
+    let ground_at = |x: f64, y: f64| -> Option<f64> {
+        match (ground, &local) {
+            (Some(g), _) => g.sample(x, y).map(f64::from),
+            (None, Some(g)) => g.cell_of(x, y).and_then(|(c, r)| g.get(c, r)).map(f64::from),
+            _ => None,
+        }
+    };
+    // Each voxel: its points, their box, and the most any stands above the ground.
+    let mut voxels: std::collections::HashMap<(i64, i64, i64), (u64, [f64; 3], [f64; 3], f64)> = std::collections::HashMap::new();
+    let mut too_many = false;
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    cloud.each_in(box_lo, box_hi, &mut |c| {
+        for (i, p) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) || !inside(p[0], p[1], &ring) {
+                continue;
+            }
+            let Some(h) = ground_at(p[0], p[1]).map(|z| p[2] - z) else {
+                continue;
+            };
+            if h <= above {
+                continue;
+            }
+            let key = ((p[0] / VOXEL).floor() as i64, (p[1] / VOXEL).floor() as i64, (p[2] / VOXEL).floor() as i64);
+            if voxels.len() >= MOST_VOXELS && !voxels.contains_key(&key) {
+                too_many = true;
+                return false;
+            }
+            let v = voxels.entry(key).or_insert((0, *p, *p, h));
+            v.0 += 1;
+            for k in 0..3 {
+                v.1[k] = v.1[k].min(p[k]);
+                v.2[k] = v.2[k].max(p[k]);
+            }
+            v.3 = v.3.max(h);
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    if too_many {
+        return Err(format!("More than {MOST_VOXELS} half-metre voxels stand that high in {name}: raise the height, or draw a smaller zone."));
+    }
+    // Touching voxels (26 ways) are one cluster.
+    let keys: Vec<(i64, i64, i64)> = voxels.keys().copied().collect();
+    let mut done = std::collections::HashSet::with_capacity(keys.len());
+    let mut found: Vec<FoundBox> = Vec::new();
+    for start in &keys {
+        if !done.insert(*start) {
+            continue;
+        }
+        let (mut stack, mut points, mut blo, mut bhi, mut height) = (vec![*start], 0u64, [f64::MAX; 3], [f64::MIN; 3], f64::MIN);
+        while let Some(k) = stack.pop() {
+            let Some(v) = voxels.get(&k) else {
+                continue;
+            };
+            points += v.0;
+            for a in 0..3 {
+                blo[a] = blo[a].min(v.1[a]);
+                bhi[a] = bhi[a].max(v.2[a]);
+            }
+            height = height.max(v.3);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        let next = (k.0 + dx, k.1 + dy, k.2 + dz);
+                        if voxels.contains_key(&next) && done.insert(next) {
+                            stack.push(next);
+                        }
+                    }
+                }
+            }
+        }
+        if points >= LEAST_CLUSTER {
+            let center = [0, 1, 2].map(|a| (blo[a] + bhi[a]) * 0.5);
+            let size = [0, 1, 2].map(|a| (bhi[a] - blo[a]).max(0.1));
+            found.push(FoundBox { center, size, height, points });
+        }
+    }
+    found.sort_by(|a, b| b.points.cmp(&a.points).then(a.center[0].total_cmp(&b.center[0])));
+    let kept = found.len().min(MOST_BOXES);
+    found.truncate(MOST_BOXES);
+    let how = if ground.is_some() { "the DTM" } else { "the ground" };
+    let message = match found.iter().map(|b| b.height).fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h)))) {
+        Some(tallest) => format!("{kept} encroachment{} in {name}, more than {above} m above {how}: the tallest stands {tallest:.1} m above it.", if kept == 1 { "" } else { "s" }),
+        None => format!("Nothing in {name} stands more than {above} m above {how}."),
+    };
+    let rows = found
+        .iter()
+        .enumerate()
+        .map(|(k, b)| vec![format!("{}", k + 1), b.points.to_string(), format!("{:.2}", b.height), format!("{:.2}", b.center[0]), format!("{:.2}", b.center[1]), format!("{:.2}", b.center[2]), format!("{:.1} × {:.1} × {:.1}", b.size[0], b.size[1], b.size[2])])
+        .collect();
+    let table = Table { title: "Encroachments".into(), columns: ["Encroachment", "Points", "Above ground (m)", "X", "Y", "Z", "Size (m)"].map(String::from).to_vec(), rows };
+    Ok(Outcome { message, tables: vec![table], boxes: found, ..Outcome::default() })
+}

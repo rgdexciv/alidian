@@ -27,6 +27,24 @@ impl Session {
                 self.touch("analysis");
                 Ok(())
             })()),
+            "analysis.clearance" => Some((|| {
+                let (name, line) = self.chosen_line(args)?;
+                let reach = args.get("reach").and_then(Value::as_f64).unwrap_or(5.0);
+                let ground = args.get("ground").map(|g| self.named_grid(g)).transpose()?;
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Clearance { name, line, reach, ground })?;
+                self.touch("analysis");
+                Ok(())
+            })()),
+            "analysis.encroachment" => Some((|| {
+                let (name, ring) = self.chosen_polygons(args)?.into_iter().next().ok_or("Select the zone's polygon.")?;
+                let above = args.get("above").and_then(Value::as_f64).unwrap_or(3.0);
+                let ground = args.get("ground").map(|g| self.named_grid(g)).transpose()?;
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Encroachment { name, polygon: ring.iter().map(|p| [p[0], p[1]]).collect(), above, ground })?;
+                self.touch("analysis");
+                Ok(())
+            })()),
             "analysis.verticality" => Some((|| {
                 let (name, center, size, yaw) = self.chosen_box(args)?;
                 let scene = self.analysis_scene(args)?;
@@ -142,6 +160,45 @@ impl Session {
                 _ => None,
             })
             .ok_or_else(|| "Select a box drawn round what to measure (the box tool).".to_string())
+    }
+
+    /// Draw found boxes as objects with the Encroachment label and their
+    /// heights, in one step; the drawing holds at most 5,000 of them.
+    pub(crate) fn encroachment_boxes(&mut self, boxes: &[super::inspect::FoundBox]) -> Result<usize, String> {
+        use crate::annotate::{AttrKind, AttrSpec, Geometry, LabelClass, LineStyle, MOST_CLASSES};
+        use crate::draw::{Object, Shape};
+        let usable: Vec<&super::inspect::FoundBox> = boxes
+            .iter()
+            .filter(|b| b.center.iter().chain(&b.size).all(|v| v.is_finite()) && b.height.is_finite() && b.size.iter().all(|v| *v > 0.0 && *v <= 10_000.0))
+            .take(500)
+            .collect();
+        let have = self.drawing.objects.iter().filter(|o| o.label.as_deref() == Some("encroachment")).count();
+        if have + usable.len() > 5000 {
+            return Err(format!("The drawing already holds {have} encroachment boxes; {} more would pass 5,000. Remove some first.", usable.len()));
+        }
+        if usable.is_empty() {
+            return Ok(0);
+        }
+        let t = &mut self.labels.taxonomy;
+        if t.find("encroachment").is_none() {
+            if t.classes.len() >= MOST_CLASSES {
+                return Err(format!("The label list is full ({MOST_CLASSES} labels): make room for Encroachment."));
+            }
+            let height = AttrSpec { key: "height".into(), name: "Height above ground".into(), kind: AttrKind::Number { min: None, max: None, unit: "m".into() }, required: false, default: None, per_frame: false };
+            t.classes.push(LabelClass { id: "encroachment".into(), name: "Encroachment".into(), color: [214, 69, 65], style: LineStyle::Solid, geometry: Geometry::Box, attrs: vec![height], links: Vec::new(), size: None });
+            self.touch("labels");
+        }
+        let mut changes = Vec::with_capacity(usable.len());
+        for b in usable {
+            let id = self.drawing.ids.next();
+            let mut o = Object::new(id.clone(), format!("Encroachment {} ({:.1} m)", have + changes.len() + 1, b.height), Shape::Cuboid { center: b.center, size: b.size, yaw: 0.0 }, None);
+            o.label = Some("encroachment".into());
+            o.attrs.insert("height".into(), serde_json::json!((b.height * 1000.0).round() / 1000.0));
+            changes.push((id, Some(o)));
+        }
+        let made = changes.len();
+        self.step("Encroachments", changes)?;
+        Ok(made)
     }
 
     /// Show a deviation in the Deviation colour mode.

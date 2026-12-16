@@ -266,6 +266,22 @@ pub enum Job {
     Verticality { name: String, center: [f64; 3], size: [f64; 3], yaw: f64 },
     /// A floor's plane, deviations and F-numbers inside a polygon.
     Flatness { name: String, polygon: Vec<[f64; 2]> },
+    /// The nearest points to a drawn line, and its height above a DTM.
+    Clearance {
+        name: String,
+        line: Vec<[f64; 3]>,
+        reach: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ground: Option<Grid>,
+    },
+    /// What stands too high inside a zone, as boxes.
+    Encroachment {
+        name: String,
+        polygon: Vec<[f64; 2]>,
+        above: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ground: Option<Grid>,
+    },
     /// Each point's signed distance to a reference, with figures and a histogram.
     Deviation {
         against: inspect::Reference,
@@ -356,6 +372,8 @@ impl Job {
             Job::Change => "Change at marks",
             Job::Verticality { .. } => "Verticality",
             Job::Flatness { .. } => "Flatness",
+            Job::Clearance { .. } => "Clearance",
+            Job::Encroachment { .. } => "Encroachment",
         }
     }
 
@@ -364,6 +382,8 @@ impl Job {
         match self {
             Job::Register { voxel, .. } => Job::Register { fixed: Vec::new(), voxel: *voxel },
             Job::Deviation { against, tolerance, .. } => Job::Deviation { against: against.clone(), tolerance: *tolerance, surface: None },
+            Job::Clearance { name, line, reach, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None },
+            Job::Encroachment { name, polygon, above, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
             other => other.clone(),
         }
     }
@@ -473,6 +493,9 @@ pub struct Outcome {
     /// What deviations were measured from, as resolved (a fitted plane).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<inspect::Reference>,
+    /// Boxes to draw round what was found (encroachments).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<inspect::FoundBox>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -530,6 +553,8 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Deviation { against, tolerance, surface } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), progress),
         Job::Verticality { name, center, size, yaw } => inspect::verticality(cloud, name, *center, *size, *yaw, progress),
         Job::Flatness { name, polygon } => inspect::flatness(cloud, name, polygon, progress),
+        Job::Clearance { name, line, reach, ground } => inspect::clearance(cloud, name, line, *reach, ground.as_ref(), progress),
+        Job::Encroachment { name, polygon, above, ground } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change => Err("This is worked out from a grid, in the engine.".into()),
     }
 }

@@ -550,6 +550,12 @@ impl Session {
         if matches!(spec, Job::Deviation { .. }) && !failed {
             self.deviation_show(id);
         }
+        // Boxes found are drawn.
+        if !failed && !outcome.boxes.is_empty() {
+            if let Err(why) = self.encroachment_boxes(&outcome.boxes) {
+                self.say(&why);
+            }
+        }
         if outcome.classes_added {
             self.scene_attrs_add(scene, crate::cloud::Attrs::CLASS);
         }
