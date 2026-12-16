@@ -552,7 +552,7 @@ impl Session {
         }
         // Boxes found are drawn.
         if !failed && !outcome.boxes.is_empty() {
-            if let Err(why) = self.encroachment_boxes(&outcome.boxes) {
+            if let Err(why) = self.found_boxes(&outcome.boxes) {
                 self.say(&why);
             }
         }

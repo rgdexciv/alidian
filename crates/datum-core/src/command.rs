@@ -209,6 +209,7 @@ static COMMANDS: &[Spec] = &[
     spec("analysis.encroachment", "Find what stands too high in the selected zone", "Survey", &[], false),
     spec("analysis.overbreak", "Measure a tunnel's overbreak along the selected line", "Survey", &[], false),
     spec("analysis.pavement", "Measure a road's cross-fall, ruts and roughness along the selected line", "Survey", &[], false),
+    spec("analysis.inventory", "Find poles, signs and trees in the selected zone", "Survey", &[], false),
     spec("georef.add_text", "Pair the last Point mark with typed coordinates", "Survey", &[], false),
     spec("georef.add", "Pair the last Point mark with where it should be", "Survey", &[], false),
     spec("georef.paste", "Paste control points' coordinates", "Survey", &[], false),
@@ -619,7 +620,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

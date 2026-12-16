@@ -278,6 +278,14 @@ pub enum Job {
     Overbreak { name: String, line: Vec<[f64; 3]>, radius: f64, every: f64, slab: f64 },
     /// A road's cross-fall, ruts and roughness from a surface grid (in the engine).
     Pavement { line: Vec<[f64; 3]>, every: f64, width: f64 },
+    /// Poles, signs and trees standing in a zone, as boxes.
+    Inventory {
+        name: String,
+        polygon: Vec<[f64; 2]>,
+        above: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ground: Option<Grid>,
+    },
     /// What stands too high inside a zone, as boxes.
     Encroachment {
         name: String,
@@ -380,6 +388,7 @@ impl Job {
             Job::Overbreak { .. } => "Overbreak",
             Job::Pavement { .. } => "Pavement",
             Job::Encroachment { .. } => "Encroachment",
+            Job::Inventory { .. } => "Inventory",
         }
     }
 
@@ -390,6 +399,7 @@ impl Job {
             Job::Deviation { against, tolerance, .. } => Job::Deviation { against: against.clone(), tolerance: *tolerance, surface: None },
             Job::Clearance { name, line, reach, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None },
             Job::Encroachment { name, polygon, above, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
+            Job::Inventory { name, polygon, above, .. } => Job::Inventory { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
             other => other.clone(),
         }
     }
@@ -562,6 +572,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Clearance { name, line, reach, ground } => inspect::clearance(cloud, name, line, *reach, ground.as_ref(), progress),
         Job::Overbreak { name, line, radius, every, slab } => inspect::overbreak(cloud, name, line, *radius, *every, *slab, progress),
         Job::Encroachment { name, polygon, above, ground } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), progress),
+        Job::Inventory { name, polygon, above, ground } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
@@ -593,6 +604,8 @@ pub mod georef;
 pub mod lines;
 pub mod panels;
 pub mod engineering;
+pub mod extract;
+pub mod extraction;
 pub mod inspect;
 pub mod inspection;
 pub mod pavement;

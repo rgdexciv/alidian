@@ -787,150 +787,40 @@ pub struct FoundBox {
     pub size: [f64; 3],
     pub height: f64,
     pub points: u64,
+    /// What it is (pole, sign, tree, object), or empty for an encroachment.
+    #[serde(default)]
+    pub kind: String,
+    /// Its larger side in plan.
+    #[serde(default)]
+    pub width: f64,
 }
-
-/// The voxels points are gathered in, the fewest points a cluster keeps,
-/// the most voxels and boxes, and the widest zone.
-const VOXEL: f64 = 0.5;
-const LEAST_CLUSTER: u64 = 5;
-const MOST_VOXELS: usize = 2_000_000;
-const MOST_BOXES: usize = 500;
-const MOST_ZONE_SIDE: f64 = 5000.0;
 
 /// What stands more than `above` metres over the ground inside a zone (the
 /// ground: a DTM, else the lowest point in each 2 m cell), gathered into
 /// clusters of touching half-metre voxels, each a box with its height.
 pub fn encroachment(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
-    if polygon.len() < 3 || polygon.iter().flatten().any(|v| !v.is_finite()) {
-        return Err("An encroachment zone is a polygon of three corners or more.".into());
-    }
+    use super::extract::{clusters, measure, standing, zone, zone_ground, LEAST_CLUSTER, MOST_BOXES};
+    let (ring, lo, hi) = zone(polygon)?;
     if !(0.0..=1000.0).contains(&above) {
         return Err("The height is from 0 to 1000 m above the ground.".into());
     }
-    if let Some(g) = ground {
-        g.check()?;
-    }
-    let ring: Vec<[f64; 3]> = polygon.iter().map(|p| [p[0], p[1], 0.0]).collect();
-    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-    for p in polygon {
-        for k in 0..2 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    if hi[0] - lo[0] > MOST_ZONE_SIDE || hi[1] - lo[1] > MOST_ZONE_SIDE {
-        return Err(format!("A zone is at most {MOST_ZONE_SIDE} m a side: draw a smaller one."));
-    }
-    let (box_lo, box_hi) = ([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX]);
-    // Without a DTM, the ground is the lowest point in each 2 m cell.
-    let local = match ground {
-        Some(_) => None,
-        None => {
-            let mut g = Grid::new(lo, hi, 2.0)?;
-            cloud.each_in(box_lo, box_hi, &mut |c| {
-                for (i, p) in c.world.iter().enumerate() {
-                    if is_noise(c.class.get(i).copied()) {
-                        continue;
-                    }
-                    if let Some((cc, rr)) = g.cell_of(p[0], p[1]) {
-                        let low = g.get(cc, rr).map_or(f32::INFINITY, |v| v);
-                        if (p[2] as f32) < low {
-                            g.set(cc, rr, p[2] as f32);
-                        }
-                    }
-                }
-                true
-            });
-            Some(g)
-        }
-    };
-    let ground_at = |x: f64, y: f64| -> Option<f64> {
-        match (ground, &local) {
-            (Some(g), _) => g.sample(x, y).map(f64::from),
-            (None, Some(g)) => g.cell_of(x, y).and_then(|(c, r)| g.get(c, r)).map(f64::from),
-            _ => None,
-        }
-    };
-    // Each voxel: its points, their box, and the most any stands above the ground.
-    let mut voxels: std::collections::HashMap<(i64, i64, i64), (u64, [f64; 3], [f64; 3], f64)> = std::collections::HashMap::new();
-    let mut too_many = false;
-    let total = cloud.count().max(1) as f64;
-    let (mut seen, mut told) = (0u64, 0.0f32);
-    cloud.each_in(box_lo, box_hi, &mut |c| {
-        for (i, p) in c.world.iter().enumerate() {
-            if is_noise(c.class.get(i).copied()) || !inside(p[0], p[1], &ring) {
-                continue;
-            }
-            let Some(h) = ground_at(p[0], p[1]).map(|z| p[2] - z) else {
-                continue;
-            };
-            if h <= above {
-                continue;
-            }
-            let key = ((p[0] / VOXEL).floor() as i64, (p[1] / VOXEL).floor() as i64, (p[2] / VOXEL).floor() as i64);
-            if voxels.len() >= MOST_VOXELS && !voxels.contains_key(&key) {
-                too_many = true;
-                return false;
-            }
-            let v = voxels.entry(key).or_insert((0, *p, *p, h));
-            v.0 += 1;
-            for k in 0..3 {
-                v.1[k] = v.1[k].min(p[k]);
-                v.2[k] = v.2[k].max(p[k]);
-            }
-            v.3 = v.3.max(h);
-        }
-        seen += c.world.len() as u64;
-        let done = (seen as f64 / total) as f32;
-        if done - told >= 0.05 {
-            told = done;
-            progress(done.min(1.0));
-        }
-        true
-    });
-    if too_many {
-        return Err(format!("More than {MOST_VOXELS} half-metre voxels stand that high in {name}: raise the height, or draw a smaller zone."));
-    }
-    // Touching voxels (26 ways) are one cluster.
-    let keys: Vec<(i64, i64, i64)> = voxels.keys().copied().collect();
-    let mut done = std::collections::HashSet::with_capacity(keys.len());
+    let ground = zone_ground(cloud, lo, hi, ground)?;
+    let voxels = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
     let mut found: Vec<FoundBox> = Vec::new();
-    for start in &keys {
-        if !done.insert(*start) {
+    for members in clusters(&voxels) {
+        let Some((points, blo, bhi, height, width)) = measure(&voxels, &members, |_| true) else {
             continue;
-        }
-        let (mut stack, mut points, mut blo, mut bhi, mut height) = (vec![*start], 0u64, [f64::MAX; 3], [f64::MIN; 3], f64::MIN);
-        while let Some(k) = stack.pop() {
-            let Some(v) = voxels.get(&k) else {
-                continue;
-            };
-            points += v.0;
-            for a in 0..3 {
-                blo[a] = blo[a].min(v.1[a]);
-                bhi[a] = bhi[a].max(v.2[a]);
-            }
-            height = height.max(v.3);
-            for dx in -1..=1 {
-                for dy in -1..=1 {
-                    for dz in -1..=1 {
-                        let next = (k.0 + dx, k.1 + dy, k.2 + dz);
-                        if voxels.contains_key(&next) && done.insert(next) {
-                            stack.push(next);
-                        }
-                    }
-                }
-            }
-        }
+        };
         if points >= LEAST_CLUSTER {
             let center = [0, 1, 2].map(|a| (blo[a] + bhi[a]) * 0.5);
             let size = [0, 1, 2].map(|a| (bhi[a] - blo[a]).max(0.1));
-            found.push(FoundBox { center, size, height, points });
+            found.push(FoundBox { center, size, height, points, kind: String::new(), width });
         }
     }
     found.sort_by(|a, b| b.points.cmp(&a.points).then(a.center[0].total_cmp(&b.center[0])));
     let kept = found.len().min(MOST_BOXES);
     found.truncate(MOST_BOXES);
-    let how = if ground.is_some() { "the DTM" } else { "the ground" };
+    let how = ground.words();
     let message = match found.iter().map(|b| b.height).fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h)))) {
         Some(tallest) => format!("{kept} encroachment{} in {name}, more than {above} m above {how}: the tallest stands {tallest:.1} m above it.", if kept == 1 { "" } else { "s" }),
         None => format!("Nothing in {name} stands more than {above} m above {how}."),
