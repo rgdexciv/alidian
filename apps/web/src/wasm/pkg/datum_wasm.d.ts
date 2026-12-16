@@ -45,14 +45,15 @@ export class Engine {
      * "right", "top", "bottom", or "tab" for the target's own stack.
      */
     static dock_side(x: number, y: number, w: number, h: number, tabbable: boolean): string;
-    /**
-     * Every drawn object as an ASCII DXF.
-     */
     drawing_dxf(): string;
     /**
      * Every drawn object as GeoJSON, in the cloud's own coordinates.
      */
     drawing_geojson(): string;
+    /**
+     * Every drawn object as an ASCII DXF.
+     */
+    drawing_obj(): string;
     /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
@@ -401,6 +402,7 @@ export interface InitOutput {
     readonly engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_drawing_dxf: (a: number) => [number, number];
     readonly engine_drawing_geojson: (a: number) => [number, number];
+    readonly engine_drawing_obj: (a: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
     readonly engine_frame_failed: (a: number, b: number) => void;
     readonly engine_frame_ready: (a: number, b: number, c: number, d: number) => [number, number, number];

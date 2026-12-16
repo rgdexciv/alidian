@@ -8,7 +8,7 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// The blocks of spec section 10 that are built, in their order.
-const BLOCKS: [(&str, &str); 4] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering"), ("inspection", "Inspection")];
+const BLOCKS: [(&str, &str); 5] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering"), ("inspection", "Inspection"), ("extraction", "Extraction")];
 
 /// The Survey panel's choices: the block shown, the cloud its tools work on,
 /// and each tool's settings.
@@ -53,11 +53,17 @@ pub struct Survey {
     pub tunnel: [f64; 3],
     /// Clearance counts wires and towers in.
     pub clearance_wires: bool,
+    /// Extraction: the height things stand above the ground (inventory,
+    /// wires), a curb's least and most step, and the fewest points of a plane.
+    pub inventory_above: f64,
+    pub curbs: [f64; 2],
+    pub wires_above: f64,
+    pub planes_least: f64,
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5], clearance_wires: false }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5], clearance_wires: false, inventory_above: 0.5, curbs: [0.05, 0.35], wires_above: 3.0, planes_least: 500.0 }
     }
 }
 
@@ -89,6 +95,10 @@ fn setting(key: &str) -> Option<(f64, f64)> {
         "tunnel.radius" => (0.3, 50.0),
         "tunnel.every" => (0.1, 1000.0),
         "tunnel.slab" => (0.02, 10.0),
+        "inventory.above" => (0.0, 100.0),
+        "curbs.low" | "curbs.high" => (0.01, 2.0),
+        "wires.above" => (0.0, 200.0),
+        "planes.least" => (10.0, 1e7),
         _ => return None,
     })
 }
@@ -220,6 +230,11 @@ impl Session {
                     "tunnel.radius" => s.tunnel[0] = value,
                     "tunnel.every" => s.tunnel[1] = value,
                     "tunnel.slab" => s.tunnel[2] = value,
+                    "inventory.above" => s.inventory_above = value,
+                    "curbs.low" => s.curbs[0] = value,
+                    "curbs.high" => s.curbs[1] = value,
+                    "wires.above" => s.wires_above = value,
+                    "planes.least" => s.planes_least = value.round(),
                     _ => s.voxel = value,
                 }
                 Ok(())
@@ -264,9 +279,10 @@ impl Session {
 
     /// The Survey panel.
     pub(crate) fn survey_panel(&self) -> Vec<Widget> {
+        // Six blocks wrap in rows of three: one row would run off a narrow panel.
         let mut out = vec![Widget::Choice {
             label: "Block".into(),
-            columns: 0,
+            columns: 3,
             options: BLOCKS.iter().map(|(id, title)| option(title, &format!("Show the {title} tools"), self.survey.block == *id, run("survey.block", json!({ "block": id })))).collect(),
         }];
         let clouds = self.survey_clouds();
@@ -293,6 +309,10 @@ impl Session {
         }
         if self.survey.block == "inspection" {
             out.extend(self.inspection_tools(scene, busy.is_some()));
+            return out;
+        }
+        if self.survey.block == "extraction" {
+            out.extend(self.extraction_tools(scene, busy.is_some()));
             return out;
         }
         let go = |label: &str, title: &str, job: Job| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: run("analysis.run", json!({ "scene": scene, "job": job })) }, busy.is_some());
@@ -531,6 +551,49 @@ impl Session {
         }
         flood.push(primary("Flood", "Flood the ground to the water level", run("analysis.flood", args)));
         out.push(tool("Flood", "The ground under a water level: its area and volume.", flood));
+        out
+    }
+
+    /// The Extraction block's tools: each finds things in a zone or on a
+    /// DTM and draws them, and says what it needs.
+    fn extraction_tools(&self, scene: u32, busy: bool) -> Vec<Widget> {
+        let primary = |label: &str, title: &str, r: crate::panel::Run| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: r }, busy);
+        let mut out = Vec::new();
+        let dtm = self.survey_dtm(scene);
+        let zone = self.chosen_polygons(&Value::Null).ok().and_then(|p| p.into_iter().next()).map(|(name, _)| name);
+        let need_zone = || text("Select a polygon round where to look (draw one with the polygon tool).", "warn");
+        let with_ground = |mut args: Value| {
+            if let Some((r, k)) = dtm {
+                args["ground"] = json!({ "result": r, "grid": k });
+            }
+            args
+        };
+        let mut things = vec![number("Above the ground (m)", self.survey.inventory_above, "inventory.above")];
+        match &zone {
+            Some(name) => things.push(primary("Find poles, signs and trees", &format!("Find poles, signs and trees in {name}"), run("analysis.inventory", with_ground(json!({ "scene": scene, "above": self.survey.inventory_above }))))),
+            None => things.push(need_zone()),
+        }
+        out.push(tool("Inventory", "What stands in a zone, told apart by its shape: poles, signs, trees (else objects), drawn as boxes with height and width.", things));
+        let [low, high] = self.survey.curbs;
+        let mut curbs = vec![number("Least step (m)", low, "curbs.low"), number("Most step (m)", high, "curbs.high")];
+        match dtm {
+            Some((r, k)) => curbs.push(primary("Trace curbs", "Trace curbs where the DTM steps", run("analysis.curbs", json!({ "result": r, "grid": k, "low": low, "high": high })))),
+            None => curbs.push(text("Needs a DTM of 10 cm cells or finer: make one in the Terrain block.", "warn")),
+        }
+        out.push(tool("Curbs", "Where the ground steps by a kerb's height with level ground either side, traced as Curb lines (a DTM of 10 cm cells finds them).", curbs));
+        let mut wires = vec![number("Above the ground (m)", self.survey.wires_above, "wires.above")];
+        match &zone {
+            Some(name) => wires.push(primary("Find wires", &format!("Find wires hanging in {name}"), run("analysis.wires", with_ground(json!({ "scene": scene, "above": self.survey.wires_above }))))),
+            None => wires.push(need_zone()),
+        }
+        out.push(tool("Powerlines", "Long thin clusters high above the ground, fitted as catenaries between their poles: span, sag and lowest height.", wires));
+        let mut planes = vec![number("Fewest points a plane", self.survey.planes_least, "planes.least")];
+        match &zone {
+            Some(name) => planes.push(primary("Find walls, floors and roofs", &format!("Find the planes of the building in {name}"), run("analysis.planes", json!({ "scene": scene, "least": self.survey.planes_least as u64 })))),
+            None => planes.push(need_zone()),
+        }
+        planes.push(action("Save OBJ", "save-obj", Value::Null, false));
+        out.push(tool("Planes", "Walls, floors and roofs of a building, outlined on their planes as polygons; the drawing's polygons save as OBJ (and DXF).", planes));
         out
     }
 

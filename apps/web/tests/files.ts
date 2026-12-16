@@ -91,3 +91,57 @@ export function pngImage(width: number, height: number, pixel: (x: number, y: nu
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   return Buffer.concat([signature, chunk("IHDR", header), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
+
+/** Points with their classes as a LAS 1.2 file (point format 2, no colour). */
+export function lasPoints(points: Array<[number, number, number]>, classes: number[]): Buffer {
+  const n = points.length;
+  const header = Buffer.alloc(227);
+  header.write("LASF", 0, "latin1");
+  header[24] = 1;
+  header[25] = 2;
+  header.writeUInt16LE(227, 94);
+  header.writeUInt32LE(227, 96);
+  header[104] = 2;
+  header.writeUInt16LE(26, 105);
+  header.writeUInt32LE(n, 107);
+  const scale = 0.001;
+  for (let axis = 0; axis < 3; axis++) header.writeDoubleLE(scale, 131 + axis * 8);
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  const body = Buffer.alloc(n * 26);
+  points.forEach((p, i) => {
+    const at = i * 26;
+    for (let axis = 0; axis < 3; axis++) {
+      body.writeInt32LE(Math.round(p[axis] / scale), at + axis * 4);
+      min[axis] = Math.min(min[axis], p[axis]);
+      max[axis] = Math.max(max[axis], p[axis]);
+    }
+    body[at + 14] = 1 | (1 << 3);
+    body[at + 15] = classes[i] ?? 1;
+  });
+  for (let axis = 0; axis < 3; axis++) {
+    header.writeDoubleLE(max[axis], 179 + axis * 16);
+    header.writeDoubleLE(min[axis], 187 + axis * 16);
+  }
+  return Buffer.concat([header, body]);
+}
+
+/** A street: ground every half metre over 40 by 20 m, a pole 8 m tall at (10, 10) and a tree 6 m tall at (28, 10). */
+export function lasStreet(): Buffer {
+  const points: Array<[number, number, number]> = [];
+  const classes: number[] = [];
+  const add = (p: [number, number, number], c: number) => {
+    points.push(p);
+    classes.push(c);
+  };
+  for (let i = 0; i < 80; i++) for (let j = 0; j < 40; j++) add([i * 0.5, j * 0.5, 0], 2);
+  for (let k = 1; k <= 80; k++) for (let a = 0; a < 8; a++) add([10 + 0.12 * Math.cos((a * Math.PI) / 4), 10 + 0.12 * Math.sin((a * Math.PI) / 4), k * 0.1], 1);
+  for (let k = 1; k <= 20; k++) for (let a = 0; a < 8; a++) add([28 + 0.15 * Math.cos((a * Math.PI) / 4), 10 + 0.15 * Math.sin((a * Math.PI) / 4), k * 0.1], 1);
+  for (let i = 0; i <= 24; i++)
+    for (let j = 0; j < 48; j++) {
+      const u = (i * Math.PI) / 24;
+      const v = (j * 2 * Math.PI) / 48;
+      add([28 + 2 * Math.sin(u) * Math.cos(v), 10 + 2 * Math.sin(u) * Math.sin(v), 4 + 2 * Math.cos(u)], 5);
+    }
+  return lasPoints(points, classes);
+}

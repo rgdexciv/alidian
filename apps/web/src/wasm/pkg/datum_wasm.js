@@ -139,7 +139,6 @@ export class Engine {
         }
     }
     /**
-     * Every drawn object as an ASCII DXF.
      * @returns {string}
      */
     drawing_dxf() {
@@ -163,6 +162,22 @@ export class Engine {
         let deferred1_1;
         try {
             const ret = wasm.engine_drawing_geojson(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Every drawn object as an ASCII DXF.
+     * @returns {string}
+     */
+    drawing_obj() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_drawing_obj(this.__wbg_ptr);
             deferred1_0 = ret[0];
             deferred1_1 = ret[1];
             return getStringFromWasm0(ret[0], ret[1]);

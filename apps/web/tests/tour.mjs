@@ -209,6 +209,14 @@ async function tour(browser, theme) {
   await run(page, "view.top");
   await settle(page);
   await shoot(page, theme, "17-inspection");
+
+  // Extraction: the Extraction tools beside the drawing.
+  await run(page, "color.mode", { mode: "height" });
+  await run(page, "survey.block", { block: "extraction" });
+  await run(page, "layout.show_survey");
+  await run(page, "view.top");
+  await settle(page);
+  await shoot(page, theme, "18-extraction");
   await page.close();
 }
 

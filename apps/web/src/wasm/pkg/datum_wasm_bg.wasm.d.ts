@@ -17,6 +17,7 @@ export const engine_context_restored: (a: number) => [number, number];
 export const engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const engine_drawing_dxf: (a: number) => [number, number];
 export const engine_drawing_geojson: (a: number) => [number, number];
+export const engine_drawing_obj: (a: number) => [number, number];
 export const engine_frame: (a: number, b: number) => void;
 export const engine_frame_failed: (a: number, b: number) => void;
 export const engine_frame_ready: (a: number, b: number, c: number, d: number) => [number, number, number];
