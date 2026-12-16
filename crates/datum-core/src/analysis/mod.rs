@@ -262,6 +262,8 @@ pub enum Job {
     Flood { level: f64 },
     /// Two surfaces read at every Point mark: settlement and heave.
     Change,
+    /// The lean of a column of points in an upright box.
+    Verticality { name: String, center: [f64; 3], size: [f64; 3], yaw: f64 },
     /// Each point's signed distance to a reference, with figures and a histogram.
     Deviation {
         against: inspect::Reference,
@@ -350,6 +352,7 @@ impl Job {
             Job::Flood { .. } => "Flood",
             Job::Deviation { .. } => "Deviation",
             Job::Change => "Change at marks",
+            Job::Verticality { .. } => "Verticality",
         }
     }
 
@@ -522,6 +525,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),
         Job::Profile { line, width } => chart::near_line(cloud, line, *width, progress),
         Job::Deviation { against, tolerance, surface } => inspect::deviation(cloud, against, *tolerance, surface.as_ref(), progress),
+        Job::Verticality { name, center, size, yaw } => inspect::verticality(cloud, name, *center, *size, *yaw, progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change => Err("This is worked out from a grid, in the engine.".into()),
     }
 }

@@ -20,6 +20,13 @@ impl Session {
         match id {
             "analysis.deviation" => Some(self.deviation_command(args)),
             "analysis.change" => Some(self.change_command(args)),
+            "analysis.verticality" => Some((|| {
+                let (name, center, size, yaw) = self.chosen_box(args)?;
+                let scene = self.analysis_scene(args)?;
+                self.analysis_queue(scene, Job::Verticality { name, center, size, yaw })?;
+                self.touch("analysis");
+                Ok(())
+            })()),
             "analysis.deviation_show" => Some((|| {
                 let id = args.get("result").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("This needs the \"result\" to show.")?;
                 let r = self.analyses.results.iter().find(|r| r.id == id).ok_or("There is no such result.")?;
@@ -111,6 +118,23 @@ impl Session {
         self.engine_result(scene, cloud, Job::Change, message, vec![table], Vec::new(), Vec::new());
         self.touch("analysis");
         Ok(())
+    }
+
+    /// The box named by `box`, else the selected one: its name, middle, size and heading.
+    pub(crate) fn chosen_box(&self, args: &Value) -> Result<(String, [f64; 3], [f64; 3], f64), String> {
+        let named = args.get("box").and_then(Value::as_str);
+        self.drawing
+            .objects
+            .iter()
+            .filter(|o| match named {
+                Some(id) => o.id.0 == id,
+                None => self.drawing.selected.contains(&o.id),
+            })
+            .find_map(|o| match o.shape {
+                crate::draw::Shape::Cuboid { center, size, yaw } => Some((o.name.clone(), center, size, yaw)),
+                _ => None,
+            })
+            .ok_or_else(|| "Select a box drawn round what to measure (the box tool).".to_string())
     }
 
     /// Show a deviation in the Deviation colour mode.

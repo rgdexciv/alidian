@@ -340,3 +340,110 @@ pub fn deviation_colour(d: Option<f64>, tolerance: f64) -> [u8; 4] {
     let [r, g, b] = if a <= 1.0 { mix(NEUTRAL, pale, a) } else { mix(full, deep, ((a - 1.0) / 2.0).min(1.0)) };
     [r, g, b, 255]
 }
+
+/// Slices a column is cut into, up its height, and the fewest points it may have.
+const SLICE: f64 = 0.25;
+const LEAST_COLUMN_POINTS: usize = 50;
+/// The shortest run of height a lean is measured over.
+const LEAST_COLUMN_HEIGHT: f64 = 0.5;
+/// The largest box side taken, in metres.
+const MOST_BOX_SIDE: f64 = 1000.0;
+
+/// Whether a place lies in an upright box: its middle, its length (along
+/// its heading), width and height, and its heading in radians.
+pub(crate) fn in_box(p: [f64; 3], center: [f64; 3], size: [f64; 3], yaw: f64) -> bool {
+    let (dx, dy, dz) = (p[0] - center[0], p[1] - center[1], p[2] - center[2]);
+    let (s, c) = yaw.sin_cos();
+    let (along, across) = (dx * c + dy * s, -dx * s + dy * c);
+    along.abs() <= size[0] * 0.5 && across.abs() <= size[1] * 0.5 && dz.abs() <= size[2] * 0.5
+}
+
+/// The lean of a column of points in a box (noise left out): the middle of
+/// each 0.25 m slice up its height, the line that best fits those middles,
+/// its tilt from upright (degrees, and as 1 in n), which way it leans
+/// (clockwise from north), and how far its top stands off its bottom.
+pub fn verticality(cloud: &dyn Cloud, name: &str, center: [f64; 3], size: [f64; 3], yaw: f64, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    if !center.iter().chain(&size).all(|v| v.is_finite()) || !yaw.is_finite() || size.iter().any(|v| *v <= 0.0 || *v > MOST_BOX_SIDE) {
+        return Err(format!("A box is from a millimetre to {MOST_BOX_SIDE} m a side."));
+    }
+    let reach = 0.5 * (size[0] * size[0] + size[1] * size[1]).sqrt();
+    let lo = [center[0] - reach, center[1] - reach, center[2] - size[2] * 0.5];
+    let hi = [center[0] + reach, center[1] + reach, center[2] + size[2] * 0.5];
+    let slices = ((size[2] / SLICE).ceil() as usize).max(1);
+    // Each slice: its points' sums of x, y and z (from the box's middle) and their count.
+    let mut sums = vec![[0.0f64; 4]; slices];
+    let (mut n, mut low, mut high) = (0usize, f64::INFINITY, f64::NEG_INFINITY);
+    let total = cloud.count().max(1) as f64;
+    let (mut seen, mut told) = (0u64, 0.0f32);
+    cloud.each_in(lo, hi, &mut |c| {
+        for (i, w) in c.world.iter().enumerate() {
+            if is_noise(c.class.get(i).copied()) || !in_box(*w, center, size, yaw) {
+                continue;
+            }
+            let k = (((w[2] - lo[2]) / SLICE).floor().max(0.0) as usize).min(slices - 1);
+            if let Some(s) = sums.get_mut(k) {
+                s[0] += w[0] - center[0];
+                s[1] += w[1] - center[1];
+                s[2] += w[2] - center[2];
+                s[3] += 1.0;
+            }
+            n += 1;
+            low = low.min(w[2]);
+            high = high.max(w[2]);
+        }
+        seen += c.world.len() as u64;
+        let done = (seen as f64 / total) as f32;
+        if done - told >= 0.05 {
+            told = done;
+            progress(done.min(1.0));
+        }
+        true
+    });
+    if n < LEAST_COLUMN_POINTS {
+        return Err(format!("The box holds {n} points of the cloud: a column needs at least {LEAST_COLUMN_POINTS}."));
+    }
+    let height = high - low;
+    let middles: Vec<[f64; 3]> = sums.iter().filter(|s| s[3] >= 3.0).map(|s| [s[0] / s[3], s[1] / s[3], s[2] / s[3]]).collect();
+    if height < LEAST_COLUMN_HEIGHT || middles.len() < 3 {
+        return Err(format!("The points in the box are {height:.2} m tall: a lean is measured over at least {LEAST_COLUMN_HEIGHT} m of a column."));
+    }
+    // x and y against height, by least squares.
+    let m = middles.len() as f64;
+    let mean = middles.iter().fold([0.0; 3], |a, p| [a[0] + p[0], a[1] + p[1], a[2] + p[2]]).map(|v| v / m);
+    let (mut szz, mut szx, mut szy) = (0.0, 0.0, 0.0);
+    for p in &middles {
+        let dz = p[2] - mean[2];
+        szz += dz * dz;
+        szx += dz * (p[0] - mean[0]);
+        szy += dz * (p[1] - mean[1]);
+    }
+    if !(szz > 0.0) {
+        return Err("The slices of the column are all at one height: no lean can be measured.".into());
+    }
+    let (ax, ay) = (szx / szz, szy / szz);
+    let lean = ax.hypot(ay);
+    let tilt = lean.atan().to_degrees();
+    let toward = ax.atan2(ay).to_degrees().rem_euclid(360.0);
+    let offset = lean * height;
+    // The middle up the column, from the fitted axis at its foot.
+    let foot = [mean[0] + ax * (low - center[2] - mean[2]), mean[1] + ay * (low - center[2] - mean[2])];
+    let line: Vec<[f64; 2]> = middles.iter().map(|p| [p[2] + center[2] - low, (p[0] - foot[0]).hypot(p[1] - foot[1])]).collect();
+    let chart = Chart { title: format!("{name}: middle up its height"), x: "Height".into(), y: "Offset".into(), line, breaks: Vec::new(), dots: Vec::new() };
+    let upright = lean < 1e-6;
+    let message = if upright {
+        format!("{name} stands upright: no lean measured over {height:.2} m.")
+    } else {
+        format!("{name} leans {tilt:.3}° (1 in {:.0}) toward {toward:.0}° from north: its top stands {:.0} mm off its bottom over {height:.2} m.", 1.0 / lean, offset * 1000.0)
+    };
+    let rows = vec![
+        vec!["Points".to_string(), n.to_string()],
+        vec!["Height".to_string(), format!("{height:.3} m")],
+        vec!["Slices".to_string(), format!("{} of {SLICE} m", middles.len())],
+        vec!["Tilt".to_string(), format!("{tilt:.4}°")],
+        vec!["Tilt as 1 in".to_string(), if upright { "upright".into() } else { format!("{:.0}", 1.0 / lean) }],
+        vec!["Toward".to_string(), if upright { "upright".into() } else { format!("{toward:.1}° from north") }],
+        vec!["Top off the bottom".to_string(), format!("{offset:.4} m")],
+    ];
+    let table = Table { title: "Verticality".into(), columns: vec!["Measure".into(), "Value".into()], rows };
+    Ok(Outcome { message, tables: vec![table], charts: vec![chart], ..Outcome::default() })
+}
