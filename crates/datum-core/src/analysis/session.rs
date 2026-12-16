@@ -550,9 +550,14 @@ impl Session {
         if matches!(spec, Job::Deviation { .. }) && !failed {
             self.deviation_show(id);
         }
-        // Boxes found are drawn.
+        // Boxes, lines and polygons found are drawn.
         if !failed && !outcome.boxes.is_empty() {
             if let Err(why) = self.found_boxes(&outcome.boxes) {
+                self.say(&why);
+            }
+        }
+        if !failed && !outcome.shapes.is_empty() {
+            if let Err(why) = self.found_shapes(title, &outcome.shapes) {
                 self.say(&why);
             }
         }

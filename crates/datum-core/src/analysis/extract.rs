@@ -296,3 +296,284 @@ pub fn curbs(grid: &Grid, low: f64, high: f64) -> Result<Vec<(Vec<[f64; 3]>, f64
     }
     Ok(out)
 }
+
+/// A line or polygon found in the points: its kind (wire, wall, floor, roof),
+/// its corners, whether it closes, and figures kept with it.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FoundShape {
+    pub kind: String,
+    pub points: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub closed: bool,
+    #[serde(default)]
+    pub values: Vec<(String, f64)>,
+}
+
+/// A wire's spread along it against across it in plan, its least length,
+/// the gap across that parts two wires, and the most points gathered.
+const WIRE_RATIO: f64 = 20.0;
+const LEAST_WIRE: f64 = 10.0;
+const WIRE_GAP: f64 = 0.25;
+const MOST_WIRE_POINTS: usize = 2_000_000;
+
+/// Three equations in three unknowns, by elimination with pivoting.
+fn solve3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
+    for col in 0..3 {
+        let pivot = (col..3).max_by(|x, y| a[*x][col].abs().total_cmp(&a[*y][col].abs()))?;
+        if a[pivot][col].abs() < 1e-14 {
+            return None;
+        }
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        for row in col + 1..3 {
+            let f = a[row][col] / a[col][col];
+            for k in col..3 {
+                a[row][k] -= f * a[col][k];
+            }
+            b[row] -= f * b[col];
+        }
+    }
+    let mut x = [0.0; 3];
+    for row in (0..3).rev() {
+        let rest: f64 = (row + 1..3).map(|k| a[row][k] * x[k]).sum();
+        x[row] = (b[row] - rest) / a[row][row];
+    }
+    x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+/// The way points run in plan (a unit vector) and their middle.
+fn plan_axis(points: &[[f64; 3]]) -> Option<([f64; 2], [f64; 2], f64, f64)> {
+    let n = points.len() as f64;
+    if points.len() < 2 {
+        return None;
+    }
+    let m = points.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n]);
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+    for p in points {
+        let (dx, dy) = (p[0] - m[0], p[1] - m[1]);
+        xx += dx * dx / n;
+        xy += dx * dy / n;
+        yy += dy * dy / n;
+    }
+    let half = (xx + yy) * 0.5;
+    let root = ((xx - yy) * (xx - yy) * 0.25 + xy * xy).sqrt();
+    let (most, least) = (half + root, (half - root).max(0.0));
+    let d = if xy.abs() > 1e-12 { [most - yy, xy] } else if xx >= yy { [1.0, 0.0] } else { [0.0, 1.0] };
+    let len = d[0].hypot(d[1]);
+    (len > 0.0).then(|| ([d[0] / len, d[1] / len], m, most.sqrt(), least.sqrt()))
+}
+
+/// A wire's heights along it: z = z0 + k (cosh((s - s0) / k) - 1), fitted to
+/// (s, z) by Gauss and Newton from the parabola that fits them; none when
+/// they do not hang (the parabola opens downward or is flat).
+fn catenary(points: &[[f64; 2]]) -> Option<[f64; 3]> {
+    let (mut m, mut v) = ([[0.0; 3]; 3], [0.0; 3]);
+    for p in points {
+        let row = [1.0, p[0], p[0] * p[0]];
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += row[i] * row[j];
+            }
+            v[i] += row[i] * p[1];
+        }
+    }
+    let [a, b, c] = solve3(m, v)?;
+    if !(c > 1e-7) {
+        return None;
+    }
+    let mut x = [a - b * b / (4.0 * c), -b / (2.0 * c), 1.0 / (2.0 * c)];
+    let cost = |x: &[f64; 3]| -> f64 { points.iter().map(|p| (x[0] + x[2] * ((((p[0] - x[1]) / x[2]).clamp(-50.0, 50.0)).cosh() - 1.0) - p[1]).powi(2)).sum() };
+    let mut now = cost(&x);
+    for _ in 0..30 {
+        let (mut jtj, mut jtr) = ([[0.0; 3]; 3], [0.0; 3]);
+        for p in points {
+            let u = ((p[0] - x[1]) / x[2]).clamp(-50.0, 50.0);
+            let r = x[0] + x[2] * (u.cosh() - 1.0) - p[1];
+            let j = [1.0, -u.sinh(), (u.cosh() - 1.0) - u * u.sinh()];
+            for i in 0..3 {
+                for k in 0..3 {
+                    jtj[i][k] += j[i] * j[k];
+                }
+                jtr[i] -= j[i] * r;
+            }
+        }
+        let Some(step) = solve3(jtj, jtr) else {
+            break;
+        };
+        let mut scale = 1.0;
+        let mut moved = false;
+        for _ in 0..10 {
+            let next = [x[0] + scale * step[0], x[1] + scale * step[1], x[2] + scale * step[2]];
+            if next[2] > 0.0 && next.iter().all(|v| v.is_finite()) {
+                let after = cost(&next);
+                if after <= now {
+                    x = next;
+                    now = after;
+                    moved = true;
+                    break;
+                }
+            }
+            scale *= 0.5;
+        }
+        if !moved || step.iter().map(|s| s.abs()).fold(0.0, f64::max) * scale < 1e-9 {
+            break;
+        }
+    }
+    Some(x)
+}
+
+/// Wires hanging in a zone: clusters of points more than \`above\` over the
+/// ground that run long and thin in plan (poles' columns set aside), parted
+/// where they lie apart across, each fitted with a catenary carried to the
+/// poles at its ends; with span, sag from the chord, and its lowest height
+/// above the ground.
+pub fn wires(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64, ground: Option<&Grid>, progress: &mut dyn FnMut(f32)) -> Result<Outcome, String> {
+    let (ring, lo, hi) = zone(polygon)?;
+    if !(0.0..=200.0).contains(&above) {
+        return Err("Wires are looked for from 0 to 200 m above the ground.".into());
+    }
+    let ground = zone_ground(cloud, lo, hi, ground)?;
+    let voxels = standing(cloud, name, &ring, lo, hi, &ground, above, progress)?;
+    // Candidates: clusters whose voxels, poles' columns aside, run long and thin.
+    let mut owner: HashMap<(i64, i64, i64), (usize, bool)> = HashMap::new();
+    let mut candidates = 0usize;
+    for members in clusters(&voxels) {
+        let mut columns: HashMap<(i64, i64), usize> = HashMap::new();
+        for k in &members {
+            *columns.entry((k.0, k.1)).or_default() += 1;
+        }
+        let is_pole = |k: &(i64, i64, i64)| columns.get(&(k.0, k.1)).copied().unwrap_or(0) >= 3;
+        let middles: Vec<[f64; 3]> = members.iter().filter(|k| !is_pole(k)).filter_map(|k| voxels.get(k)).map(|v| [0, 1, 2].map(|a| (v.lo[a] + v.hi[a]) * 0.5)).collect();
+        let Some((d, m, along, across)) = plan_axis(&middles) else {
+            continue;
+        };
+        let reach = middles.iter().map(|p| (p[0] - m[0]) * d[0] + (p[1] - m[1]) * d[1]).fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s), b.max(s)));
+        if along < WIRE_RATIO * across.max(0.05) || reach.1 - reach.0 < LEAST_WIRE {
+            continue;
+        }
+        for k in &members {
+            owner.insert(*k, (candidates, is_pole(k)));
+        }
+        candidates += 1;
+    }
+    // Their points, gathered again: the wire's, and the poles' beside it.
+    let mut wire_points: Vec<Vec<[f64; 3]>> = vec![Vec::new(); candidates];
+    let mut pole_points: Vec<Vec<[f64; 3]>> = vec![Vec::new(); candidates];
+    let mut gathered = 0usize;
+    if candidates > 0 {
+        cloud.each_in([lo[0], lo[1], f64::MIN], [hi[0], hi[1], f64::MAX], &mut |c| {
+            for (i, p) in c.world.iter().enumerate() {
+                if is_noise(c.class.get(i).copied()) || !inside(p[0], p[1], &ring) || gathered >= MOST_WIRE_POINTS {
+                    continue;
+                }
+                if !ground.at(p[0], p[1]).is_some_and(|z| p[2] - z > above) {
+                    continue;
+                }
+                let key = ((p[0] / VOXEL).floor() as i64, (p[1] / VOXEL).floor() as i64, (p[2] / VOXEL).floor() as i64);
+                if let Some((g, pole)) = owner.get(&key) {
+                    let list = if *pole { pole_points.get_mut(*g) } else { wire_points.get_mut(*g) };
+                    if let Some(list) = list {
+                        list.push(*p);
+                        gathered += 1;
+                    }
+                }
+            }
+            true
+        });
+    }
+    let mut shapes = Vec::new();
+    let mut rows = Vec::new();
+    for (points, poles) in wire_points.iter().zip(&pole_points) {
+        let Some((d, m, _, _)) = plan_axis(points) else {
+            continue;
+        };
+        // Parted where the points lie apart across the line.
+        let n = [-d[1], d[0]];
+        let mut order: Vec<(f64, [f64; 3])> = points.iter().map(|p| ((p[0] - m[0]) * n[0] + (p[1] - m[1]) * n[1], *p)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut parts: Vec<Vec<[f64; 3]>> = vec![Vec::new()];
+        for (k, (t, p)) in order.iter().enumerate() {
+            if k > 0 && order.get(k - 1).is_some_and(|(before, _)| t - before > WIRE_GAP) {
+                parts.push(Vec::new());
+            }
+            if let Some(part) = parts.last_mut() {
+                part.push(*p);
+            }
+        }
+        for part in parts.iter().filter(|p| p.len() >= 10) {
+            let Some((d, m, _, _)) = plan_axis(part) else {
+                continue;
+            };
+            let zm = part.iter().map(|p| p[2]).sum::<f64>() / part.len() as f64;
+            let sz: Vec<[f64; 2]> = part.iter().map(|p| [(p[0] - m[0]) * d[0] + (p[1] - m[1]) * d[1], p[2] - zm]).collect();
+            let (mut s0, mut s1) = sz.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+            if s1 - s0 < LEAST_WIRE {
+                continue;
+            }
+            // Carried to the poles at its ends: their bodies, well below the wire.
+            let mut ends = (Vec::new(), Vec::new());
+            for p in poles {
+                let (s, t) = ((p[0] - m[0]) * d[0] + (p[1] - m[1]) * d[1], (p[0] - m[0]) * -d[1] + (p[1] - m[1]) * d[0]);
+                if t.abs() <= 1.0 && p[2] - zm < -1.0 {
+                    if (s0 - 2.0..=s0 + 0.5).contains(&s) {
+                        ends.0.push([p[0], p[1]]);
+                    } else if (s1 - 0.5..=s1 + 2.0).contains(&s) {
+                        ends.1.push([p[0], p[1]]);
+                    }
+                }
+            }
+            let centre = |list: &Vec<[f64; 2]>| (!list.is_empty()).then(|| list.iter().fold([0.0; 2], |a, p| [a[0] + p[0] / list.len() as f64, a[1] + p[1] / list.len() as f64]));
+            if let Some(c) = centre(&ends.0) {
+                s0 = s0.min((c[0] - m[0]) * d[0] + (c[1] - m[1]) * d[1]);
+            }
+            if let Some(c) = centre(&ends.1) {
+                s1 = s1.max((c[0] - m[0]) * d[0] + (c[1] - m[1]) * d[1]);
+            }
+            let fit = catenary(&sz);
+            let height = |s: f64| -> f64 {
+                match fit {
+                    Some([z0, at, k]) => zm + z0 + k * ((((s - at) / k).clamp(-50.0, 50.0)).cosh() - 1.0),
+                    None => zm,
+                }
+            };
+            let rms = (sz.iter().map(|p| (height(p[0]) - zm - p[1]).powi(2)).sum::<f64>() / sz.len() as f64).sqrt();
+            let span = s1 - s0;
+            let samples = ((span / 1.0).ceil() as usize).clamp(10, 500);
+            let (z_start, z_end) = (height(s0), height(s1));
+            let (mut sag, mut clearance) = (0.0f64, f64::INFINITY);
+            let mut line = Vec::with_capacity(samples + 1);
+            for i in 0..=samples {
+                let s = s0 + span * i as f64 / samples as f64;
+                let z = height(s);
+                let (x, y) = (m[0] + d[0] * s, m[1] + d[1] * s);
+                sag = sag.max(z_start + (z_end - z_start) * (s - s0) / span - z);
+                if let Some(g) = ground.at(x, y) {
+                    clearance = clearance.min(z - g);
+                }
+                line.push([x, y, z]);
+            }
+            let k = fit.map_or(f64::INFINITY, |f| f[2]);
+            rows.push(vec![format!("{}", shapes.len() + 1), format!("{span:.2}"), format!("{sag:.3}"), if clearance.is_finite() { format!("{clearance:.2}") } else { String::new() }, if k.is_finite() { format!("{k:.1}") } else { "straight".into() }, part.len().to_string(), format!("{rms:.3}")]);
+            let mut values = vec![("sag".to_string(), sag), ("span".to_string(), span)];
+            if clearance.is_finite() {
+                values.push(("clearance".to_string(), clearance));
+            }
+            if k.is_finite() {
+                values.push(("catenary".to_string(), k));
+            }
+            shapes.push(FoundShape { kind: "wire".into(), points: line, closed: false, values });
+            if shapes.len() >= MOST_BOXES {
+                break;
+            }
+        }
+    }
+    let most_sag = shapes.iter().filter_map(|w| w.values.iter().find(|(k, _)| k == "sag").map(|(_, v)| *v)).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
+    let lowest = shapes.iter().filter_map(|w| w.values.iter().find(|(k, _)| k == "clearance").map(|(_, v)| *v)).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.min(v))));
+    let message = match (shapes.len(), most_sag) {
+        (0, _) | (_, None) => format!("{name}: no wire found more than {above} m above {}.", ground.words()),
+        (1, Some(sag)) => format!("{name}: 1 wire, its sag {sag:.2} m{}.", lowest.map_or(String::new(), |l| format!(", {l:.2} m above {} at its lowest", ground.words()))),
+        (n, Some(sag)) => format!("{name}: {n} wires, the largest sag {sag:.2} m{}.", lowest.map_or(String::new(), |l| format!(", the lowest {l:.2} m above {}", ground.words()))),
+    };
+    let table = Table { title: "Wires".into(), columns: ["Wire", "Span (m)", "Sag (m)", "Lowest above ground (m)", "Catenary (m)", "Points", "Fit RMS (m)"].map(String::from).to_vec(), rows };
+    Ok(Outcome { message, tables: vec![table], shapes, ..Outcome::default() })
+}

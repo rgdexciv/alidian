@@ -280,6 +280,14 @@ pub enum Job {
     Pavement { line: Vec<[f64; 3]>, every: f64, width: f64 },
     /// Curbs traced where a surface steps (in the engine).
     Curbs { low: f64, high: f64 },
+    /// Wires hanging in a zone, fitted as catenaries.
+    Wires {
+        name: String,
+        polygon: Vec<[f64; 2]>,
+        above: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ground: Option<Grid>,
+    },
     /// Poles, signs and trees standing in a zone, as boxes.
     Inventory {
         name: String,
@@ -392,6 +400,7 @@ impl Job {
             Job::Encroachment { .. } => "Encroachment",
             Job::Inventory { .. } => "Inventory",
             Job::Curbs { .. } => "Curbs",
+            Job::Wires { .. } => "Wires",
         }
     }
 
@@ -403,6 +412,7 @@ impl Job {
             Job::Clearance { name, line, reach, .. } => Job::Clearance { name: name.clone(), line: line.clone(), reach: *reach, ground: None },
             Job::Encroachment { name, polygon, above, .. } => Job::Encroachment { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
             Job::Inventory { name, polygon, above, .. } => Job::Inventory { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
+            Job::Wires { name, polygon, above, .. } => Job::Wires { name: name.clone(), polygon: polygon.clone(), above: *above, ground: None },
             other => other.clone(),
         }
     }
@@ -512,9 +522,12 @@ pub struct Outcome {
     /// What deviations were measured from, as resolved (a fitted plane).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<inspect::Reference>,
-    /// Boxes to draw round what was found (encroachments).
+    /// Boxes to draw round what was found (encroachments, poles, trees).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub boxes: Vec<inspect::FoundBox>,
+    /// Lines and polygons found (wires, walls), to draw.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shapes: Vec<extract::FoundShape>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -576,6 +589,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Overbreak { name, line, radius, every, slab } => inspect::overbreak(cloud, name, line, *radius, *every, *slab, progress),
         Job::Encroachment { name, polygon, above, ground } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), progress),
         Job::Inventory { name, polygon, above, ground } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), progress),
+        Job::Wires { name, polygon, above, ground } => extract::wires(cloud, name, polygon, *above, ground.as_ref(), progress),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
