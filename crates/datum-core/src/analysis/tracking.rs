@@ -209,3 +209,55 @@ impl Session {
         )
     }
 }
+
+impl Session {
+    /// The project as one printable HTML page: its date (given by the page),
+    /// the view's picture (a PNG as base64, else none), the clouds, and every
+    /// result with its message, tables and charts. All text is escaped; the
+    /// page has no scripts and reads nothing from outside.
+    pub fn report_html(&self, date: &str, picture: Option<&str>) -> String {
+        use super::track::{chart_svg, escape, png_data_url};
+        let mut out = String::from("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Datum report</title><style>body{font:14px/1.45 system-ui,sans-serif;color:#111;margin:32px;max-width:960px}h1{font-size:22px;margin:0}h2{font-size:17px;margin:28px 0 8px}h3{font-size:15px;margin:20px 0 4px}.date{color:#555}table{border-collapse:collapse;margin:6px 0 12px}th,td{border:1px solid #ccc;padding:3px 8px;text-align:left;font-size:13px}caption{text-align:left;font-weight:600;padding:4px 0}img{max-width:100%;border:1px solid #ccc}section{break-inside:avoid}@media print{body{margin:12mm}}</style></head><body>");
+        out.push_str(&format!("<h1>Datum report</h1><p class=\"date\">{}</p>", escape(date)));
+        if let Some(p) = picture.filter(|p| png_data_url(p)) {
+            out.push_str(&format!("<img src=\"{p}\" alt=\"The view\">"));
+        }
+        out.push_str("<h2>Clouds</h2><table><tr><th>Cloud</th><th>Points</th><th>East (m)</th><th>North (m)</th><th>Height (m)</th></tr>");
+        for (_, s) in self.scenes() {
+            let range = |k: usize| format!("{:.2} to {:.2}", s.tree.origin[k] + f64::from(s.tree.min[k]), s.tree.origin[k] + f64::from(s.tree.max[k]));
+            out.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>", escape(&s.name), s.tree.total, range(0), range(1), range(2)));
+        }
+        out.push_str("</table>");
+        out.push_str(&format!("<h2>Results</h2><p>{} results; the drawing holds {} objects.</p>", self.analyses.results.len(), self.drawing.objects.iter().count()));
+        for r in &self.analyses.results {
+            out.push_str(&format!("<section><h3>{} &mdash; {}</h3><p>{}</p>", escape(r.title), escape(&r.cloud), escape(&r.message)));
+            for t in &r.tables {
+                out.push_str(&format!("<table><caption>{}</caption><tr>", escape(&t.title)));
+                for c in &t.columns {
+                    out.push_str(&format!("<th>{}</th>", escape(c)));
+                }
+                out.push_str("</tr>");
+                for row in t.rows.iter().take(500) {
+                    out.push_str("<tr>");
+                    for cell in row {
+                        out.push_str(&format!("<td>{}</td>", escape(cell)));
+                    }
+                    out.push_str("</tr>");
+                }
+                if t.rows.len() > 500 {
+                    out.push_str(&format!("<tr><td colspan=\"{}\">{} more rows are in the result's CSV.</td></tr>", t.columns.len().max(1), t.rows.len() - 500));
+                }
+                out.push_str("</table>");
+            }
+            for c in r.charts.iter().take(20) {
+                let svg = chart_svg(c);
+                if !svg.is_empty() {
+                    out.push_str(&format!("<figure><figcaption>{}</figcaption>{svg}</figure>", escape(&c.title)));
+                }
+            }
+            out.push_str("</section>");
+        }
+        out.push_str("</body></html>");
+        out
+    }
+}

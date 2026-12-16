@@ -106,6 +106,11 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "save-geojson" && engine) save(new Blob([engine.drawing_geojson()], { type: "application/geo+json" }), "datum-drawing.geojson");
   else if (what === "save-dxf" && engine) save(new Blob([engine.drawing_dxf()], { type: "application/dxf" }), "datum-drawing.dxf");
   else if (what === "save-obj" && engine) save(new Blob([engine.drawing_obj()], { type: "model/obj" }), "datum-drawing.obj");
+  else if (what === "report" && engine) {
+    // Rust writes the page; it opens in a window of its own, to print or save as PDF.
+    const html = engine.report_html(new Date().toISOString().slice(0, 10), picture(1) ?? undefined);
+    window.open(URL.createObjectURL(new Blob([html], { type: "text/html" })), "_blank");
+  }
   else if (what === "save-project" && engine) save(new Blob([engine.project_json()], { type: "application/json" }), "datum-project.datum");
   else if (what === "open-project") chooseProject();
   else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "datum-labels.json");

@@ -45,13 +45,16 @@ export class Engine {
      * "right", "top", "bottom", or "tab" for the target's own stack.
      */
     static dock_side(x: number, y: number, w: number, h: number, tabbable: boolean): string;
+    /**
+     * Every drawn object as an ASCII DXF.
+     */
     drawing_dxf(): string;
     /**
      * Every drawn object as GeoJSON, in the cloud's own coordinates.
      */
     drawing_geojson(): string;
     /**
-     * Every drawn object as an ASCII DXF.
+     * The drawing's polygons as an OBJ file.
      */
     drawing_obj(): string;
     /**
@@ -176,6 +179,10 @@ export class Engine {
      * frames as they arrive.
      */
     recording_open(job: number, info: string): void;
+    /**
+     * The project as a printable HTML page, with the date and the view's picture the page hands over.
+     */
+    report_html(date: string, picture?: string | null): string;
     /**
      * Match the drawing buffer to the canvas's CSS size and the device pixel ratio.
      */
@@ -436,6 +443,7 @@ export interface InitOutput {
     readonly engine_project_restore: (a: number, b: number, c: number) => number;
     readonly engine_recording_active: (a: number) => number;
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly engine_report_html: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_resize: (a: number, b: number, c: number, d: number) => void;
     readonly engine_result_csv: (a: number, b: number) => [number, number];
     readonly engine_result_grid_ascii: (a: number, b: number, c: number) => [number, number];

@@ -690,11 +690,17 @@ impl Engine {
         datum_core::draw::export::geojson(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
     }
 
-    /// Every drawn object as an ASCII DXF.
+    /// The project as a printable HTML page, with the date and the view's picture the page hands over.
+    pub fn report_html(&self, date: String, picture: Option<String>) -> String {
+        self.session.report_html(&date, picture.as_deref())
+    }
+
+    /// The drawing's polygons as an OBJ file.
     pub fn drawing_obj(&self) -> String {
         datum_core::draw::export::obj(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
     }
 
+    /// Every drawn object as an ASCII DXF.
     pub fn drawing_dxf(&self) -> String {
         datum_core::draw::export::dxf(&self.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
     }

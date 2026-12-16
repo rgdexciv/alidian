@@ -139,6 +139,7 @@ export class Engine {
         }
     }
     /**
+     * Every drawn object as an ASCII DXF.
      * @returns {string}
      */
     drawing_dxf() {
@@ -170,7 +171,7 @@ export class Engine {
         }
     }
     /**
-     * Every drawn object as an ASCII DXF.
+     * The drawing's polygons as an OBJ file.
      * @returns {string}
      */
     drawing_obj() {
@@ -622,6 +623,35 @@ export class Engine {
         const ret = wasm.engine_recording_open(this.__wbg_ptr, val2, ptr0, len0);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * The project as a printable HTML page, with the date and the view's picture the page hands over.
+     * @param {string} date
+     * @param {string | null} [picture]
+     * @returns {string}
+     */
+    report_html(date, picture) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(date, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = isLikeNone(picture) ? 0 : passStringToWasm0(picture, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.engine_report_html(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            deferred3_0 = ret[0];
+            deferred3_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
     }
     /**

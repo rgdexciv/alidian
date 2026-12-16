@@ -337,3 +337,68 @@ pub fn compare(cloud: &dyn Cloud, name: &str, other_name: &str, kind: &str, othe
     let message = format!("{name} against {other_name}: {changed} points {kind} in {clusters_found} clusters, {unchanged} unchanged, {uncovered} where {other_name} has no points.");
     Ok(Outcome { message, boxes, change: Some([unchanged, changed, uncovered, clusters_found as u64]), occupancy: own.then_some(mine), ..Outcome::default() })
 }
+
+/// Text made safe to put in HTML.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whether a picture handed over is a PNG as base64 (and nothing else).
+pub fn png_data_url(picture: &str) -> bool {
+    picture.len() <= 20_000_000 && picture.strip_prefix("data:image/png;base64,").is_some_and(|b| !b.is_empty() && b.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/' || c == b'='))
+}
+
+/// A chart as an inline SVG: its line (broken where unknown), its axes' names and ranges.
+pub fn chart_svg(chart: &super::chart::Chart) -> String {
+    let (w, h, pad) = (640.0f64, 220.0f64, 40.0f64);
+    let known: Vec<[f64; 2]> = chart.line.iter().copied().filter(|p| p[0].is_finite() && p[1].is_finite()).collect();
+    if known.len() < 2 {
+        return String::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in &known {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let span = [(hi[0] - lo[0]).max(1e-9), (hi[1] - lo[1]).max(1e-9)];
+    let at = |p: [f64; 2]| ((pad + (p[0] - lo[0]) / span[0] * (w - 2.0 * pad)), (h - pad - (p[1] - lo[1]) / span[1] * (h - 2.0 * pad)));
+    let mut runs: Vec<Vec<String>> = vec![Vec::new()];
+    for (k, p) in chart.line.iter().enumerate() {
+        if chart.breaks.contains(&k) {
+            runs.push(Vec::new());
+        }
+        if p[0].is_finite() && p[1].is_finite() {
+            let (x, y) = at(*p);
+            if let Some(run) = runs.last_mut() {
+                run.push(format!("{x:.1},{y:.1}"));
+            }
+        }
+    }
+    let lines: String = runs.iter().filter(|r| r.len() >= 2).map(|r| format!("<polyline fill=\"none\" stroke=\"#3b6fd8\" stroke-width=\"1.5\" points=\"{}\"/>", r.join(" "))).collect();
+    format!(
+        "<svg viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" role=\"img\" aria-label=\"{title}\"><rect x=\"{pad}\" y=\"{pad}\" width=\"{iw}\" height=\"{ih}\" fill=\"none\" stroke=\"#ccc\"/>{lines}<text x=\"{pad}\" y=\"{ty}\" font-size=\"11\">{x}: {x0:.2} to {x1:.2}</text><text x=\"4\" y=\"{pad}\" font-size=\"11\">{y}: {y0:.2} to {y1:.2}</text></svg>",
+        title = escape(&chart.title),
+        iw = w - 2.0 * pad,
+        ih = h - 2.0 * pad,
+        ty = h - 10.0,
+        x = escape(&chart.x),
+        y = escape(&chart.y),
+        x0 = lo[0],
+        x1 = hi[0],
+        y0 = lo[1],
+        y1 = hi[1],
+    )
+}
