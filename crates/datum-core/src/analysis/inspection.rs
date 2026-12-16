@@ -120,6 +120,9 @@ impl Session {
             let k = args.get("grid").and_then(Value::as_u64).unwrap_or(0) as usize;
             let r = self.analyses.results.iter().find(|r| u64::from(r.id) == result).ok_or("There is no such result.")?;
             let g = r.grids.get(k).ok_or("That result has no such grid.")?;
+            if !super::lines::is_height(&g.name) {
+                return Err(format!("{} is not a surface of heights: choose a DTM or DSM.", g.name));
+            }
             let grid = g.grid.clone().ok_or_else(|| format!("{} is not held now: open its cloud to make it again.", g.name))?;
             (Reference::Grid { result: r.id, grid: k }, Some(grid))
         } else {

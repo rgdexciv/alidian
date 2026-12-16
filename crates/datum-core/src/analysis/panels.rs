@@ -8,7 +8,7 @@ use crate::session::Session;
 use serde_json::{json, Value};
 
 /// The blocks of spec section 10 that are built, in their order.
-const BLOCKS: [(&str, &str); 3] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering")];
+const BLOCKS: [(&str, &str); 4] = [("processing", "Processing"), ("terrain", "Terrain"), ("engineering", "Engineering"), ("inspection", "Inspection")];
 
 /// The Survey panel's choices: the block shown, the cloud its tools work on,
 /// and each tool's settings.
@@ -41,11 +41,21 @@ pub struct Survey {
     pub flood_from_mark: bool,
     /// The volume is measured against the second surface, not a level.
     pub volume_surface: bool,
+    /// Inspection: what a deviation is measured from ("level", "polygon" or
+    /// "grid"), its level and tolerance; a clearance's reach; the height an
+    /// encroachment stands above; pavement stations (every, width); a
+    /// tunnel's design radius, sections and their thickness.
+    pub deviation_from: &'static str,
+    pub deviation: [f64; 2],
+    pub reach: f64,
+    pub above: f64,
+    pub pavement: [f64; 2],
+    pub tunnel: [f64; 3],
 }
 
 impl Default for Survey {
     fn default() -> Survey {
-        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false }
+        Survey { block: "processing", cloud: None, denoise: [8.0, 2.5, 1.0], classify: [1.0, 0.3, 33.0, 0.3], onto: None, voxel: 0.5, scale: true, dtm: [1.0, 10.0], dsm: 1.0, contours: [1.0, 5.0], degrees: 20.0, grid: None, second: None, profile_width: 1.0, sections: [20.0, 40.0], level: 0.0, threshold: 500.0, flood: 0.0, flood_from_mark: false, volume_surface: false, deviation_from: "level", deviation: [0.0, 0.02], reach: 5.0, above: 3.0, pavement: [10.0, 7.0], tunnel: [3.0, 5.0, 0.5] }
     }
 }
 
@@ -68,6 +78,15 @@ fn setting(key: &str) -> Option<(f64, f64)> {
         "sections.every" | "sections.width" => (0.1, 10_000.0),
         "volume.level" | "flood.level" => (-20_000.0, 20_000.0),
         "drainage.threshold" => (2.0, 1e9),
+        "deviation.level" => (-20_000.0, 20_000.0),
+        "deviation.tolerance" => (0.0001, 100.0),
+        "clearance.reach" => (0.05, 100.0),
+        "encroachment.above" => (0.0, 1000.0),
+        "pavement.every" => (0.1, 1000.0),
+        "pavement.width" => (0.5, 100.0),
+        "tunnel.radius" => (0.3, 50.0),
+        "tunnel.every" => (0.1, 1000.0),
+        "tunnel.slab" => (0.02, 10.0),
         _ => return None,
     })
 }
@@ -153,6 +172,15 @@ impl Session {
                     self.survey.volume_surface = args.get("value").and_then(Value::as_bool).unwrap_or(!self.survey.volume_surface);
                     return Ok(());
                 }
+                if key == "deviation.from" {
+                    self.survey.deviation_from = match args.get("value").and_then(Value::as_str) {
+                        Some("level") => "level",
+                        Some("polygon") => "polygon",
+                        Some("grid") => "grid",
+                        _ => return Err("A deviation is measured from a level, a polygon's plane or a grid.".into()),
+                    };
+                    return Ok(());
+                }
                 let (lo, hi) = setting(key).ok_or("There is no such setting.")?;
                 let value = args.get("value").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).filter(|v: &f64| v.is_finite()).ok_or("Type a number.")?;
                 let value = value.clamp(lo, hi);
@@ -177,6 +205,15 @@ impl Session {
                     "volume.level" => s.level = value,
                     "flood.level" => s.flood = value,
                     "drainage.threshold" => s.threshold = value.round(),
+                    "deviation.level" => s.deviation[0] = value,
+                    "deviation.tolerance" => s.deviation[1] = value,
+                    "clearance.reach" => s.reach = value,
+                    "encroachment.above" => s.above = value,
+                    "pavement.every" => s.pavement[0] = value,
+                    "pavement.width" => s.pavement[1] = value,
+                    "tunnel.radius" => s.tunnel[0] = value,
+                    "tunnel.every" => s.tunnel[1] = value,
+                    "tunnel.slab" => s.tunnel[2] = value,
                     _ => s.voxel = value,
                 }
                 Ok(())
@@ -246,6 +283,10 @@ impl Session {
         }
         if self.survey.block == "engineering" {
             out.extend(self.engineering_tools());
+            return out;
+        }
+        if self.survey.block == "inspection" {
+            out.extend(self.inspection_tools(scene, busy.is_some()));
             return out;
         }
         let go = |label: &str, title: &str, job: Job| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: run("analysis.run", json!({ "scene": scene, "job": job })) }, busy.is_some());
@@ -487,6 +528,123 @@ impl Session {
         out
     }
 
+    /// The Inspection block's tools: each measures the cloud, a drawn object
+    /// or a surface, and says what it needs.
+    fn inspection_tools(&self, scene: u32, busy: bool) -> Vec<Widget> {
+        let primary = |label: &str, title: &str, r: crate::panel::Run| unless(Widget::Button { label: label.to_string(), title: title.to_string(), pressed: None, disabled: false, primary: true, run: r }, busy);
+        let mut out = Vec::new();
+        let grids = self.survey_grids();
+        let chosen = self.survey.grid.filter(|(r, k)| grids.iter().any(|(gr, gk, _)| gr == r && gk == k)).or_else(|| grids.first().map(|(r, k, _)| (*r, *k)));
+        if !grids.is_empty() {
+            out.push(Widget::Choice { label: "Surface".into(), columns: 1, options: grids.iter().map(|(gr, gk, label)| option(label, &format!("Use {label}"), chosen == Some((*gr, *gk)), run("survey.grid", json!({ "result": gr, "grid": gk })))).collect() });
+        }
+        let ground = chosen.map(|(r, k)| json!({ "result": r, "grid": k }));
+        let line = self.chosen_line(&Value::Null).ok();
+        let polygon = self.chosen_polygons(&Value::Null).ok().and_then(|p| p.into_iter().next());
+        let boxed = self.chosen_box(&Value::Null).ok();
+        let need_line = || text("Select a line (draw one with the line tool).", "warn");
+        let need_polygon = || text("Select a polygon (draw one with the polygon tool).", "warn");
+        let need_grid = || text("Needs a DTM: make one in the Terrain block.", "warn");
+        // Deviation.
+        let from = self.survey.deviation_from;
+        let [level, tolerance] = self.survey.deviation;
+        let mut deviation = vec![Widget::Choice {
+            label: "From".into(),
+            columns: 1,
+            options: [("level", "A level"), ("polygon", "A plane fitted in the selected polygon"), ("grid", "The surface chosen above")].iter().map(|(id, label)| option(label, &format!("Measure from {}", label.to_lowercase()), from == *id, run("survey.set", json!({ "key": "deviation.from", "value": id })))).collect(),
+        }];
+        if from == "level" {
+            deviation.push(number("Level (m)", level, "deviation.level"));
+        }
+        deviation.push(number("Tolerance (m)", tolerance, "deviation.tolerance"));
+        let args = match from {
+            "polygon" => polygon.as_ref().map(|_| json!({ "scene": scene, "polygon": true, "tolerance": tolerance })),
+            "grid" => chosen.map(|(r, k)| json!({ "scene": scene, "result": r, "grid": k, "tolerance": tolerance })),
+            _ => Some(json!({ "scene": scene, "level": level, "tolerance": tolerance })),
+        };
+        match (args, from) {
+            (Some(a), _) => deviation.push(primary("Measure deviation", "Measure each point's deviation, shown in colour with its histogram", run("analysis.deviation", a))),
+            (None, "polygon") => deviation.push(need_polygon()),
+            (None, _) => deviation.push(need_grid()),
+        }
+        out.push(tool("Deviation", "Each point's distance from what was meant, within a tolerance: shown in colour, with figures and a histogram.", deviation));
+        // Change between surfaces.
+        let others: Vec<&(u32, usize, String)> = grids.iter().filter(|(gr, gk, _)| Some((*gr, *gk)) != chosen).collect();
+        let earlier = self.survey.second.filter(|s| others.iter().any(|(gr, gk, _)| (*gr, *gk) == *s)).or_else(|| others.first().map(|(gr, gk, _)| (*gr, *gk)));
+        let mut change = Vec::new();
+        match (chosen, earlier) {
+            (None, _) => change.push(need_grid()),
+            (Some(_), None) => change.push(text("Needs two surfaces of the same place, then and now: make another DTM.", "warn")),
+            (Some((r, k)), Some((r2, k2))) => {
+                change.push(Widget::Choice { label: "Then".into(), columns: 1, options: others.iter().map(|(gr, gk, label)| option(label, &format!("Compare with {label}"), (*gr, *gk) == (r2, k2), run("survey.second", json!({ "result": gr, "grid": gk })))).collect() });
+                let (then, now) = (json!({ "result": r2, "grid": k2 }), json!({ "result": r, "grid": k }));
+                if self.measures.iter().any(|m| m.kind == crate::measure::Kind::Point) {
+                    change.push(primary("Compare at marks", "Read both surfaces at every Point mark", run("analysis.change", json!({ "a": then, "b": now }))));
+                } else {
+                    change.push(text("Mark places with the Point tool to compare them there.", "warn"));
+                }
+                change.push(primary("Change per cell", "The surface now minus then, cell by cell", run("analysis.cutfill", json!({ "a": now, "b": then }))));
+            }
+        }
+        if chosen.is_none() {
+            change.push(text("Mark places with the Point tool to compare them there.", "dim"));
+        }
+        out.push(tool("Change", "Settlement and heave: the surface now against then, at marked places and cell by cell.", change));
+        // Verticality and flatness.
+        let vertical = match &boxed {
+            Some((name, ..)) => vec![primary("Measure verticality", &format!("Measure the lean of the column in {name}"), run("analysis.verticality", json!({ "scene": scene })))],
+            None => vec![text("Select a box drawn round the column (the box tool).", "warn")],
+        };
+        out.push(tool("Verticality", "A column's lean in a box: its tilt, which way, and its top's offset.", vertical));
+        let flat = match &polygon {
+            Some((name, _)) => vec![primary("Measure flatness", &format!("Measure the floor in {name}"), run("analysis.flatness", json!({ "scene": scene })))],
+            None => vec![need_polygon()],
+        };
+        out.push(tool("Flatness", "A floor's plane, its deviations and its F-numbers (FF, FL).", flat));
+        // Clearance and encroachment.
+        let mut clear = vec![number("Reach (m)", self.survey.reach, "clearance.reach")];
+        match &line {
+            Some((name, _)) => {
+                let mut a = json!({ "scene": scene, "reach": self.survey.reach });
+                if let Some(g) = &ground {
+                    a["ground"] = g.clone();
+                }
+                clear.push(primary("Measure clearance", &format!("Find the nearest points to {name}"), run("analysis.clearance", a)));
+            }
+            None => clear.push(need_line()),
+        }
+        out.push(tool("Clearance", "The nearest points to a drawn line, and its height above the surface chosen above.", clear));
+        let mut zone = vec![number("Above the ground (m)", self.survey.above, "encroachment.above")];
+        match &polygon {
+            Some((name, _)) => {
+                let mut a = json!({ "scene": scene, "above": self.survey.above });
+                if let Some(g) = &ground {
+                    a["ground"] = g.clone();
+                }
+                zone.push(primary("Find encroachments", &format!("Find what stands too high in {name}"), run("analysis.encroachment", a)));
+            }
+            None => zone.push(need_polygon()),
+        }
+        out.push(tool("Encroachment", "What stands too high inside a zone, drawn as labelled boxes.", zone));
+        // Pavement and overbreak.
+        let [every, width] = self.survey.pavement;
+        let mut road = vec![number("Every (m)", every, "pavement.every"), number("Width (m)", width, "pavement.width")];
+        match (&line, chosen) {
+            (Some((name, _)), Some((r, k))) => road.push(primary("Measure pavement", &format!("Measure the road along {name}"), run("analysis.pavement", json!({ "result": r, "grid": k, "every": every, "width": width })))),
+            (None, _) => road.push(need_line()),
+            (_, None) => road.push(need_grid()),
+        }
+        out.push(tool("Pavement", "A road's fall either side, ruts under a 1.8 m straightedge, and how its slope changes along it.", road));
+        let [radius, along, slab] = self.survey.tunnel;
+        let mut tunnel = vec![number("Design radius (m)", radius, "tunnel.radius"), number("Every (m)", along, "tunnel.every"), number("Thickness (m)", slab, "tunnel.slab")];
+        match &line {
+            Some((name, _)) => tunnel.push(primary("Measure overbreak", &format!("Measure the tunnel along {name}"), run("analysis.overbreak", json!({ "scene": scene, "radius": radius, "every": along, "slab": slab })))),
+            None => tunnel.push(need_line()),
+        }
+        out.push(tool("Overbreak", "A tunnel's scan against its design radius along its axis, section by section.", tunnel));
+        out
+    }
+
     /// The title of the analysis running on a cloud, if one is.
     fn analyses_running_on(&self, scene: u32) -> Option<String> {
         self.analyses.running_on(scene).map(str::to_string)
@@ -556,6 +714,14 @@ impl Session {
                 items.push(text(format!("{} more charts are in the result's CSV.", r.charts.len() - 3), "dim"));
             }
             let mut buttons = Vec::new();
+            if let (Some(_), Job::Deviation { tolerance, .. }, false) = (&r.reference, &r.job, r.failed) {
+                let shown = self.color_mode() == crate::color::Mode::Deviation && self.deviation_shown().is_some_and(|(id, ..)| id == r.id);
+                if shown {
+                    items.push(text(format!("Shown in colour: blue below -{tolerance:.3} m, grey within, red above +{tolerance:.3} m; darker grey where unknown."), "dim"));
+                } else {
+                    buttons.push(button("Show in colour", "Colour the points by this deviation", run("analysis.deviation_show", json!({ "result": r.id }))));
+                }
+            }
             if r.transform.is_some() && !r.failed {
                 buttons.push(unless(button(if r.applied { "Applied" } else { "Apply" }, &format!("Move {} by this result", r.cloud), run("analysis.apply", json!({ "result": r.id }))), r.applied || r.stale || self.scene(r.scene).is_none()));
                 if r.stale {

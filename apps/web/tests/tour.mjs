@@ -193,6 +193,22 @@ async function tour(browser, theme) {
   await run(page, "view.top");
   await settle(page);
   await shoot(page, theme, "16-engineering");
+
+  // Inspection: the hills against a plane fitted in a pad, in colour, with the histogram.
+  const withPad = JSON.parse(await page.evaluate(() => window.__datum.project_json()));
+  const [x0, y0, x1, y1] = [scene.low[0] + 30, scene.low[1] + 30, scene.high[0] - 30, scene.high[1] - 30];
+  withPad.objects = [...(withPad.objects ?? []), { id: "tour-pad", name: "Pad", shape: { kind: "polygon", points: [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]] } }];
+  await page.evaluate((text) => window.__datum.project_open(text), JSON.stringify(withPad));
+  await run(page, "draw.select", { id: "tour-pad" });
+  await run(page, "survey.block", { block: "inspection" });
+  await run(page, "survey.set", { key: "deviation.from", value: "polygon" });
+  await run(page, "analysis.deviation", { polygon: true, tolerance: 0.5 });
+  await page.waitForTimeout(4000);
+  await run(page, "layout.show_survey");
+  await run(page, "layout.show_results");
+  await run(page, "view.top");
+  await settle(page);
+  await shoot(page, theme, "17-inspection");
   await page.close();
 }
 
