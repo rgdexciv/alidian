@@ -84,8 +84,26 @@ pub fn breaklines(grid: &Grid, degrees: f64) -> Vec<Vec<[f64; 3]>> {
             }
         }
     }
+    let mut out: Vec<Vec<[f64; 3]>> = Vec::new();
+    for path in traced(mask, cols, rows, LEAST_CELLS, MOST_LINES) {
+        let plan: Vec<[f64; 2]> = path.iter().map(|(c, r)| grid.centre(*c, *r)).collect();
+        let kept = super::contour::simplify(&plan, grid.cell * 0.25);
+        let line: Vec<[f64; 3]> = kept.iter().filter_map(|p| grid.at(p[0], p[1]).map(|z| [p[0], p[1], f64::from(z)])).collect();
+        if line.len() >= 2 {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// A mask of cells thinned to lines one cell wide and followed, from their
+/// ends first, then round rings: each line its cells in order, at least
+/// `least` of them, at most `most` lines.
+pub(crate) fn traced(mut mask: Vec<bool>, cols: usize, rows: usize, least: usize, most: usize) -> Vec<Vec<(usize, usize)>> {
+    if mask.len() != cols.saturating_mul(rows) {
+        return Vec::new();
+    }
     thin(&mut mask, cols, rows);
-    // Follow the lines: from their ends first, then rings.
     let on = |m: &[bool], c: i64, r: i64| c >= 0 && r >= 0 && (c as usize) < cols && (r as usize) < rows && m.get(r as usize * cols + c as usize).copied().unwrap_or(false);
     const AROUND: [(i64, i64); 8] = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
     let degree = |m: &[bool], c: i64, r: i64| AROUND.iter().filter(|(dc, dr)| on(m, c + dc, r + dr)).count();
@@ -105,9 +123,9 @@ pub fn breaklines(grid: &Grid, degrees: f64) -> Vec<Vec<[f64; 3]>> {
             }
         }
     }
-    let mut out: Vec<Vec<[f64; 3]>> = Vec::new();
+    let mut out: Vec<Vec<(usize, usize)>> = Vec::new();
     for (c0, r0) in starts {
-        if !on(&left, c0, r0) || out.len() >= MOST_LINES {
+        if !on(&left, c0, r0) || out.len() >= most {
             continue;
         }
         let mut path = vec![(c0, r0)];
@@ -123,14 +141,8 @@ pub fn breaklines(grid: &Grid, degrees: f64) -> Vec<Vec<[f64; 3]>> {
             }
             path.push((c, r));
         }
-        if path.len() < LEAST_CELLS {
-            continue;
-        }
-        let plan: Vec<[f64; 2]> = path.iter().map(|(c, r)| grid.centre(*c as usize, *r as usize)).collect();
-        let kept = super::contour::simplify(&plan, grid.cell * 0.25);
-        let line: Vec<[f64; 3]> = kept.iter().filter_map(|p| grid.at(p[0], p[1]).map(|z| [p[0], p[1], f64::from(z)])).collect();
-        if line.len() >= 2 {
-            out.push(line);
+        if path.len() >= least {
+            out.push(path.into_iter().map(|(c, r)| (c as usize, r as usize)).collect());
         }
     }
     out

@@ -278,6 +278,8 @@ pub enum Job {
     Overbreak { name: String, line: Vec<[f64; 3]>, radius: f64, every: f64, slab: f64 },
     /// A road's cross-fall, ruts and roughness from a surface grid (in the engine).
     Pavement { line: Vec<[f64; 3]>, every: f64, width: f64 },
+    /// Curbs traced where a surface steps (in the engine).
+    Curbs { low: f64, high: f64 },
     /// Poles, signs and trees standing in a zone, as boxes.
     Inventory {
         name: String,
@@ -389,6 +391,7 @@ impl Job {
             Job::Pavement { .. } => "Pavement",
             Job::Encroachment { .. } => "Encroachment",
             Job::Inventory { .. } => "Inventory",
+            Job::Curbs { .. } => "Curbs",
         }
     }
 
@@ -573,7 +576,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Overbreak { name, line, radius, every, slab } => inspect::overbreak(cloud, name, line, *radius, *every, *slab, progress),
         Job::Encroachment { name, polygon, above, ground } => inspect::encroachment(cloud, name, polygon, *above, ground.as_ref(), progress),
         Job::Inventory { name, polygon, above, ground } => extract::inventory(cloud, name, polygon, *above, ground.as_ref(), progress),
-        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } => Err("This is worked out from a grid, in the engine.".into()),
+        Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
 

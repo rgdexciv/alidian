@@ -244,3 +244,55 @@ pub fn inventory(cloud: &dyn Cloud, name: &str, polygon: &[[f64; 2]], above: f64
     let table = Table { title: "Inventory".into(), columns: ["Thing", "Kind", "Height (m)", "Width (m)", "X", "Y", "Points"].map(String::from).to_vec(), rows };
     Ok(Outcome { message, tables: vec![table], boxes: found, ..Outcome::default() })
 }
+
+/// Where the ground steps between `low` and `high` metres within two cells
+/// (across the step, both ways), with level ground beyond it on each side
+/// (a ramp's sides slope as it does), thinned and traced into lines at
+/// least a metre long, each with its mean step.
+pub fn curbs(grid: &Grid, low: f64, high: f64) -> Result<Vec<(Vec<[f64; 3]>, f64)>, String> {
+    if !(0.01..=2.0).contains(&low) || !(0.01..=2.0).contains(&high) || low >= high {
+        return Err("A curb's step is from 1 cm to 2 m, its least below its most.".into());
+    }
+    grid.check()?;
+    let (cols, rows) = (grid.cols, grid.rows);
+    let z = |c: i64, r: i64| -> Option<f64> { (c >= 0 && r >= 0).then(|| grid.get(c as usize, r as usize)).flatten().map(f64::from) };
+    let mut mask = vec![false; cols * rows];
+    let mut steps = vec![0.0f64; cols * rows];
+    for r in 0..rows as i64 {
+        for c in 0..cols as i64 {
+            for (dc, dr) in [(1i64, 0i64), (0, 1)] {
+                let (Some(a), Some(b)) = (z(c - dc, r - dr), z(c + dc, r + dr)) else {
+                    continue;
+                };
+                let step = (b - a).abs();
+                if !(low..=high).contains(&step) {
+                    continue;
+                }
+                // Level beyond the step on both sides.
+                let level = |near: Option<f64>, far: Option<f64>| matches!((near, far), (Some(n), Some(f)) if (n - f).abs() < step / 3.0);
+                if !level(z(c - dc, r - dr), z(c - 3 * dc, r - 3 * dr)) || !level(z(c + dc, r + dr), z(c + 3 * dc, r + 3 * dr)) {
+                    continue;
+                }
+                let k = r as usize * cols + c as usize;
+                if let (Some(m), Some(s)) = (mask.get_mut(k), steps.get_mut(k)) {
+                    *m = true;
+                    *s = s.max(step);
+                }
+            }
+        }
+    }
+    let least = ((1.0 / grid.cell).ceil() as usize).clamp(3, 1000);
+    let mut out = Vec::new();
+    for path in super::edges::traced(mask, cols, rows, least, 5000) {
+        let found: Vec<f64> = path.iter().filter_map(|(c, r)| steps.get(r * cols + c).copied()).filter(|s| *s > 0.0).collect();
+        let mean = if found.is_empty() { 0.0 } else { found.iter().sum::<f64>() / found.len() as f64 };
+        let plan: Vec<[f64; 2]> = path.iter().map(|(c, r)| grid.centre(*c, *r)).collect();
+        let kept = super::contour::simplify(&plan, grid.cell * 0.25);
+        let line: Vec<[f64; 3]> = kept.iter().filter_map(|p| grid.at(p[0], p[1]).map(|z| [p[0], p[1], f64::from(z)])).collect();
+        let length: f64 = line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        if line.len() >= 2 && length >= 1.0 && mean > 0.0 {
+            out.push((line, mean));
+        }
+    }
+    Ok(out)
+}
