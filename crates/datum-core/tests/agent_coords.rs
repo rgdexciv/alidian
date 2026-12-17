@@ -168,3 +168,26 @@ fn the_view_frames_a_place() {
         assert!(s.run("view.frame", &bad).is_err(), "{bad} is refused");
     }
 }
+
+#[test]
+fn huge_shapes_are_refused_before_heavy_work() {
+    let mut s = open();
+    let ring = |n: usize| -> Vec<[f64; 3]> { (0..n).map(|i| { let t = i as f64 / n as f64 * std::f64::consts::TAU; at(10.0 + 8.0 * t.cos(), 10.0 + 8.0 * t.sin(), 0.0) }).collect() };
+    // Corners past the cap are refused before the crossing check (which grows with their square).
+    let why = s.run("draw.add", &json!({ "shape": { "kind": "polygon", "points": ring(2_001) } })).unwrap_err();
+    assert!(why.contains("2000"), "{why}");
+    assert!(s.run("draw.add", &json!({ "shape": { "kind": "polygon", "points": ring(2_000) } })).is_ok());
+    let line: Vec<[f64; 3]> = (0..10_001).map(|i| at(i as f64 * 0.01, 0.0, 0.0)).collect();
+    assert!(s.run("draw.add", &json!({ "shape": { "kind": "polyline", "points": line } })).unwrap_err().contains("10000"));
+    // A curve that swings up and down as well as across.
+    let wavy = |n: usize| -> Vec<[f64; 3]> { (0..n).map(|i| at(i as f64 * 1000.0, if i % 2 == 0 { 0.0 } else { 1000.0 }, if i % 3 == 0 { 0.0 } else { 500.0 })).collect() };
+    assert!(s.run("draw.add", &json!({ "shape": { "kind": "spline", "points": wavy(501) } })).unwrap_err().contains("500"));
+    // A curve fine enough to need too many points is refused by what it would make.
+    s.run("draw.tolerance", &json!({ "m": 0.001 })).unwrap();
+    let why = s.run("draw.add", &json!({ "shape": { "kind": "spline", "points": wavy(400) } })).unwrap_err();
+    assert!(why.contains("50000"), "{why}");
+    for o in objects(&s) {
+        let n = o["shape"]["points"].as_array().map_or(0, Vec::len);
+        assert!(n <= 50_000, "{n} points kept");
+    }
+}

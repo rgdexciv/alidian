@@ -16,8 +16,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 
-/// Corners a drawing given by coordinates may have.
-pub const MOST_SHAPE_POINTS: usize = 100_000;
+/// Points a line given by coordinates may have.
+pub const MOST_LINE_POINTS: usize = 10_000;
+/// Corners a polygon given by coordinates may have: its crossing check grows
+/// with their square.
+pub const MOST_POLYGON_CORNERS: usize = 2_000;
+/// Points a curve given by coordinates may pass through: each span becomes
+/// up to a thousand points.
+pub const MOST_CURVE_POINTS: usize = 500;
+/// Points a finished drawing given by coordinates may have.
+pub const MOST_DRAWN_POINTS: usize = 50_000;
 
 /// What snaps, how near counts, and how finely curves are drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -632,8 +640,20 @@ impl Session {
             };
             Shape::Cuboid { center, size, yaw }
         } else {
-            let placed: Vec<DVec3> = crate::tool::world_points(shape.get("points"), "points", MOST_SHAPE_POINTS)?.into_iter().map(DVec3::from).collect();
-            tools::finish(kind, &placed, self.drawing.settings.curve_tolerance, &|_| None)?
+            let most = match kind {
+                ToolKind::Polygon => MOST_POLYGON_CORNERS,
+                ToolKind::Spline => MOST_CURVE_POINTS,
+                ToolKind::Arc => 3,
+                _ => MOST_LINE_POINTS,
+            };
+            let placed: Vec<DVec3> = crate::tool::world_points(shape.get("points"), "points", most)?.into_iter().map(DVec3::from).collect();
+            let made = tools::finish(kind, &placed, self.drawing.settings.curve_tolerance, &|_| None)?;
+            if let Shape::Polyline { points } | Shape::Polygon { points } = &made {
+                if points.len() > MOST_DRAWN_POINTS {
+                    return Err(format!("That would make a drawing of {} points; at most {MOST_DRAWN_POINTS} are made from coordinates. Give fewer points, or a coarser curve with draw.tolerance.", points.len()));
+                }
+            }
+            made
         };
         let class = match args.get("label").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()) {
             None => None,
