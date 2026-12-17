@@ -5,7 +5,12 @@
 // file only passes on other people's.
 //
 //   bash scripts/win.sh cargo metadata --format-version 1 --filter-platform wasm32-unknown-unknown > .superpowers/cargo-metadata.json
-//   node scripts/notices.mjs .superpowers/cargo-metadata.json
+//   bash scripts/win.sh cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnu > .superpowers/cargo-metadata-windows.json
+//   bash scripts/win.sh cargo metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu > .superpowers/cargo-metadata-linux.json
+//   node scripts/notices.mjs .superpowers/cargo-metadata.json .superpowers/cargo-metadata-windows.json .superpowers/cargo-metadata-linux.json
+//
+// The last two are for datum-mcp, the program agents start: its crates are
+// those of its Windows and its Linux build together.
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,22 +31,32 @@ function texts(dir) {
     .map((name) => `--- ${name} ---\n${readFileSync(join(dir, name), "utf8").trim()}`);
 }
 
-// Crates: those the engine is built from, not tests or build tools.
-const byId = new Map(metadata.packages.map((p) => [p.id, p]));
-const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
-const own = new Set(metadata.workspace_members);
-const wasm = metadata.workspace_members.find((id) => byId.get(id)?.name === "datum-wasm");
-const shipped = new Set();
-const walk = [wasm];
-while (walk.length) {
-  const id = walk.pop();
-  for (const dep of nodes.get(id)?.deps ?? []) {
-    if (!dep.dep_kinds.some((k) => k.kind === null) || shipped.has(dep.pkg)) continue;
-    shipped.add(dep.pkg);
-    walk.push(dep.pkg);
+/** The crates a workspace member is built from (not tests or build tools), by name and version. */
+function shippedBy(meta, member) {
+  const byId = new Map(meta.packages.map((p) => [p.id, p]));
+  const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
+  const own = new Set(meta.workspace_members);
+  const start = meta.workspace_members.find((id) => byId.get(id)?.name === member);
+  if (!start) throw new Error(`${member} is not in the workspace.`);
+  const shipped = new Set();
+  const walk = [start];
+  while (walk.length) {
+    const id = walk.pop();
+    for (const dep of nodes.get(id)?.deps ?? []) {
+      if (!dep.dep_kinds.some((k) => k.kind === null) || shipped.has(dep.pkg)) continue;
+      shipped.add(dep.pkg);
+      walk.push(dep.pkg);
+    }
   }
+  return [...shipped].filter((id) => !own.has(id)).map((id) => byId.get(id));
 }
-const crates = [...shipped].filter((id) => !own.has(id)).map((id) => byId.get(id)).sort((a, b) => a.name.localeCompare(b.name));
+
+/** Packages by name and version, once each, by name. */
+const unique = (list) => [...new Map(list.map((c) => [`${c.name} ${c.version}`, c])).values()].sort((a, b) => a.name.localeCompare(b.name));
+
+const crates = unique(shippedBy(metadata, "datum-wasm"));
+const programs = process.argv.slice(3).map((file) => JSON.parse(readFileSync(file, "utf8")));
+const mcpCrates = unique(programs.flatMap((meta) => shippedBy(meta, "datum-mcp")));
 
 // npm packages: everything installed for running the page, not for building or testing it.
 const lock = JSON.parse(readFileSync(join(root, "apps/web/package-lock.json"), "utf8"));
@@ -56,10 +71,17 @@ for (const c of crates) {
   out += `\n${c.name} ${c.version} — ${c.license ?? "see below"}${c.repository ? ` — ${c.repository}` : ""}\n`;
   for (const t of texts(fromWsl(dirname(c.manifest_path)))) out += `${t}\n`;
 }
+if (programs.length) {
+  out += `\n== Rust crates compiled into datum-mcp, the program agents start (${mcpCrates.length}) ==\n`;
+  for (const c of mcpCrates) {
+    out += `\n${c.name} ${c.version} — ${c.license ?? "see below"}${c.repository ? ` — ${c.repository}` : ""}\n`;
+    for (const t of texts(fromWsl(dirname(c.manifest_path)))) out += `${t}\n`;
+  }
+}
 out += `\n== npm packages in the page (${npm.length}) ==\n`;
 for (const p of npm) {
   out += `\n${p.name} ${p.version} — ${p.license}\n`;
   for (const t of texts(p.dir)) out += `${t}\n`;
 }
 writeFileSync(join(root, "apps/web/public/third-party-notices.txt"), out);
-console.log(`${crates.length} crates, ${npm.length} npm packages, ${Math.round(out.length / 1024)} KB`);
+console.log(`${crates.length} engine crates, ${mcpCrates.length} datum-mcp crates, ${npm.length} npm packages, ${Math.round(out.length / 1024)} KB`);

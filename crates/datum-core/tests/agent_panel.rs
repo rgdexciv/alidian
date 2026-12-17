@@ -157,3 +157,25 @@ fn an_old_saved_layout_still_loads() {
     s.run("layout.show_agents", &Value::Null).unwrap();
     assert!(s.settings().dock.panels().iter().any(|p| p == "agents"));
 }
+
+#[test]
+fn the_panel_links_the_downloads() {
+    let s = Session::new();
+    let p = agents(&s);
+    fn actions(v: &Value, out: &mut Vec<Value>) {
+        if v.get("w").and_then(Value::as_str) == Some("action") {
+            out.push(v.clone());
+        }
+        for key in ["widgets", "items"] {
+            for w in v.get(key).and_then(Value::as_array).into_iter().flatten() {
+                actions(w, out);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    actions(&p, &mut found);
+    let downloads: Vec<&Value> = found.iter().filter(|a| a["what"] == "download").collect();
+    let paths: Vec<&str> = downloads.iter().filter_map(|a| a["args"]["path"].as_str()).collect();
+    assert_eq!(paths, ["/downloads/datum-mcp-windows-x64.exe", "/downloads/datum-mcp-linux-x64"], "{p}");
+    assert!(downloads.iter().all(|a| a["label"].as_str().is_some_and(|l| l.starts_with("Download for "))));
+}

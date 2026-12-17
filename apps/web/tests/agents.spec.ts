@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -361,4 +361,29 @@ test("a recorded recipe replays over two files and saves each file's results", a
   // Each file's summary is a result of its own.
   const results = JSON.parse(await agent.ok("datum_read", { topic: "analysis" })).results as Array<{ cloud: string }>;
   expect(results.map((r) => r.cloud)).toEqual(expect.arrayContaining(["a.las", "b.las"]));
+});
+
+test("the programs can be downloaded, from the site and the Agents panel", async ({ page, request }) => {
+  for (const name of ["datum-mcp-windows-x64.exe", "datum-mcp-linux-x64"]) {
+    const response = await request.get(`/downloads/${name}`);
+    expect(response.status(), name).toBe(200);
+    expect((await response.body()).length, name).toBeGreaterThan(1_000_000);
+  }
+  // From the empty page: the button allows agents and shows their panel.
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await ready(page);
+  await page.getByRole("button", { name: "Let an AI agent work here" }).click();
+  await expect(page.getByText("Stop every agent")).toBeVisible();
+  expect((await topic<{ allow: boolean }>(page, "agents")).allow).toBe(true);
+  for (const [button, name] of [["Download for Windows", "datum-mcp-windows-x64.exe"], ["Download for Linux", "datum-mcp-linux-x64"]]) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: button }).click()]);
+    expect(download.suggestedFilename()).toBe(name);
+  }
+  // The program says the version it was built as: the workspace's.
+  const workspace = readFileSync(resolve(__dirname, "..", "..", "..", "Cargo.toml"), "utf8").match(/\[workspace\.package\][^[]*?version\s*=\s*"([^"]+)"/)?.[1];
+  expect(workspace).toBeTruthy();
+  const said = spawnSync(program(), ["--version"], { encoding: "utf8" });
+  expect(said.stdout.trim()).toBe(`datum-mcp ${workspace}`);
+  expect(errors).toEqual([]);
 });

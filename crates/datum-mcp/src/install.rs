@@ -39,8 +39,8 @@ impl Env<'static> {
     /// This computer.
     pub fn here(exe: PathBuf) -> Env<'static> {
         Env {
-            home: dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")),
-            config_dir: dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")),
+            home: crate::config::home_dir().unwrap_or_else(|| PathBuf::from(".")),
+            config_dir: crate::config::config_dir().unwrap_or_else(|| PathBuf::from(".")),
             exe,
             has: Box::new(|name| find_on_path(name).is_some()),
             run: Box::new(|program, args| {

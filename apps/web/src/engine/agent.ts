@@ -122,6 +122,9 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
   let retry: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const receiving = new Map<number, Receiving>();
+  // While no datum-mcp runs, try again less and less often: 2 s, then up to 15 s.
+  let tries = 0;
+  const wait = () => Math.min(15_000, 2000 * 2 ** Math.min(3, tries++));
 
   const settings = (): { allow: boolean; port: number } => {
     try {
@@ -293,12 +296,13 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     try {
       ws = new WebSocket(`ws://127.0.0.1:${port}/page`);
     } catch {
-      retry = setTimeout(connect, 2000);
+      retry = setTimeout(connect, wait());
       return;
     }
     ws.binaryType = "arraybuffer";
     socket = ws;
     ws.onopen = () => {
+      tries = 0;
       send({ hello: { version, protocol: PROTOCOL } });
       onVisibility();
     };
@@ -324,7 +328,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
       } catch {
         // The engine has gone with its page.
       }
-      if (!disposed && settings().allow) retry ??= setTimeout(connect, 2000);
+      if (!disposed && settings().allow) retry ??= setTimeout(connect, wait());
     };
   };
 

@@ -223,6 +223,18 @@ export function FileDrop() {
           <button type="button" className="mt-5 h-8 rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink)] transition-colors hover:bg-[var(--hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]" onClick={chooseFiles}>
             Choose a file
           </button>
+          <button
+            type="button"
+            className="mt-2 h-7 rounded-md px-2.5 text-[12px] text-[var(--ink-dim)] transition-colors hover:bg-[var(--hover)] hover:text-[var(--ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]"
+            onClick={() => {
+              // Allow agents and show the Agents panel: its downloads and how to connect.
+              const engine = useStore.getState().engine;
+              engine?.run("agents.allow", JSON.stringify({ on: true }));
+              engine?.run("layout.show_agents", "");
+            }}
+          >
+            Let an AI agent work here
+          </button>
           <p className="mt-6 text-[11.5px] text-[var(--ink-dim)]">
             Everything stays on this computer. <kbd className="rounded border border-[var(--line)] px-1.5 py-px text-[10.5px]">Ctrl</kbd> <kbd className="rounded border border-[var(--line)] px-1.5 py-px text-[10.5px]">K</kbd> lists every command.
           </p>

@@ -100,6 +100,13 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   if (what === "open") chooseFiles();
   else if (what === "folder") chooseFolder();
   else if (what === "notices") window.open("/third-party-notices.txt", "_blank", "noopener");
+  else if (what === "download" && args && /^\/downloads\/[\w.-]+$/.test(String(args.path))) {
+    // A program the site serves, such as datum-mcp: saved under its own name.
+    const link = document.createElement("a");
+    link.href = String(args.path);
+    link.download = String(args.path).split("/").pop() ?? "";
+    link.click();
+  }
   else if (what === "clear-cache" && engine) engine.say(await clearKept());
   else if (what === "export" && args) exportScene(Number(args.scene), String(args.name), String(args.format));
   else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "datum-measurements.csv");

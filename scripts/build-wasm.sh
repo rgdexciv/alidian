@@ -8,6 +8,10 @@ source ~/.cargo/env 2>/dev/null || true
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/.cache/datum-target}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+# Paths of this computer (the home folder, with the user name in it, and the
+# project folder) are written plainly as ~ and . in what is built, so the
+# files the site serves carry none of them.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=."
 MODE=--release
 if [ "$1" = "--dev" ]; then MODE=--dev; fi
 wasm-pack build crates/datum-wasm --target web $MODE --out-dir ../../apps/web/src/wasm/pkg --out-name datum_wasm --no-pack
@@ -25,5 +29,9 @@ fi
 
 mkdir -p apps/web/public/wasm
 cp apps/web/src/wasm/pkg/datum_wasm_bg.wasm apps/web/public/wasm/datum_wasm_bg.wasm
+if grep -a -q -e "$HOME" -e "$PWD" apps/web/public/wasm/datum_wasm_bg.wasm; then
+  echo "build-wasm: the engine still holds a path of this computer" >&2
+  exit 1
+fi
 rm -f apps/web/src/wasm/pkg/.gitignore
 ls -la apps/web/public/wasm

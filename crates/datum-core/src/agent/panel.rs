@@ -3,7 +3,7 @@
 
 use super::recipe;
 use super::Level;
-use crate::panel::{button, group, heading, option, run, text, toggle, with, Widget};
+use crate::panel::{action, button, group, heading, option, run, text, toggle, with, Widget};
 use crate::session::Session;
 use serde_json::{json, Value};
 
@@ -103,6 +103,8 @@ impl Session {
             "How to connect",
             vec![
                 text("1. Put datum-mcp on this computer.", "plain"),
+                action("Download for Windows", "download", json!({ "path": "/downloads/datum-mcp-windows-x64.exe" }), false),
+                action("Download for Linux", "download", json!({ "path": "/downloads/datum-mcp-linux-x64" }), false),
                 text("2. Run datum-mcp install: it adds Datum to Claude Code, Antigravity, Cursor, VS Code, Gemini CLI and Codex.", "plain"),
                 text("Or by hand: claude mcp add datum -- datum-mcp, or agy mcp add datum datum-mcp.", "dim"),
                 text("3. Switch on Allow agents above. Agents read and write files only in the Datum folder of your home folder.", "plain"),

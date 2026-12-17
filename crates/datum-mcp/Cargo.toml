@@ -15,7 +15,6 @@ path = "src/main.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-dirs = "=7.0.0"
 getrandom = "=0.4.3"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "io-std", "fs"] }
 axum = { version = "=0.8.9", default-features = false, features = ["tokio", "http1", "ws", "query"] }

@@ -32,6 +32,7 @@ export interface Topics {
   layout: { dock: unknown; open: string[]; panels: string[]; saved: string[] };
   panels: unknown[];
   toolbar: unknown[];
+  agents: { allow: boolean; level: string; stopped: boolean };
 }
 
 interface Store {

@@ -4,6 +4,7 @@
 //! the origins allowed to connect, and a secret made on the first run.
 
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -65,12 +66,48 @@ pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
     Ok(if cfg!(windows) { PathBuf::from(strip_verbatim(&real.to_string_lossy())) } else { real })
 }
 
+fn set(v: Option<OsString>) -> Option<PathBuf> {
+    v.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// The user's home folder, from the environment `var` reads: USERPROFILE on
+/// Windows (HOME when it is missing), HOME elsewhere.
+pub fn home_dir_from(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if windows {
+        set(var("USERPROFILE")).or_else(|| set(var("HOME")))
+    } else {
+        set(var("HOME"))
+    }
+}
+
+/// The folder for programs' settings: APPDATA on Windows, Application
+/// Support on macOS, XDG_CONFIG_HOME (when absolute) or ~/.config elsewhere.
+pub fn config_dir_from(windows: bool, mac: bool, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if windows {
+        return set(var("APPDATA"));
+    }
+    if mac {
+        return home_dir_from(false, &var).map(|h| h.join("Library").join("Application Support"));
+    }
+    set(var("XDG_CONFIG_HOME")).filter(|p| p.is_absolute()).or_else(|| home_dir_from(false, &var).map(|h| h.join(".config")))
+}
+
+/// This computer's home folder.
+pub fn home_dir() -> Option<PathBuf> {
+    home_dir_from(cfg!(windows), |k| std::env::var_os(k))
+}
+
+/// This computer's settings folder.
+pub fn config_dir() -> Option<PathBuf> {
+    config_dir_from(cfg!(windows), cfg!(target_os = "macos"), |k| std::env::var_os(k))
+}
+
 /// The default folder: `DATUM_HOME` when set, else `Datum` in the home folder.
 pub fn default_home() -> PathBuf {
     if let Some(home) = std::env::var_os("DATUM_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(home);
     }
-    dirs::home_dir().map_or_else(|| PathBuf::from("Datum"), |h| h.join("Datum"))
+    home_dir().map_or_else(|| PathBuf::from("Datum"), |h| h.join("Datum"))
 }
 
 fn new_secret() -> Result<String, String> {

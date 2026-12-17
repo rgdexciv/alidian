@@ -37,8 +37,12 @@ function StatusLine() {
 
 /** The whole window: the panels laid out around the 3D view. */
 export function Shell() {
-  // Until something is open (or being opened) the view has the window to itself.
-  const busy = (useTopic("scene")?.scenes.length ?? 0) + (useTopic("jobs")?.length ?? 0) > 0;
+  // Until something is open (or being opened) the view has the window to
+  // itself; with agents allowed the panels show, so the Agents panel can.
+  const agents = useTopic("agents")?.allow ?? false;
+  const scenes = useTopic("scene")?.scenes.length ?? 0;
+  const jobs = useTopic("jobs")?.length ?? 0;
+  const busy = agents || scenes + jobs > 0;
   // The page's own colours follow the theme the engine holds.
   const theme = useTopic("look")?.theme ?? "dark";
   useEffect(() => {

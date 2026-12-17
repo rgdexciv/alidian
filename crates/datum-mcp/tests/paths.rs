@@ -209,3 +209,24 @@ fn a_path_outside_is_refused_by_its_text_first() {
         assert!(folders.new_file(&link.join("b.csv").to_string_lossy(), "b.csv").unwrap_err().contains("outside"));
     }
 }
+
+#[test]
+fn the_home_and_settings_folders_come_from_the_usual_places() {
+    use datum_mcp::config::{config_dir_from, home_dir_from};
+    use std::ffi::OsString;
+    let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v));
+    // Windows: the user's profile, and Roaming for settings.
+    assert_eq!(home_dir_from(true, env(&[("USERPROFILE", r"C:\Users\ana"), ("HOME", "/x")])), Some(PathBuf::from(r"C:\Users\ana")));
+    assert_eq!(config_dir_from(true, false, env(&[("APPDATA", r"C:\Users\ana\AppData\Roaming")])), Some(PathBuf::from(r"C:\Users\ana\AppData\Roaming")));
+    // Linux: HOME, and XDG_CONFIG_HOME or ~/.config.
+    assert_eq!(home_dir_from(false, env(&[("HOME", "/home/ana")])), Some(PathBuf::from("/home/ana")));
+    assert_eq!(config_dir_from(false, false, env(&[("HOME", "/home/ana")])), Some(PathBuf::from("/home/ana/.config")));
+    assert_eq!(config_dir_from(false, false, env(&[("HOME", "/home/ana"), ("XDG_CONFIG_HOME", "/cfg")])), Some(PathBuf::from("/cfg")));
+    // A relative XDG_CONFIG_HOME is ignored, as the XDG rules say.
+    assert_eq!(config_dir_from(false, false, env(&[("HOME", "/home/ana"), ("XDG_CONFIG_HOME", "cfg")])), Some(PathBuf::from("/home/ana/.config")));
+    // macOS: Application Support.
+    assert_eq!(config_dir_from(false, true, env(&[("HOME", "/Users/ana")])), Some(PathBuf::from("/Users/ana/Library/Application Support")));
+    // Nothing set, or set empty: none.
+    assert_eq!(home_dir_from(false, env(&[("HOME", "")])), None);
+    assert_eq!(config_dir_from(true, false, env(&[])), None);
+}
