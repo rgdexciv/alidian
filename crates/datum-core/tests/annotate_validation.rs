@@ -118,3 +118,44 @@ fn a_finding_takes_you_to_its_object_and_frame() {
     let target = s.camera.target;
     assert!(((f64::from(target.x) + o[0]) - 512_013.0).abs() < 0.5 && ((f64::from(target.y) + o[1]) - 4_649_010.0).abs() < 0.5, "{target}");
 }
+
+/// How many findings the Validation panel lists under a rule's title, and
+/// its button for more of them.
+fn listed(s: &Session, title: &str) -> (usize, Option<Value>) {
+    let group = widget(&panel(s, "validation"), title).unwrap_or_else(|| panic!("a group called {title}"));
+    let items = group["items"].as_array().unwrap();
+    (items.iter().filter(|w| w["run"]["id"] == "validation.go").count(), items.iter().find(|w| w["run"]["id"] == "validation.more").cloned())
+}
+
+#[test]
+fn findings_past_a_hundred_are_reached_with_show_more() {
+    // 250 car boxes 20 m long: each breaks the box size rule once.
+    let cars: Vec<Value> = (0..250).map(|i| json!({ "id": format!("car-{i:03}"), "name": format!("Car {}", i + 1), "label": "car", "attrs": { "occluded": "None" }, "shape": { "kind": "cuboid", "center": at(10.0, 10.0, 1.0), "size": [20.0, 1.8, 1.5], "yaw": 0.0 } })).collect();
+    let mut s = with(json!(cars));
+    assert_eq!(of_rule(&s, "box_size").len(), 250);
+    let (shown, more) = listed(&s, "Box sizes (250)");
+    assert_eq!(shown, 100);
+    let more = more.expect("a button for the rest");
+    assert_eq!(more["label"], "Show 100 more");
+    press(&mut s, &more, None).unwrap();
+    let (shown, more) = listed(&s, "Box sizes (250)");
+    assert_eq!(shown, 200);
+    let more = more.expect("a button for the last fifty");
+    assert_eq!(more["label"], "Show 50 more");
+    press(&mut s, &more, None).unwrap();
+    // Asked for again and again, the list never passes what there is.
+    for _ in 0..3 {
+        s.run("validation.more", &json!({ "rule": "box_size" })).unwrap();
+    }
+    let (shown, more) = listed(&s, "Box sizes (250)");
+    assert_eq!(shown, 250);
+    assert!(more.is_none(), "nothing is left to show");
+}
+
+#[test]
+fn more_findings_are_asked_for_by_rule() {
+    let mut s = open();
+    assert_eq!(s.run("validation.more", &json!({})).unwrap_err(), "This needs a \"rule\".");
+    assert_eq!(s.run("validation.more", &json!({ "rule": "no_such_rule" })).unwrap_err(), "This needs a \"rule\".");
+    assert!(s.run("validation.more", &json!({ "rule": "box_size" })).is_ok());
+}

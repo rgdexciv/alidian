@@ -732,8 +732,12 @@ impl Session {
             }
             // What the lists show is the person's view, not the project:
             // only the panels change.
-            "draw.list_fold" | "draw.list_more" => {
-                let done = if id == "draw.list_fold" { self.list_fold(args) } else { self.list_more(args) };
+            "draw.list_fold" | "draw.list_more" | "validation.more" => {
+                let done = match id {
+                    "draw.list_fold" => self.list_fold(args),
+                    "draw.list_more" => self.list_more(args),
+                    _ => self.findings_more(args),
+                };
                 if done.is_ok() {
                     self.panels_rev = self.panels_rev.wrapping_add(1);
                 }

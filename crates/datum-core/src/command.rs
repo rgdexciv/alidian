@@ -147,6 +147,7 @@ static COMMANDS: &[Spec] = &[
     spec("link.start", "Link the selection to the next object clicked", "Labels", &[], false),
     spec("validation.rule", "Turn a validation rule on or off", "Labels", &[], false),
     spec("validation.setting", "Change a validation threshold", "Labels", &[], false),
+    spec("validation.more", "List more findings of a validation rule", "Labels", &[], false),
     spec("validation.go", "Go to a finding", "Labels", &[], false),
     spec("photo.camera", "Show another camera's photos", "Labels", &[], false),
     spec("track.key", "Make this frame a key frame of the selected box", "Tracks", &[], true),

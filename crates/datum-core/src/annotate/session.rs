@@ -37,11 +37,18 @@ pub struct Labels {
     pub proposals: Vec<super::prelabel::Proposal>,
     /// What label exports write for each label.
     pub template: super::ExportTemplate,
+    /// How many findings of a rule the Validation panel lists, once more
+    /// were asked for. The person's view, not part of the project.
+    pub findings_shown: BTreeMap<super::validate::Rule, usize>,
 }
+
+/// The Validation panel lists this many findings of a rule at first, and
+/// "Show more" adds as many.
+const FINDINGS: usize = 100;
 
 impl Default for Labels {
     fn default() -> Labels {
-        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None, proposals: Vec::new(), template: super::ExportTemplate::default() }
+        Labels { taxonomy: Taxonomy::driving(), picked: BTreeMap::new(), editing: None, linking: None, rules: super::validate::RuleSettings::default(), stroke: None, brush_px: 16.0, ground_mode: super::GroundMode::Any, photo_camera: 0, marked: None, follow: None, proposals: Vec::new(), template: super::ExportTemplate::default(), findings_shown: BTreeMap::new() }
     }
 }
 
@@ -788,6 +795,15 @@ impl Session {
         Ok(())
     }
 
+    /// List the next findings of a rule, never more than there are.
+    pub(crate) fn findings_more(&mut self, args: &Value) -> Result<(), String> {
+        let rule: super::validate::Rule = args.get("rule").and_then(|r| serde_json::from_value(r.clone()).ok()).ok_or("This needs a \"rule\".")?;
+        let count = self.findings().iter().filter(|f| f.rule == rule).count();
+        let shown = self.labels.findings_shown.get(&rule).copied().unwrap_or(FINDINGS);
+        self.labels.findings_shown.insert(rule, (shown + FINDINGS).min(count.max(FINDINGS)));
+        Ok(())
+    }
+
     pub(crate) fn validation_snapshot(&self) -> Value {
         let all = self.findings();
         json!({ "count": all.len(), "findings": all, "settings": self.labels.rules })
@@ -811,9 +827,12 @@ impl Session {
             if mine.is_empty() {
                 continue;
             }
-            let mut items: Vec<Widget> = mine.iter().take(100).map(|f| Widget::Button { label: f.message.clone(), title: String::new(), pressed: None, disabled: false, primary: false, run: run("validation.go", json!({ "object": f.object, "frame": f.frame })) }).collect();
-            if mine.len() > 100 {
-                items.push(text(format!("and {} more", mine.len() - 100), "dim"));
+            let shown = self.labels.findings_shown.get(&rule).copied().unwrap_or(FINDINGS).min(mine.len());
+            let mut items: Vec<Widget> = mine.iter().take(shown).map(|f| Widget::Button { label: f.message.clone(), title: String::new(), pressed: None, disabled: false, primary: false, run: run("validation.go", json!({ "object": f.object, "frame": f.frame })) }).collect();
+            let left = mine.len() - shown;
+            if left > 0 {
+                let next = left.min(FINDINGS);
+                items.push(button(&format!("Show {next} more"), &format!("List the next {next} findings of {}: {shown} of {} are listed", rule.title(), mine.len()), run("validation.more", json!({ "rule": rule }))));
             }
             out.push(group(format!("{} ({})", rule.title(), mine.len()), items));
         }
