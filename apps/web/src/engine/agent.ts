@@ -56,9 +56,10 @@ function capture(engine: Engine, scale: number): HTMLCanvasElement | null {
   return copy;
 }
 
-function png(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+/** The canvas as PNG bytes; `fail` (the engine's words) when the browser cannot make it. */
+function png(canvas: HTMLCanvasElement, fail: string): Promise<Uint8Array> {
   return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject) : reject(new Error("The picture could not be made."))), "image/png"),
+    canvas.toBlob((blob) => (blob ? blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject) : reject(new Error(fail))), "image/png"),
   );
 }
 
@@ -124,8 +125,11 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
   let retry: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const receiving = new Map<number, Receiving>();
-  // While no datum-mcp runs, try again less and less often: 2 s, then up to 15 s.
+  // While no datum-mcp runs, or another tab holds it, try again less and
+  // less often: 2 s, then up to 15 s; back to 2 s once this tab is taken.
   let tries = 0;
+  // This page load's own id: datum-mcp tells agents when another tab takes over.
+  const tab = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const wait = () => Math.min(15_000, 2000 * 2 ** Math.min(3, tries++));
 
   const settings = (): { allow: boolean; port: number } => {
@@ -175,6 +179,8 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
       failed(id, step, why);
       return;
     }
+    // The engine planned the opening (and refused what may not be opened as
+    // what was asked); the page hands the files over as the plan says.
     const kind = String(plan.as ?? "cloud");
     const statusMessage = () => {
       try {
@@ -183,12 +189,6 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
         return "";
       }
     };
-    // A .datum file opens as a project only (the engine refuses it under any
-    // other kind too): the importer would otherwise open it as one.
-    if (kind !== "project" && kind !== "folder" && files.some((f) => /\.datum$/i.test(f.name))) {
-      failed(id, step, "A .datum file is a project: open it as a project.");
-      return;
-    }
     let ok = true;
     if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh), step);
     else if (kind === "orthophoto") bridge.openMany(files, true);
@@ -196,9 +196,9 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     else if (kind === "project") ok = engine.project_open(await files[0].text());
     else if (kind === "labels") ok = engine.labels_open(await files[0].text());
     else if (kind === "packages") engine.merge_packages(JSON.stringify(await Promise.all(files.map((f) => f.text()))));
-    else if (kind === "controls") engine.run("georef.paste", JSON.stringify({ text: await files[0].text() }));
-    if (ok) finish(id, reply, step, true, `Opened ${files.length} file${files.length === 1 ? "" : "s"} as ${kind}.`);
-    else failed(id, step, statusMessage() || `The ${kind} could not be opened.`);
+    else if (kind === "controls") engine.agent_run(step ?? -1, "georef.paste", JSON.stringify({ text: await files[0].text() }));
+    if (ok) finish(id, reply, step, true, "");
+    else failed(id, step, statusMessage() || String(plan.fail ?? ""));
   };
 
   /** Bytes as the engine wrote them: text, or base64. */
@@ -226,24 +226,26 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
         return;
       }
       const made = plan?.file as { name?: string; text?: string; base64?: string } | undefined;
+      // Steps end in the engine's words: "" says the step went as planned.
       if (reply.ok && made && typeof made === "object") {
         await sendBytes(id, fileBytes(made));
-        finish(id, { ...reply, value: { ...plan, file: undefined, name: String(made.name ?? "datum-file") } }, step, true, `Saved ${String(made.name ?? "")}.`);
+        finish(id, { ...reply, value: { ...plan, file: undefined, name: String(made.name ?? "datum-file") } }, step, true, "");
         return;
       }
+      const fail = String(plan?.fail ?? "");
       switch (plan?.page) {
         case "look": {
           const picture = look(engine, plan);
-          if (!picture) throw new Error("The view could not be read.");
-          await sendBytes(id, await png(picture));
-          finish(id, reply, step, true, `Looked at view ${String(plan.view ?? 0)}.`);
+          if (!picture) throw new Error(fail);
+          await sendBytes(id, await png(picture, fail));
+          finish(id, reply, step, true, "");
           return;
         }
         case "picture": {
           const picture = capture(engine, Number(plan.scale ?? 1));
-          if (!picture) throw new Error("The view could not be read.");
-          await sendBytes(id, await png(picture));
-          finish(id, reply, step, true, `Saved ${String(plan.name)}.`);
+          if (!picture) throw new Error(fail);
+          await sendBytes(id, await png(picture, fail));
+          finish(id, reply, step, true, "");
           return;
         }
         case "report": {
@@ -251,13 +253,13 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
           const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
           const picture = capture(engine, 1)?.toDataURL("image/png");
           await sendBytes(id, new TextEncoder().encode(engine.report_html(day, picture)));
-          finish(id, reply, step, true, `Saved ${String(plan.name)}.`);
+          finish(id, reply, step, true, "");
           return;
         }
         case "export": {
           const bytes = await bridge.exportBytes(Number(plan.scene), String(plan.name), String(plan.format), (value) => send({ id, progress: value, note: String(plan.name) }));
           await sendBytes(id, bytes);
-          finish(id, reply, step, true, `Exported ${String(plan.name)}.`);
+          finish(id, reply, step, true, "");
           return;
         }
         case "open": {
@@ -314,6 +316,19 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     if (entry.got >= entry.sizes.reduce((sum, n) => sum + n, 0)) entry.done();
   };
 
+  /** A transfer that will not finish (cancelled, or the link closed): its step ends, never left waiting. */
+  const endEarly = (id: number) => {
+    const entry = receiving.get(id);
+    receiving.delete(id);
+    if (entry?.step !== undefined) {
+      try {
+        engine.agent_done(entry.step, false, "");
+      } catch {
+        // The engine has gone with its page.
+      }
+    }
+  };
+
   const hidden = () => document.visibilityState === "hidden";
   const onVisibility = () => {
     engine.agent_page(hidden());
@@ -335,8 +350,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     ws.binaryType = "arraybuffer";
     socket = ws;
     ws.onopen = () => {
-      tries = 0;
-      send({ hello: { version, protocol: PROTOCOL } });
+      send({ hello: { version, protocol: PROTOCOL, tab } });
       onVisibility();
     };
     ws.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
@@ -347,15 +361,19 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
       } catch {
         return;
       }
-      if (Array.isArray(m.agents)) engine.agent_connected(m.agents.map(String));
-      else if (m.tick) pulse();
-      else if (typeof m.busy === "string") engine.say(m.busy);
-      else if (typeof m.id === "number" && m.cancel) receiving.delete(m.id);
+      if (Array.isArray(m.agents)) {
+        // Taken: datum-mcp says who is connected only to the tab it serves.
+        tries = 0;
+        engine.agent_connected(m.agents.map(String));
+      } else if (m.tick) pulse();
+      else if (typeof m.busy === "string") engine.agent_busy(m.busy);
+      else if (typeof m.id === "number" && m.cancel) endEarly(m.id);
       else if (typeof m.id === "number" && typeof m.tool === "string") void call(m as { id: number; agent: string; tool: string; args: unknown });
     };
     ws.onclose = () => {
       if (socket === ws) socket = null;
-      receiving.clear();
+      // Files still coming will not: their steps end, in the engine's words.
+      for (const id of [...receiving.keys()]) endEarly(id);
       try {
         engine.agent_connected([]);
       } catch {

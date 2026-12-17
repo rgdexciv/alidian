@@ -5,6 +5,10 @@ export class Engine {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Another tab holds datum-mcp: said once, shown in the Agents panel.
+     */
+    agent_busy(text: string): void;
+    /**
      * Put a message on the status line, for what only the page did.
      * One call from an agent, carried by the page from datum-mcp; the
      * engine's reply (JSON). The engine decides everything; the page only
@@ -33,6 +37,10 @@ export class Engine {
      * Whether the tab is hidden.
      */
     agent_page(hidden: boolean): void;
+    /**
+     * Run a command for the agent whose opening `step` is (logged as theirs).
+     */
+    agent_run(step: number, id: string, args: string): string;
     /**
      * An analysis came back from its worker, with the cloud's index when a
      * move built it again; a reply that cannot be read is said.
@@ -199,6 +207,10 @@ export class Engine {
      * Restore the project kept in this browser, with an empty history.
      */
     project_restore(text: string): boolean;
+    /**
+     * A recipe as a file holds it (JSON), or "" when there is none of that name.
+     */
+    recipe_file(name: string): string;
     /**
      * Whether a recording is open; when it closes, its reader can go.
      */
@@ -422,12 +434,14 @@ export interface InitOutput {
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_importer_free: (a: number, b: number) => void;
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
+    readonly engine_agent_busy: (a: number, b: number, c: number) => void;
     readonly engine_agent_call: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly engine_agent_connected: (a: number, b: number, c: number) => void;
     readonly engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_agent_gate: (a: number) => [number, number];
     readonly engine_agent_opened: (a: number, b: number, c: number) => void;
     readonly engine_agent_page: (a: number, b: number) => void;
+    readonly engine_agent_run: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;
     readonly engine_analysis_image: (a: number, b: number) => [number, number];
@@ -473,6 +487,7 @@ export interface InitOutput {
     readonly engine_project_json: (a: number) => [number, number];
     readonly engine_project_open: (a: number, b: number, c: number) => number;
     readonly engine_project_restore: (a: number, b: number, c: number) => number;
+    readonly engine_recipe_file: (a: number, b: number, c: number) => [number, number];
     readonly engine_recording_active: (a: number) => number;
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_report_html: (a: number, b: number, c: number, d: number, e: number) => [number, number];

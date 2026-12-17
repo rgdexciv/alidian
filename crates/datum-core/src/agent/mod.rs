@@ -131,7 +131,14 @@ pub struct StepRow {
     /// `None` while the page is still carrying it out.
     pub ok: Option<bool>,
     pub answer: String,
+    /// What is said when the page finishes it well (the engine's words, not the page's).
+    #[serde(skip)]
+    pub done: String,
 }
+
+/// Said of a step the page did not finish: its call was cancelled, or the
+/// link to datum-mcp closed, while it was carried out.
+pub const ENDED_EARLY: &str = "Ended before the page finished it: cancelled, or the link to datum-mcp closed.";
 
 /// Agents in the session: the settings, Stop, who is connected, the steps.
 #[derive(Clone, Debug, Default)]
@@ -143,6 +150,8 @@ pub struct Agents {
     pub connected: Vec<String>,
     /// The page says its tab is hidden.
     pub hidden: bool,
+    /// Another tab holds datum-mcp: what it said, said once and shown in the panel.
+    pub busy: Option<String>,
     /// The agent whose call is being carried out.
     pub(crate) current: Option<String>,
     /// The processing log.
@@ -323,7 +332,7 @@ impl Session {
     /// Start a step in the list; the page finishes the ones it carries out.
     pub fn agent_step(&mut self, agent: &str, tool: &str, what: &str) -> u64 {
         self.agents.next_step += 1;
-        let row = StepRow { id: self.agents.next_step, at: self.wall_ms(), agent: clean_name(agent), tool: tool.to_string(), what: what.chars().take(300).collect(), ok: None, answer: String::new() };
+        let row = StepRow { id: self.agents.next_step, at: self.wall_ms(), agent: clean_name(agent), tool: tool.to_string(), what: what.chars().take(300).collect(), ok: None, answer: String::new(), done: String::new() };
         self.agents.steps.push_back(row);
         while self.agents.steps.len() > STEPS_KEPT {
             self.agents.steps.pop_front();
@@ -340,21 +349,60 @@ impl Session {
         }
     }
 
+    /// How a step ended. With no message, the engine's own words: what the
+    /// step does when it went well, else that it ended early.
     pub fn agent_done(&mut self, step: u64, ok: bool, message: &str) {
         if !ok {
             self.agents.opening.retain(|s| *s != step);
         }
         if let Some(row) = self.agents.steps.iter_mut().find(|r| r.id == step) {
+            let said = match (message.is_empty(), ok) {
+                (false, _) => message,
+                (true, true) if !row.done.is_empty() => row.done.as_str(),
+                (true, true) => "Done.",
+                (true, false) => ENDED_EARLY,
+            };
+            row.answer = said.chars().take(500).collect();
             row.ok = Some(ok);
-            row.answer = message.chars().take(500).collect();
             self.touch("agents");
+        }
+    }
+
+    /// What a step says when the page finishes it well.
+    pub(crate) fn step_says(&mut self, step: u64, done: String) {
+        if let Some(row) = self.agents.steps.iter_mut().find(|r| r.id == step) {
+            row.done = done;
         }
     }
 
     /// The agents the server says are connected; none when the link closes.
     pub fn agent_connected(&mut self, names: Vec<String>) {
         self.agents.connected = names.into_iter().take(16).map(|n| clean_name(&n)).collect();
+        if !self.agents.connected.is_empty() {
+            self.agents.busy = None;
+        }
         self.touch_all(&["agents", "status"]);
+    }
+
+    /// Another tab holds datum-mcp (the page tries again now and then): said
+    /// once, and shown in the panel until this tab is connected.
+    pub fn agent_busy(&mut self, text: &str) {
+        if self.agents.busy.is_none() {
+            let text: String = text.chars().take(300).collect();
+            self.say(&text);
+            self.agents.busy = Some(text);
+            self.touch("agents");
+        }
+    }
+
+    /// Run a command for the agent whose opening `step` is (control points
+    /// the page read from what it sent): logged under that agent's name.
+    pub fn agent_run_as(&mut self, step: u64, id: &str, args: &Value) -> Result<Value, String> {
+        let agent = self.agents.steps.iter().find(|r| r.id == step && r.tool == "open").map(|r| r.agent.clone()).ok_or("No agent's opening has that step.")?;
+        let before = self.agents.acting.replace((agent, true));
+        let done = self.run(id, args);
+        self.agents.acting = before;
+        done
     }
 
     /// The page says whether its tab is hidden.
@@ -605,9 +653,10 @@ impl Session {
     pub(crate) fn agents_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
         let result = match id {
             "agents.allow" => (|| {
+                // A number, or the text of the panel's field.
                 let port = match args.get("port") {
                     None | Some(Value::Null) => None,
-                    Some(v) => Some(v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p >= 1024).ok_or("A port is a whole number from 1024 to 65535.")?),
+                    Some(v) => Some(v.as_u64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())).and_then(|p| u16::try_from(p).ok()).filter(|p| *p >= 1024).ok_or("A port is a whole number from 1024 to 65535.")?),
                 };
                 let on = args.get("on").and_then(Value::as_bool).unwrap_or(if port.is_some() { self.agents.settings.allow } else { !self.agents.settings.allow });
                 self.agents.settings.allow = on;
@@ -617,6 +666,7 @@ impl Session {
                 if !on {
                     self.agents.connected.clear();
                     self.agents.opening.clear();
+                    self.agents.busy = None;
                 }
                 self.say(if on { "Agents are allowed in this tab." } else { "Agents are switched off." });
                 Ok(())
@@ -671,6 +721,7 @@ impl Session {
             "port": a.settings.port,
             "stopped": a.stopped,
             "hidden": a.hidden,
+            "busy": a.busy.is_some(),
             "connected": a.connected,
             "steps": a.steps.iter().rev().collect::<Vec<_>>(),
             "last": a.steps.back().map(|r| format!("{}: {}", r.agent, r.what)),

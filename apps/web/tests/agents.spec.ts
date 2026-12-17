@@ -33,10 +33,10 @@ class Client {
   private next = 1;
   constructor(private url: string) {}
 
-  async request(method: string, params: unknown): Promise<Record<string, unknown>> {
+  async request(method: string, params: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
     if (this.session) headers["mcp-session-id"] = this.session;
-    const response = await fetch(this.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: this.next++, method, params }) });
+    const response = await fetch(this.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: this.next++, method, params }), signal });
     if (!response.ok) throw new Error(`${method}: HTTP ${response.status}`);
     this.session ||= response.headers.get("mcp-session-id") ?? "";
     const answer = (await response.json()) as { result?: Record<string, unknown>; error?: { message: string } };
@@ -49,8 +49,9 @@ class Client {
     await fetch(this.url, { method: "POST", headers: { "content-type": "application/json", "mcp-session-id": this.session }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
   }
 
-  async tool(name: string, args: Record<string, unknown> = {}): Promise<Called> {
-    const result = (await this.request("tools/call", { name, arguments: args })) as { content?: Array<{ type: string; text?: string; data?: string }>; isError?: boolean };
+  /** A tool call; `signal` hangs up before the answer, as a client that goes away. */
+  async tool(name: string, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<Called> {
+    const result = (await this.request("tools/call", { name, arguments: args }, signal)) as { content?: Array<{ type: string; text?: string; data?: string }>; isError?: boolean };
     const content = result.content ?? [];
     return {
       text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"),
@@ -421,4 +422,26 @@ test("at Work an agent may close a cloud it opened, not the user's", async ({ pa
   expect(refused.text).toContain("Full control");
   await agent.ok("datum_run", { id: "scene.close", args: { id: theirs.id } });
   await expect.poll(async () => (await topic<{ scenes: Array<{ name: string }> }>(page, "scene")).scenes.map((s) => s.name)).toEqual(["mine.las"]);
+});
+
+test("a call cut short ends its step, and a reloaded tab is said before the next call lands", async ({ page }) => {
+  test.setTimeout(240_000);
+  // About 100 MB: still arriving when the agent hangs up.
+  const agent = await begin(page, { "big.las": lasHills(4_000_000) });
+  const hangUp = new AbortController();
+  const opening = agent.tool("datum_open", { path: "big.las" }, hangUp.signal).catch(() => null);
+  type Steps = { steps: Array<{ what: string; ok: boolean | null; answer: string }> };
+  await expect.poll(async () => (await topic<Steps>(page, "agents")).steps.some((s) => s.what.includes("open")), { intervals: [50] }).toBe(true);
+  hangUp.abort();
+  await opening;
+  // The opening's step ends in the engine's words, never left at "…".
+  await expect.poll(async () => (await topic<Steps>(page, "agents")).steps.find((s) => s.what.includes("open"))?.answer ?? "", { timeout: 30_000 }).toContain("before the page finished");
+  expect((await topic<{ scenes: unknown[] }>(page, "scene")).scenes).toHaveLength(0);
+  // The tab reloads: another page load, whose project may not be the one the agent saw.
+  await page.reload();
+  await ready(page);
+  await run(page, "agents.allow", { on: true, port: PORT });
+  await expect.poll(async () => (await agent.tool("datum_read", { topic: "scene" })).text, { timeout: 30_000, intervals: [500] }).toContain("different Datum tab");
+  // Said once: the agent goes on.
+  await agent.ok("datum_read", { topic: "scene" });
 });

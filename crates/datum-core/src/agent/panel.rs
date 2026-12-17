@@ -25,6 +25,9 @@ impl Session {
             (true, false) => text(format!("Connected: {}.", a.connected.join(", ")), "plain"),
         };
         out.push(who);
+        if let Some(busy) = &a.busy {
+            out.push(text(busy.clone(), "warn"));
+        }
         if a.stopped {
             out.push(text("Stopped: agents can only read their state until you press Resume.", "warn"));
             out.push(button("Resume", "Let agents carry on", run("agents.resume", Value::Null)));
@@ -94,6 +97,7 @@ impl Session {
                 items.push(text(format!("Needs: {}. An agent gives it, or run it with values from the command list.", needs.join(", ")), "dim"));
             }
             if !builtin {
+                items.push(action("Save as file", "save-recipe", json!({ "name": r.name, "file": recipe::file_name(&r.name) }), false));
                 items.push(button("Delete", &format!("Delete {}", r.name), run("recipe.delete", json!({ "name": r.name }))));
             }
             out.push(Widget::Card { title: r.name.clone(), testid: "recipe", state: String::new(), items });
@@ -108,7 +112,10 @@ impl Session {
                 text("2. Run datum-mcp install: it adds Datum to Claude Code, Antigravity, Cursor, VS Code, Gemini CLI and Codex.", "plain"),
                 text("Or by hand: claude mcp add datum -- datum-mcp, or agy mcp add datum datum-mcp.", "dim"),
                 text("3. Switch on Allow agents above. Agents read and write files only in the Datum folder of your home folder.", "plain"),
-                text(format!("This tab listens to agents on port {}.", a.settings.port), "dim"),
+                text(format!("This tab connects to datum-mcp on port {}. Another port: start datum-mcp with --port and the same number here.", a.settings.port), "dim"),
+                Widget::Field { label: "Port".into(), value: a.settings.port.to_string(), placeholder: "47130".into(), live: false, run: with("agents.allow", json!({}), "port") },
+                text("Your browser may ask once whether this site may reach programs on this computer (local network access): allow it, or the tab cannot connect.", "dim"),
+                text("Agents on the web (ChatGPT and others): run datum-mcp --http and give the agent its address through a tunnel you trust.", "dim"),
             ],
         ));
         out

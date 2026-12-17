@@ -52,18 +52,24 @@ The Agents panel decides, and you can change it at any time:
 
 | Level | What agents may do |
 |---|---|
-| Look only | Read the project, take pictures of the view, ask the cloud for numbers. Nothing changes. |
-| Work | Also edit: measure, draw, label, run analyses, open and save files. |
-| Full control | Also delete and replace: delete objects, restore checkpoints, clear things. |
+| Look only | Read the project, take pictures of the view, ask the cloud for numbers, move the view. The project and your settings do not change; pictures, reports and results it saves go into your folders as new files (never over one). |
+| Work | Also edit: measure, draw, label, run analyses, open files, change settings (units, saved layouts), record and run recipes. |
+| Full control | Also delete and replace: delete objects, restore checkpoints, clear things, replace a recipe you kept, throw away your recording or stop your recipe run. |
 
 - **Stop every agent** refuses every agent's next call until you press
   **Resume**. A recipe an agent started stops with it.
 - The panel lists every step each agent took, under the agent's name.
 - Before an agent changes the project, a **checkpoint** is kept (the newest
   100 within 1 GB, in `Datum/checkpoints`). An agent with Full control can put one back
-  with `datum_checkpoint`.
+  with `datum_checkpoint`. Point changes made since (classify, denoise,
+  colours, moves) stay in the clouds, and stay in the processing log.
 - Every change an agent makes is written in the project's processing log,
-  which the report prints as "How this was made".
+  under the agent's name, which the report prints as "How this was made".
+- When a different Datum tab takes over (the one an agent worked in closed
+  or reloaded), the agent's next call is refused once, saying so, so nothing
+  lands on a project it has not seen.
+- A recipe you kept can be saved as a file from the Agents panel (**Save as
+  file**). A recipe is at most 64 KB, and the recipes kept at most 1 MB together.
 
 ## Files
 
@@ -83,6 +89,8 @@ or, kept for every start, in `Datum/datum-mcp.json`:
 
 A path outside these folders is refused, links and `..` included. A saved
 file never replaces one already there: it is called `name (2).ext` instead.
+A folder on a mapped network drive works once you allow it
+(`--allow Z:\Scans`): agents use it by that name.
 Set `DATUM_HOME` to use another folder in place of `Datum`.
 
 ## The tools
@@ -127,7 +135,7 @@ sites are refused unless you allow one with `--http-origin`.
 - Agents work at the level the Agents panel gives them, and **Stop every
   agent** refuses their calls at once.
 - Network paths (`\\host\share`) are refused: copy files into the Datum
-  folder first.
+  folder first, or allow the drive the share is mapped to.
 - On a computer that other people sign in to with their own accounts,
   another account's program could take port 47130 before yours and drive
   your tab at the level you allowed. Switch on Allow agents only while you
@@ -154,5 +162,7 @@ Run `datum-mcp doctor`. Common answers:
 
 - "No Datum tab is connected": open Datum and switch on Allow agents.
 - "Port 47130 is held by another program": choose another with `--port`, and
-  the same one in the Agents panel.
+  the same one in the Agents panel's Port field.
+- "Another Datum tab is connected to the agents": only one tab at a time;
+  switch agents off in the other tab, or close it.
 - "Agents are stopped": press Resume in the Agents panel.

@@ -154,6 +154,13 @@ pub fn validate(recipe: &Recipe) -> Result<(), String> {
     Ok(())
 }
 
+/// The file a recipe is saved as: its name, with what a file name cannot
+/// hold made `_` (as datum-mcp names the files in its recipes folder).
+pub fn file_name(name: &str) -> String {
+    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' }).collect();
+    format!("{}.json", safe.trim())
+}
+
 /// A recipe running.
 #[derive(Clone, Debug)]
 pub(crate) struct Running {
@@ -204,6 +211,11 @@ impl Session {
             None => kept.push(Recipe { name, ..recipe }),
         }
         Ok(())
+    }
+
+    /// A recipe as a file holds it (JSON), to keep or take to another computer.
+    pub fn recipe_file(&self, name: &str) -> Option<String> {
+        self.find_recipe(name).and_then(|r| serde_json::to_string_pretty(&r).ok())
     }
 
     /// Every recipe, built in first, as the agents topic and agents see them.

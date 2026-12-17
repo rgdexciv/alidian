@@ -141,6 +141,10 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
     if (csv) save(new Blob([csv], { type: "text/csv" }), `datum-result-${Number(args.result)}.csv`);
   }
   else if (what === "metrics-csv" && engine) save(new Blob([engine.metrics_csv()], { type: "text/csv" }), "datum-metrics.csv");
+  else if (what === "save-recipe" && engine && args) {
+    const text = engine.recipe_file(String(args.name));
+    if (text) save(new Blob([text], { type: "application/json" }), String(args.file ?? "recipe.json"));
+  }
   else if (what === "save-package" && engine && args) {
     try {
       save(new Blob([engine.package_json(String(args.task))], { type: "application/json" }), String(args.file ?? "task.datum"));

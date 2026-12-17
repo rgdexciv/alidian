@@ -18,6 +18,9 @@ pub const MOST_MARKS: usize = 200;
 pub const MOST_FILES: usize = 10_000;
 
 /// Bytes as base64, the standard alphabet with padding.
+/// Said when the page could not read or picture the view.
+const VIEW_UNREAD: &str = "The view could not be read.";
+
 pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -153,8 +156,9 @@ impl Session {
         let marks = if args.get("marks").and_then(Value::as_bool) == Some(true) { self.marks(view) } else { Vec::new() };
         let ticks = if args.get("grid").and_then(Value::as_bool) == Some(true) { self.ticks(view) } else { Vec::new() };
         let step = self.agent_step(agent, "look", &what);
+        self.step_says(step, format!("Looked at view {view}."));
         let rect = self.viewports().get(view).map(|p| p.rect);
-        (Ok(json!({ "page": "look", "step": step, "view": view, "rect": rect, "width": width, "marks": marks, "ticks": ticks })), what)
+        (Ok(json!({ "page": "look", "step": step, "view": view, "rect": rect, "width": width, "marks": marks, "ticks": ticks, "fail": VIEW_UNREAD })), what)
     }
 
     pub(crate) fn agent_save(&mut self, args: &Value, agent: &str) -> (Result<Value, String>, String) {
@@ -227,10 +231,19 @@ impl Session {
         if let Some(name) = file["file"]["name"].as_str() {
             let said = format!("Made {name}.");
             self.agent_done(step, true, &said);
+            self.step_says(step, format!("Saved {name}."));
             return (Ok(json!({ "step": step, "file": file["file"] })), what);
         }
         let mut plan = file;
+        let name = plan["name"].as_str().unwrap_or("the file").to_string();
+        let (done, fail) = match plan["page"].as_str() {
+            Some("export") => (format!("Exported {name}."), "The export could not be made."),
+            Some("report") => (format!("Saved {name}."), "The report could not be made."),
+            _ => (format!("Saved {name}."), VIEW_UNREAD),
+        };
+        self.step_says(step, done);
         plan["step"] = json!(step);
+        plan["fail"] = json!(fail);
         (Ok(plan), what)
     }
 
@@ -285,7 +298,9 @@ impl Session {
                 self.agents.opening.pop_front();
             }
         }
-        (Ok(json!({ "page": "open", "step": step, "as": kind, "fresh": fresh, "files": files.len() })), what)
+        let n = files.len();
+        self.step_says(step, format!("Opened {n} file{} as {kind}.", if n == 1 { "" } else { "s" }));
+        (Ok(json!({ "page": "open", "step": step, "as": kind, "fresh": fresh, "files": n, "fail": format!("The {kind} could not be opened.") })), what)
     }
 
     /// The project and the clips as they are, for a checkpoint.
@@ -303,9 +318,24 @@ impl Session {
         let project = args.get("project").and_then(Value::as_str).unwrap_or("");
         let clips = args.get("clips").and_then(Value::as_str).unwrap_or("[]");
         let keep: Vec<crate::analysis::session::AnalysisResult> = self.analyses.results.iter().filter(|r| r.undo.is_some()).cloned().collect();
+        let log_before = self.agents.process.clone();
         if let Err(why) = self.project_load(project, true) {
             return (Err(format!("The checkpoint's project could not be read: {why}")), what);
         }
+        // The checkpoint's log replaces this one; the steps since that made
+        // point changes which stay (they are not in the project) are kept in it.
+        let loaded = self.agents.process.clone();
+        let since: Vec<super::process::ProcessEntry> = if log_before.starts_with(&loaded) {
+            log_before.get(loaded.len()..).unwrap_or_default().to_vec()
+        } else {
+            let last = loaded.last().map_or(0, |e| e.at);
+            log_before.into_iter().filter(|e| e.at > last).collect()
+        };
+        let kinds: Vec<String> = keep.iter().filter_map(|r| serde_json::to_value(&r.job).ok()?.get("kind")?.as_str().map(|k| format!("\"kind\":\"{k}\""))).collect();
+        let stays = |e: &super::process::ProcessEntry| matches!(e.command.as_str(), "seg.paint" | "analysis.apply" | "analysis.undo") || (e.command == "analysis.run" && kinds.iter().any(|k| e.args.contains(k.as_str())));
+        self.agents.process.extend(since.into_iter().filter(|e| stays(e)));
+        let extra = self.agents.process.len().saturating_sub(super::process::LOG_KEPT);
+        self.agents.process.drain(..extra);
         let mut kept = Vec::new();
         for r in keep {
             kept.push(r.id);

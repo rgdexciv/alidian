@@ -643,6 +643,28 @@ impl Engine {
         self.session.agent_connected(names);
     }
 
+    /// Another tab holds datum-mcp: said once, shown in the Agents panel.
+    pub fn agent_busy(&mut self, text: &str) {
+        self.session.agent_busy(text);
+    }
+
+    /// Run a command for the agent whose opening `step` is (logged as theirs).
+    pub fn agent_run(&mut self, step: f64, id: &str, args: &str) -> Result<String, JsValue> {
+        if !(step.is_finite() && step >= 0.0) {
+            return Err(fail("No agent's opening has that step."));
+        }
+        let args = serde_json::from_str(args).map_err(|_| fail("The command's arguments are not valid JSON."))?;
+        self.session.agent_run_as(step as u64, id, &args).map(|v| v.to_string()).map_err(|message| {
+            self.session.say(&message);
+            fail(message)
+        })
+    }
+
+    /// A recipe as a file holds it (JSON), or "" when there is none of that name.
+    pub fn recipe_file(&self, name: &str) -> String {
+        self.session.recipe_file(name).unwrap_or_default()
+    }
+
     /// Whether the tab is hidden.
     pub fn agent_page(&mut self, hidden: bool) {
         self.session.agent_page(hidden);

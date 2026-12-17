@@ -12,6 +12,15 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
+     * Another tab holds datum-mcp: said once, shown in the Agents panel.
+     * @param {string} text
+     */
+    agent_busy(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_agent_busy(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Put a message on the status line, for what only the page did.
      * One call from an agent, carried by the page from datum-mcp; the
      * engine's reply (JSON). The engine decides everything; the page only
@@ -101,6 +110,43 @@ export class Engine {
      */
     agent_page(hidden) {
         wasm.engine_agent_page(this.__wbg_ptr, hidden);
+    }
+    /**
+     * Run a command for the agent whose opening `step` is (logged as theirs).
+     * @param {number} step
+     * @param {string} id
+     * @param {string} args
+     * @returns {string}
+     */
+    agent_run(step, id, args) {
+        let deferred5_0;
+        let deferred5_1;
+        try {
+            const val3 = +step;
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(args, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.engine_agent_run(this.__wbg_ptr, val3, ptr0, len0, ptr1, len1);
+            var ptr4 = ret[0];
+            var len4 = ret[1];
+            if (ret[3]) {
+                ptr4 = 0; len4 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred5_0 = ptr4;
+            deferred5_1 = len4;
+            return getStringFromWasm0(ptr4, len4);
+        } finally {
+            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+        }
     }
     /**
      * An analysis came back from its worker, with the cloud's index when a
@@ -692,6 +738,25 @@ export class Engine {
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.engine_project_restore(this.__wbg_ptr, ptr0, len0);
         return ret !== 0;
+    }
+    /**
+     * A recipe as a file holds it (JSON), or "" when there is none of that name.
+     * @param {string} name
+     * @returns {string}
+     */
+    recipe_file(name) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.engine_recipe_file(this.__wbg_ptr, ptr0, len0);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
     }
     /**
      * Whether a recording is open; when it closes, its reader can go.
