@@ -4,4 +4,6 @@
 //! carries their calls to the page, where the engine decides each.
 
 pub mod config;
+pub mod hub;
 pub mod paths;
+pub mod wire;
