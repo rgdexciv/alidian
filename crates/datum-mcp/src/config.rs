@@ -1,0 +1,145 @@
+//! The program's folder and settings: `Datum` in the user's home folder (the
+//! same on every computer, and outside the folders cloud services move),
+//! with `datum-mcp.json` in it holding the extra folders allowed, the ports,
+//! the origins allowed to connect, and a secret made on the first run.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_PORT: u16 = 47130;
+pub const DEFAULT_HTTP_PORT: u16 = 47131;
+/// The sites the page's socket is accepted from, besides any configured.
+pub const ORIGINS: [&str; 3] = ["https://datum-lime.vercel.app", "http://localhost:5190", "http://127.0.0.1:5190"];
+pub const FILE_NAME: &str = "datum-mcp.json";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Saved {
+    #[serde(default)]
+    folders: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    http_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    http_origins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secret: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The program's own folder, the default folder for agents' files.
+    pub home: PathBuf,
+    /// Every folder agents may use, made canonical, the home first.
+    pub folders: Vec<PathBuf>,
+    pub port: u16,
+    pub http_port: u16,
+    /// Sites the page's socket is accepted from.
+    pub origins: Vec<String>,
+    /// Browser sites the HTTP endpoint is accepted from (none by default).
+    pub http_origins: Vec<String>,
+    /// 32 random bytes in hex: the HTTP endpoint's path, and the peers' key.
+    pub secret: String,
+    /// What could not be used, said when the program starts.
+    pub warnings: Vec<String>,
+}
+
+/// The default folder: `DATUM_HOME` when set, else `Datum` in the home folder.
+pub fn default_home() -> PathBuf {
+    if let Some(home) = std::env::var_os("DATUM_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home);
+    }
+    dirs::home_dir().map_or_else(|| PathBuf::from("Datum"), |h| h.join("Datum"))
+}
+
+fn new_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("No secret could be made: {e}."))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn good_secret(s: &str) -> bool {
+    s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn good_port(p: Option<u16>, default: u16) -> u16 {
+    p.filter(|p| *p >= 1024).unwrap_or(default)
+}
+
+/// Move a file that cannot be read aside, under a name not taken.
+fn set_aside(path: &Path) -> Option<PathBuf> {
+    for n in 1..1000 {
+        let aside = path.with_file_name(format!("{FILE_NAME}.damaged-{n}"));
+        if !aside.exists() {
+            return fs::rename(path, &aside).ok().map(|()| aside);
+        }
+    }
+    None
+}
+
+impl Config {
+    /// Read the settings, making the folder, the file and the secret on the
+    /// first run. `extra` are folders given on the command line.
+    pub fn load(home: Option<PathBuf>, extra: &[PathBuf]) -> Result<Config, String> {
+        let home = home.unwrap_or_else(default_home);
+        fs::create_dir_all(&home).map_err(|e| format!("The folder {} could not be made: {e}.", home.display()))?;
+        let file = home.join(FILE_NAME);
+        let mut warnings = Vec::new();
+        let mut write = false;
+        let mut saved = match fs::read_to_string(&file) {
+            Ok(text) => match serde_json::from_str::<Saved>(&text) {
+                Ok(saved) => saved,
+                Err(e) => {
+                    let aside = set_aside(&file);
+                    warnings.push(format!("{} could not be read ({e}); it was set aside as {}, and a new one made.", file.display(), aside.map_or_else(|| "nothing".into(), |a| a.display().to_string())));
+                    write = true;
+                    Saved::default()
+                }
+            },
+            Err(_) => {
+                write = true;
+                Saved::default()
+            }
+        };
+        let secret = match saved.secret.as_deref().filter(|s| good_secret(s)) {
+            Some(s) => s.to_string(),
+            None => {
+                let s = new_secret()?;
+                saved.secret = Some(s.clone());
+                write = true;
+                s
+            }
+        };
+        if write {
+            let text = serde_json::to_string_pretty(&saved).map_err(|e| e.to_string())?;
+            fs::write(&file, text).map_err(|e| format!("{} could not be written: {e}.", file.display()))?;
+        }
+        let canonical_home = fs::canonicalize(&home).map_err(|e| format!("The folder {} could not be read: {e}.", home.display()))?;
+        let mut folders = vec![canonical_home.clone()];
+        for f in saved.folders.iter().chain(extra.iter()) {
+            match fs::canonicalize(f) {
+                Ok(c) if c.is_dir() => {
+                    if !folders.contains(&c) {
+                        folders.push(c);
+                    }
+                }
+                _ => warnings.push(format!("The folder {} is gone or is not a folder: skipped.", f.display())),
+            }
+        }
+        let mut origins: Vec<String> = ORIGINS.iter().map(|o| o.to_string()).collect();
+        origins.extend(saved.origins.iter().filter(|o| !origins.contains(o)).cloned().collect::<Vec<_>>());
+        Ok(Config {
+            home: canonical_home,
+            folders,
+            port: good_port(saved.port, DEFAULT_PORT),
+            http_port: good_port(saved.http_port, DEFAULT_HTTP_PORT),
+            origins,
+            http_origins: saved.http_origins,
+            secret,
+            warnings,
+        })
+    }
+}

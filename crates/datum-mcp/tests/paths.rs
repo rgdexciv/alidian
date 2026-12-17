@@ -1,0 +1,145 @@
+//! The program's folder and the guard on every path an agent names: inside
+//! the allowed folders only, nothing written over, and the same on every
+//! computer.
+
+use datum_mcp::config::Config;
+use datum_mcp::paths::Folders;
+use std::fs;
+use std::path::PathBuf;
+
+/// A fresh, empty folder for one test.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("datum-mcp-test-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn the_first_run_makes_the_folder_and_a_secret() {
+    let root = scratch("first");
+    let home = root.join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    assert!(home.is_dir(), "the folder is made");
+    assert!(home.join("datum-mcp.json").is_file(), "with its config file");
+    assert_eq!(config.secret.len(), 64, "a 32-byte secret, in hex");
+    assert!(config.secret.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(config.port, 47130);
+    assert_eq!(config.http_port, 47131);
+    assert!(config.origins.iter().any(|o| o == "https://datum-lime.vercel.app"));
+    let again = Config::load(Some(home.clone()), &[]).unwrap();
+    assert_eq!(again.secret, config.secret, "the secret is kept");
+    let other = Config::load(Some(root.join("Other")), &[]).unwrap();
+    assert_ne!(other.secret, config.secret, "every computer gets its own");
+}
+
+#[test]
+fn a_damaged_config_is_set_aside_not_overwritten() {
+    let home = scratch("damaged").join("Datum");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("datum-mcp.json"), "{ not json").unwrap();
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    let aside: Vec<_> = fs::read_dir(&home).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with("datum-mcp.json.damaged")).collect();
+    assert_eq!(aside.len(), 1, "the damaged file is kept beside");
+    assert_eq!(fs::read_to_string(home.join(&aside[0])).unwrap(), "{ not json");
+    assert_eq!(config.port, 47130);
+    assert!(config.warnings.iter().any(|w| w.contains("could not be read")));
+}
+
+#[test]
+fn a_relative_path_is_inside_the_default_folder() {
+    let home = scratch("relative").join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    fs::write(home.join("site.las"), b"LASF").unwrap();
+    let folders = Folders::new(&config);
+    let found = folders.existing("site.las").unwrap();
+    assert_eq!(fs::read(found).unwrap(), b"LASF");
+    assert!(folders.existing("missing.las").unwrap_err().contains("missing.las"));
+}
+
+#[test]
+fn paths_outside_are_refused_with_the_folder_list() {
+    let root = scratch("outside");
+    let home = root.join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    fs::write(root.join("secret.txt"), b"keep out").unwrap();
+    let folders = Folders::new(&config);
+    let outside = root.join("secret.txt").to_string_lossy().to_string();
+    for asked in [outside.as_str(), "../secret.txt", "sub/../../secret.txt"] {
+        let why = folders.existing(asked).unwrap_err();
+        assert!(why.contains("outside") && why.contains("Datum"), "{asked}: {why}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("secret.txt"), home.join("link.txt")).unwrap();
+        assert!(folders.existing("link.txt").unwrap_err().contains("outside"), "a link that leads out is refused");
+        std::os::unix::fs::symlink(&root, home.join("door")).unwrap();
+        assert!(folders.new_file("door/planted.txt", "x.txt").unwrap_err().contains("outside"), "so is a folder link");
+    }
+    for bad in ["CON", "nul.txt", "sub/AUX", "a\0b.las", "\\\\?\\C:\\Windows\\win.ini", "COM1.las"] {
+        assert!(folders.new_file(bad, "x.txt").is_err(), "{bad:?} is refused");
+        assert!(folders.existing(bad).is_err(), "{bad:?} is refused");
+    }
+}
+
+#[test]
+fn an_allowed_extra_folder_works() {
+    let root = scratch("extra");
+    let extra = root.join("Scans");
+    fs::create_dir_all(&extra).unwrap();
+    fs::write(extra.join("tile.laz"), b"LASF").unwrap();
+    let config = Config::load(Some(root.join("Datum")), &[extra.clone()]).unwrap();
+    let folders = Folders::new(&config);
+    assert!(folders.existing(&extra.join("tile.laz").to_string_lossy()).is_ok());
+    assert!(folders.roots().len() == 2);
+    // Folders named in the config file count too; ones that are gone are skipped with a warning.
+    let home = root.join("Datum");
+    fs::write(home.join("datum-mcp.json"), serde_json::json!({ "folders": [extra, root.join("Gone")], "secret": "ab".repeat(32) }).to_string()).unwrap();
+    let config = Config::load(Some(home), &[]).unwrap();
+    assert_eq!(Folders::new(&config).roots().len(), 2);
+    assert!(config.warnings.iter().any(|w| w.contains("Gone")));
+}
+
+#[test]
+fn a_new_file_never_takes_an_existing_name() {
+    let home = scratch("newfile").join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    let folders = Folders::new(&config);
+    let first = folders.new_file("out/a.csv", "x.csv").unwrap();
+    assert_eq!(first, home.join("out").join("a.csv"), "a sub-folder inside is made");
+    assert!(home.join("out").is_dir());
+    fs::write(&first, "1").unwrap();
+    let second = folders.new_file("out/a.csv", "x.csv").unwrap();
+    assert_eq!(second.file_name().unwrap(), "a (2).csv");
+    fs::write(&second, "2").unwrap();
+    assert_eq!(folders.new_file("out/a.csv", "x.csv").unwrap().file_name().unwrap(), "a (3).csv");
+    // No name given: the default name, in the default folder.
+    assert_eq!(folders.new_file("", "datum-view.png").unwrap(), home.join("datum-view.png"));
+    // A folder given: the default name inside it.
+    assert_eq!(folders.new_file("out", "datum-view.png").unwrap(), home.join("out").join("datum-view.png"));
+    fs::write(home.join("notes"), "").unwrap();
+    assert_eq!(folders.new_file("notes", "x").unwrap().file_name().unwrap(), "notes (2)");
+}
+
+#[test]
+fn listing_is_capped_and_sorted() {
+    let home = scratch("list").join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    fs::create_dir_all(home.join("b-folder")).unwrap();
+    for i in 0..30 {
+        fs::write(home.join(format!("f{i:02}.las")), vec![0u8; i]).unwrap();
+    }
+    let folders = Folders::new(&config);
+    let listed = folders.list(None, 10).unwrap();
+    let entries = listed["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 10);
+    assert_eq!(entries[0]["name"], "b-folder");
+    assert_eq!(entries[0]["kind"], "folder");
+    assert_eq!(entries[1]["name"], "datum-mcp.json");
+    assert_eq!(listed["more"], true);
+    assert_eq!(listed["folder"], home.to_string_lossy().to_string());
+    assert!(listed["roots"].as_array().unwrap().len() == 1);
+    let sub = folders.list(Some("b-folder"), 10).unwrap();
+    assert!(sub["entries"].as_array().unwrap().is_empty());
+    assert!(folders.list(Some(".."), 10).is_err());
+}

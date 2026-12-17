@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/datum-core", "crates/datum-render", "crates/datum-wasm"]
+members = ["crates/datum-core", "crates/datum-render", "crates/datum-wasm", "crates/datum-mcp"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,3 +19,12 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# datum-mcp is a program people download: small, and a panic in one call
+# must not end it.
+[profile.mcp]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+panic = "unwind"
+strip = true

@@ -1,0 +1,19 @@
+[package]
+name = "datum-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Datum's MCP server: AI agents drive the open Datum tab"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "datum-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+dirs = "=7.0.0"
+getrandom = "=0.4.3"
