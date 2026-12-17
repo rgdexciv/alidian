@@ -197,6 +197,7 @@ static COMMANDS: &[Spec] = &[
     spec("survey.block", "Show a block's tools in the Survey panel", "Survey", &[], false),
     spec("survey.cloud", "Choose the cloud the Survey tools work on", "Survey", &[], false),
     spec("survey.onto", "Choose the cloud to register onto", "Survey", &[], false),
+    spec("survey.earlier", "Choose the earlier scan a change is measured from", "Survey", &[], false),
     spec("survey.set", "Change a Survey tool's setting", "Survey", &[], false),
     spec("survey.grid", "Choose the grid contours and breaklines are made from", "Survey", &[], false),
     spec("survey.second", "Choose the second surface to compare with", "Survey", &[], false),
