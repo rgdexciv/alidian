@@ -36,6 +36,10 @@ pub struct Config {
     pub home: PathBuf,
     /// Every folder agents may use, made canonical, the home first.
     pub folders: Vec<PathBuf>,
+    /// A folder allowed by a name that is not its canonical one (a mapped
+    /// network drive, a link), and its canonical form: paths are taken, and
+    /// shown, by the name the user gave.
+    pub aliases: Vec<(PathBuf, PathBuf)>,
     pub port: u16,
     pub http_port: u16,
     /// Sites the page's socket is accepted from.
@@ -246,9 +250,18 @@ impl Config {
         }
         let canonical_home = canonical(&home).map_err(|e| format!("The folder {} could not be read: {e}.", home.display()))?;
         let mut folders = vec![canonical_home.clone()];
+        let mut aliases = Vec::new();
+        let mut alias = |given: &Path, c: &Path| {
+            let given = std::path::absolute(given).unwrap_or_else(|_| given.to_path_buf());
+            if given != c && !aliases.iter().any(|(g, _): &(PathBuf, PathBuf)| g == &given) {
+                aliases.push((given, c.to_path_buf()));
+            }
+        };
+        alias(&home, &canonical_home);
         for f in saved.folders.iter().chain(extra.iter()) {
             match canonical(f) {
                 Ok(c) if c.is_dir() => {
+                    alias(f, &c);
                     if !folders.contains(&c) {
                         folders.push(c);
                     }
@@ -261,6 +274,7 @@ impl Config {
         Ok(Config {
             home: canonical_home,
             folders,
+            aliases,
             port: good_port(saved.port, DEFAULT_PORT),
             http_port: good_port(saved.http_port, DEFAULT_HTTP_PORT),
             origins,

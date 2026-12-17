@@ -13,6 +13,39 @@ const DEVICES: [&str; 22] = ["con", "prn", "aux", "nul", "com1", "com2", "com3",
 pub struct Folders {
     roots: Vec<PathBuf>,
     home: PathBuf,
+    /// Allowed folders by the names the user gave, and their canonical forms.
+    aliases: Vec<(PathBuf, PathBuf)>,
+}
+
+/// A size in plain words: whole megabytes as "N MB", else bytes.
+fn size_text(n: u64) -> String {
+    if n >= 1 << 20 && n % (1 << 20) == 0 { format!("{} MB", n >> 20) } else { format!("{n} bytes") }
+}
+
+/// A file read whole, refused unread when larger than `most`.
+pub fn read_small(path: &Path, most: u64) -> Result<Vec<u8>, String> {
+    let len = fs::metadata(path).map_err(|e| format!("{} could not be read: {e}.", path.display()))?.len();
+    if len > most {
+        return Err(format!("{} is {len} bytes: at most {} is read here.", path.display(), size_text(most)));
+    }
+    fs::read(path).map_err(|e| format!("{} could not be read: {e}.", path.display()))
+}
+
+/// Move a file to a name of its own, never over a file there: the name is
+/// taken first (made new and empty), then the file is moved onto it, or
+/// copied when the move cannot cross drives. A name already taken fails
+/// with `AlreadyExists`, the file kept to place under another.
+pub fn move_new(from: &Path, to: &Path) -> std::io::Result<u64> {
+    let size = fs::metadata(from)?.len();
+    fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    if fs::rename(from, to).is_err() {
+        if let Err(e) = fs::copy(from, to) {
+            let _ = fs::remove_file(to);
+            return Err(e);
+        }
+        let _ = fs::remove_file(from);
+    }
+    Ok(size)
 }
 
 /// A path with `.` and `..` worked out by its text alone.
@@ -54,11 +87,22 @@ fn bad_name(asked: &str) -> Option<String> {
 
 impl Folders {
     pub fn new(config: &Config) -> Folders {
-        Folders { roots: config.folders.clone(), home: config.home.clone() }
+        Folders { roots: config.folders.clone(), home: config.home.clone(), aliases: config.aliases.clone() }
     }
 
     pub fn roots(&self) -> &[PathBuf] {
         &self.roots
+    }
+
+    /// A path as agents may name it: under an allowed folder's given name
+    /// when it has one (`Z:\Scans`, not the network place it stands for).
+    pub fn show(&self, p: &Path) -> String {
+        for (given, real) in &self.aliases {
+            if let Ok(rest) = p.strip_prefix(real) {
+                return if rest.as_os_str().is_empty() { given.display().to_string() } else { given.join(rest).display().to_string() };
+            }
+        }
+        p.display().to_string()
     }
 
     fn inside(&self, p: &Path) -> bool {
@@ -69,17 +113,18 @@ impl Folders {
     /// whose file names ignore it), checked before the file system is asked
     /// anything about it.
     fn inside_text(&self, p: &Path) -> bool {
+        let given = self.aliases.iter().map(|(g, _)| g);
         if cfg!(windows) {
             let low = |q: &Path| PathBuf::from(q.to_string_lossy().to_lowercase());
             let p = low(p);
-            self.roots.iter().any(|r| p.starts_with(low(r)))
+            self.roots.iter().chain(given).any(|r| p.starts_with(low(r)))
         } else {
-            self.inside(p)
+            self.roots.iter().chain(given).any(|r| p.starts_with(r))
         }
     }
 
     fn outside(&self, asked: &str) -> String {
-        let list: Vec<String> = self.roots.iter().map(|r| r.display().to_string()).collect();
+        let list: Vec<String> = self.roots.iter().map(|r| self.show(r)).collect();
         format!("\"{asked}\" is outside the folders agents may use: {}.", list.join(", "))
     }
 
@@ -196,6 +241,6 @@ impl Folders {
             .take(most)
             .map(|(dir, name, size, modified)| if dir { json!({ "name": name, "kind": "folder" }) } else { json!({ "name": name, "kind": "file", "size": size, "modified": modified }) })
             .collect();
-        Ok(json!({ "folder": folder.display().to_string(), "entries": listed, "more": more, "roots": self.roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>() }))
+        Ok(json!({ "folder": self.show(&folder), "entries": listed, "more": more, "roots": self.roots.iter().map(|r| self.show(r)).collect::<Vec<_>>() }))
     }
 }

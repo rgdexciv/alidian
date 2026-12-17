@@ -253,3 +253,54 @@ fn programs_started_together_on_the_first_run_share_one_secret() {
         assert_eq!(Config::load(Some(home), &[]).unwrap().secret, secrets[0], "and it is the one kept");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_folder_reached_by_another_name_is_usable_by_that_name() {
+    // As a mapped network drive (Z:\ for \\server\share): the folder the
+    // user allowed is not written as its canonical form.
+    let root = scratch("alias");
+    let real = root.join("server-share");
+    fs::create_dir_all(&real).unwrap();
+    fs::write(real.join("tile.laz"), b"LASF").unwrap();
+    let drive = root.join("Z");
+    std::os::unix::fs::symlink(&real, &drive).unwrap();
+    let config = Config::load(Some(root.join("Datum")), &[drive.clone()]).unwrap();
+    let folders = Folders::new(&config);
+    assert!(folders.existing(&drive.join("tile.laz").to_string_lossy()).is_ok(), "read by the name the user gave");
+    let made = folders.new_file(&drive.join("out.csv").to_string_lossy(), "x.csv").unwrap();
+    assert!(made.starts_with(fs::canonicalize(&real).unwrap()), "{}", made.display());
+    // Through it, a link leading outside is still refused.
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.las"), b"x").unwrap();
+    std::os::unix::fs::symlink(&outside, real.join("escape")).unwrap();
+    assert!(folders.existing(&drive.join("escape").join("secret.las").to_string_lossy()).unwrap_err().contains("outside"));
+}
+
+#[test]
+fn a_file_moved_into_place_never_replaces_one_already_there() {
+    let root = scratch("movenew");
+    let from = root.join("incoming.part");
+    fs::write(&from, b"new bytes").unwrap();
+    let to = root.join("export.las");
+    fs::write(&to, b"the user's file").unwrap();
+    let err = datum_mcp::paths::move_new(&from, &to).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&to).unwrap(), b"the user's file");
+    assert!(from.exists(), "the bytes are kept, to place under another name");
+    let free = root.join("export (2).las");
+    assert_eq!(datum_mcp::paths::move_new(&from, &free).unwrap(), 9);
+    assert_eq!(fs::read(&free).unwrap(), b"new bytes");
+    assert!(!from.exists());
+}
+
+#[test]
+fn a_file_read_whole_has_a_size_limit_checked_before_reading() {
+    let root = scratch("small");
+    let file = root.join("recipe.json");
+    fs::write(&file, vec![b' '; 2_000]).unwrap();
+    assert_eq!(datum_mcp::paths::read_small(&file, 2_000).unwrap().len(), 2_000);
+    let why = datum_mcp::paths::read_small(&file, 1_999).unwrap_err();
+    assert!(why.contains("2000 bytes") && why.contains("at most 1999"), "{why}");
+}

@@ -200,7 +200,7 @@ impl DatumTools {
     }
 
     async fn status(&self, ctx: &Ctx) -> Result<Vec<Content>, String> {
-        let folders: Vec<String> = self.folders.roots().iter().map(|r| r.display().to_string()).collect();
+        let folders: Vec<String> = self.folders.roots().iter().map(|r| self.folders.show(r)).collect();
         if self.link.page().is_none() {
             let how = format!("{} Files go in, and come from: {}.", crate::wire::NO_PAGE, folders.join(", "));
             return Ok(vec![Content::Text(pretty(&json!({ "connected": false, "how": how, "folders": folders })))]);
@@ -310,21 +310,39 @@ impl DatumTools {
         } else {
             let name = made.get("name").and_then(Value::as_str).unwrap_or("datum-file");
             let from = back.ok_or("The Datum tab sent no bytes back.")?;
-            let target = self.folders.new_file(&asked, name)?;
-            let size = std::fs::metadata(&from).map_or(0, |m| m.len());
-            if std::fs::rename(&from, &target).is_err() {
-                std::fs::copy(&from, &target).map_err(|e| format!("{} could not be written: {e}.", target.display()))?;
-                let _ = std::fs::remove_file(&from);
+            // A name taken since it was chosen is never written over: the next is tried.
+            let mut placed = Err(format!("No free name for {name} could be found."));
+            for _ in 0..5 {
+                let target = match self.folders.new_file(&asked, name) {
+                    Ok(t) => t,
+                    Err(why) => {
+                        placed = Err(why);
+                        break;
+                    }
+                };
+                match crate::paths::move_new(&from, &target) {
+                    Ok(size) => {
+                        placed = Ok((target, size));
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        placed = Err(format!("{} could not be written: {e}.", target.display()));
+                        break;
+                    }
+                }
             }
-            (target, size)
+            // Whatever happened, the bytes the page sent are not left behind.
+            let _ = std::fs::remove_file(&from);
+            placed?
         };
-        Ok(format!("Saved {} ({} bytes).", written.0.display(), written.1))
+        Ok(format!("Saved {} ({} bytes).", self.folders.show(&written.0), written.1))
     }
 
     async fn look(&self, ctx: &Ctx, args: &Value) -> Result<Vec<Content>, String> {
         let (seen, back) = self.engine_with(ctx, "look", args.clone(), Vec::new()).await?;
         let from = back.ok_or("The Datum tab sent no picture back.")?;
-        let png = std::fs::read(&from).map_err(|e| format!("The picture could not be read: {e}."));
+        let png = crate::paths::read_small(&from, MOST_PICTURE);
         let _ = std::fs::remove_file(&from);
         let png = png?;
         let mut lines = Vec::new();
@@ -454,8 +472,8 @@ impl DatumTools {
                     (Some(r), _) => r.clone(),
                     (None, Some(path)) => {
                         let file = self.folders.existing(path)?;
-                        let text = std::fs::read_to_string(&file).map_err(|e| format!("{path} could not be read: {e}."))?;
-                        serde_json::from_str(&text).map_err(|e| format!("{path} is not a recipe: {e}."))?
+                        let bytes = crate::paths::read_small(&file, MOST_RECIPE_FILE)?;
+                        serde_json::from_slice(&bytes).map_err(|e| format!("{path} is not a recipe: {e}."))?
                     }
                     _ => return Err("Saving a recipe needs the \"recipe\", or the \"path\" of a recipe file.".into()),
                 };
@@ -638,6 +656,12 @@ impl DatumTools {
         }
     }
 }
+
+/// The largest recipe file read (a recipe is a few kilobytes; a path naming
+/// a scan is refused unread).
+const MOST_RECIPE_FILE: u64 = 1 << 20;
+/// The largest picture of the view taken back from the tab.
+const MOST_PICTURE: u64 = 256 << 20;
 
 /// When a file last changed, in milliseconds since 1970 (0 when unknown).
 fn changed_ms(meta: &std::fs::Metadata) -> u64 {

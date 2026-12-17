@@ -576,3 +576,20 @@ fn listing_checkpoints_reads_only_their_heads() {
     assert_eq!(list[0]["note"], "before measuring");
     assert!(store.read(list[0]["id"].as_str().unwrap()).is_err(), "reading it says it is damaged");
 }
+
+#[tokio::test]
+async fn a_recipe_file_larger_than_a_megabyte_is_refused_unread() {
+    let s = setup("bigrecipe", 48244).await;
+    std::fs::write(s.config.home.join("scan.las"), vec![b'x'; (1 << 20) + 1]).unwrap();
+    let why = call(&s.tools, "datum_recipe", json!({ "action": "save", "path": "scan.las" })).await.unwrap_err();
+    assert!(why.contains("1 MB"), "{why}");
+}
+
+#[tokio::test]
+async fn a_save_that_fails_after_the_bytes_came_leaves_nothing_behind() {
+    let s = setup("failsave", 48245).await;
+    let why = call(&s.tools, "datum_save", json!({ "what": "cloud", "format": "las", "path": "exports/view." })).await.unwrap_err();
+    assert!(why.contains("dot"), "{why}");
+    let left = std::fs::read_dir(s.config.home.join(".incoming")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(left, 0, "the bytes the page sent are not left in the incoming folder");
+}
