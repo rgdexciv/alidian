@@ -1,6 +1,7 @@
 # Datum MCP: AI agents drive Datum — design
 
-Date: 2026-12-17. Status: draft for the owner's approval.
+Date: 2026-12-17. Status: approved by the owner on 2026-12-17, with the seven
+additions of the section "Additions the owner approved".
 
 ## Why
 
@@ -27,6 +28,10 @@ this server on their own computers, so nothing may assume the owner's PC.
 6. Tuned first for survey pipelines (the owner's pick, by my recommendation:
    agents are strongest at multi-step jobs with numbers): open → clean →
    classify → DTM → contours, volumes, inspections → report → save.
+7. Agents read the cloud as numbers (queries), see marked pictures, run and
+   record recipes, and report progress; the user sees every agent step in an
+   Agents panel, can stop it, and chooses how much agents may do; the project
+   keeps a processing log; setting it up is one command.
 
 ## Non-goals (this build)
 
@@ -52,8 +57,16 @@ this server on their own computers, so nothing may assume the owner's PC.
   The server is Rust. The page side is one small bridge file.
 - Rust builds only in Kali WSL (`bash scripts/win.sh cargo …`).
 - Crates only under permissive licences, versions at least two weeks old.
-  Chosen: `rmcp` (Apache-2.0, the official MCP Rust SDK), `tokio`, `axum`
-  (MIT), `tokio-tungstenite` (MIT), `dirs` (MIT/Apache-2.0), `serde_json`.
+  Chosen: `tokio`, `axum` (MIT, with its WebSocket support),
+  `tokio-tungstenite` (MIT), `dirs` (MIT/Apache-2.0), `base64`
+  (MIT/Apache-2.0), `serde_json`.
+- The MCP protocol itself is written in the crate, not taken from an SDK. It
+  is small for a tools server (JSON-RPC 2.0: initialize, ping, tools,
+  prompts, progress, cancel; over stdio and Streamable HTTP), the official
+  Rust SDK's newest line is days old, and the build machine is short of
+  disk and memory. (My call. Cost if wrong: a client that needs a protocol
+  corner we skipped. Guard: tests with three independent real clients, the
+  official MCP Inspector, Claude CLI and `agy`, over both stdio and HTTP.)
 - No panics on data from the page, files or the network (no unwrap, expect,
   unchecked indexing, or unbounded allocation).
 - No logins. No licence file.
@@ -125,7 +138,7 @@ web client (ChatGPT via the user's tunnel) ─HTTP─┤
   exactly like a dropped file (large files take the same indexed path).
   Folders (KITTI, nuScenes) are sent as their file lists the same way.
 
-### Tools (12)
+### Tools (14)
 
 | Tool | Does |
 |---|---|
@@ -136,7 +149,9 @@ web client (ChatGPT via the user's tunnel) ─HTTP─┤
 | `datum_files` | List files and folders inside the allowed folders |
 | `datum_open` | Open a cloud, folder, project, labels, orthophoto or control-point file |
 | `datum_save` | Any export to a path: clouds (LAS/LAZ/E57/PLY/PCD/XYZ), drawings (GeoJSON/DXF/OBJ), measurements and results (CSV), grids (ASC), labels (KITTI/nuScenes), the report (HTML), the project, the view (PNG) |
-| `datum_look` | A PNG of the view (or one of the split views), scaled to at most 1600 px wide |
+| `datum_look` | A PNG of the view (or one of the split views), scaled to at most 1600 px wide; with `marks`, numbered marks on everything in view and the list of what each number is |
+| `datum_query` | Numbers from the cloud itself: height at a place, the points inside a box or outline (count, per class, height range), a section along a line, the nearest point, class counts |
+| `datum_recipe` | List, show, run, record, save and delete recipes (a pipeline in one call) |
 | `datum_pointer` | Click, double-click or drag, at screen pixels or at world coordinates |
 | `datum_key` | Press a key chord, as the user would |
 | `datum_wait` | Wait until loading and analyses are done (or a timeout), then report what finished or failed |
@@ -254,7 +269,115 @@ revisit if binary size in the repository becomes a problem.)
   the grid, take a picture, restore a checkpoint; the same pipeline with the
   tab hidden; `scene.forget_index` making a changed large cloud open from
   its source again.
-- A real check with `claude mcp add` and `agy mcp add` before the block ends.
+- A real check with `claude mcp add` and `agy mcp add` before the block ends,
+  over stdio and over HTTP, and with the official MCP Inspector.
+- The additions: each query against a cloud whose answer is known by
+  construction, with parts not loaded; marks numbered the same in the list
+  and on the picture; a recipe recorded by hand and replayed on a second
+  file; each level refusing what it must and allowing what it must; Stop
+  ending a wait and refusing the next call; `install` editing a config that
+  already holds other servers without touching them, twice running the same;
+  the log in the project and in the report; progress notifications arriving
+  before the answer.
+
+## Additions the owner approved (2026-12-17)
+
+### 1. Queries: the cloud as numbers
+
+Agents judge pictures poorly and numbers well. `datum_query` asks the cloud
+itself, every point of it (not only the parts loaded for the view), in the
+cloud's worker like an analysis, and answers with numbers:
+
+| Query | Answers |
+|---|---|
+| `height` `{at: [x, y], radius?}` | Lowest, highest and mean height of the points near a place, ground height when the cloud is classified, how many points |
+| `region` `{box | polygon, z?}` | Count, counts per class, height range and mean, the bounds actually filled, point density |
+| `section` `{line, width?, step?}` | Distance along the line against lowest, highest and ground height, a row every `step` |
+| `nearest` `{to: [x, y, z]}` | The nearest point: its place, distance, class, intensity and colour when it has them |
+| `classes` `{}` | Points per class for the whole cloud |
+| `sample` `{box | polygon, count?}` | Up to 1,000 points spread evenly through the place, with their attributes |
+
+A query never changes anything, adds nothing to Results, and its answer is
+capped (rows and points) so it cannot flood an agent.
+
+### 2. Marked pictures
+
+`datum_look {marks: true}` draws a small numbered mark at every drawn object,
+box, measurement and clip in view, and returns beside the picture the list:
+number, what it is, its id, name, label, where it is in the world and on the
+picture. The numbering and the places come from the engine; the page only
+paints the marks onto the copy of the picture it sends (the view itself is
+not changed). With `grid: true` the picture carries world coordinates along
+its edges when the view is from above.
+
+### 3. Recipes, and record and replay
+
+- A recipe is a named list of steps: commands with their arguments, written
+  for "the cloud being worked on" instead of a fixed cloud, so it runs on any
+  file. Datum waits for each step's work (loading, analyses) before the next,
+  stops at the first failure and says which step failed and why.
+- Built in: "Topo survey" (clean noise, classify, DTM, contours),
+  "Clean and classify", "Volumes against a level", "Inspection report".
+- Recording: start, do the work by hand, stop and name it. Commands are
+  recorded with their arguments; things made with the mouse are recorded as
+  their coordinate commands (`measure.add`, `draw.add`); view and layout
+  changes are left out; a brush stroke is not recorded and the recipe says so.
+- Recipes are kept with the settings, shown in the Agents panel (run, delete,
+  save as a file), and `datum-mcp` keeps them as files in `~/Datum/recipes/`
+  so they travel between computers and agents.
+- `datum_recipe run {name, files?}` runs one on the open cloud, or on each
+  file of a list in turn (open, run, save what the recipe says, close).
+
+### 4. The Agents panel, Stop, and three levels
+
+- A new panel, Agents: the "Allow agents" switch, who is connected (each
+  agent's name as it gave it), a live list of steps (time, agent, what it
+  did, Datum's answer or error), a Stop button, the recipes, and how to
+  connect.
+- **Stop** refuses every agent call from that moment, ends a recipe or wait
+  in progress, and stays in force until the user presses Resume. A running
+  analysis is cancelled the way the user would cancel it.
+- **Levels**, the user's choice, kept as a setting; the default for a new
+  user is Work:
+  - *Look only*: read topics, queries, pictures, list files.
+  - *Work*: everything except what destroys: closing clouds, deleting or
+    clearing, replacing the project, restoring a checkpoint, changing
+    settings or keys. Each command says in the command table whether it
+    destroys.
+  - *Full control*: everything the user can do. (The owner uses this.)
+- The level is enforced in the engine (Rust), on every call, not in the
+  server: a changed or foreign server cannot get past it.
+
+### 5. Setup in one command
+
+- `datum-mcp install` registers the server with every agent it finds: Claude
+  Code (`claude mcp add`), Antigravity (`agy mcp add`), Cursor
+  (`~/.cursor/mcp.json`), VS Code (its user `mcp.json`), Gemini CLI
+  (`~/.gemini/settings.json`), Codex CLI (`~/.codex/config.toml`). It changes
+  only its own entry, keeps a copy of any file it edits beside it, and says
+  what it did for each. `datum-mcp uninstall` takes the entries out again.
+- `datum-mcp doctor` checks, and says in plain words what is wrong: the
+  folder and config, the port, whether a hub is running, whether a Datum tab
+  is connected and its version, whether agents are allowed, stopped, and at
+  what level.
+- `datum-mcp --help` and `--version`.
+
+### 6. The processing log
+
+- The project keeps a log of every step that changed the data: when, who
+  (the user's name from the work panel, or the agent's name), what (the
+  command, its arguments, Datum's answer). It is saved in the project file,
+  survives reloads, and is capped at the newest 2,000 entries.
+- The report prints it as "How this was made", so a deliverable shows its
+  own processing, and a later agent session can read where the last stopped.
+- View, layout and selection changes are not logged.
+
+### 7. Progress on long jobs
+
+Tools that wait (`datum_open`, `datum_wait`, `datum_query`, `datum_recipe`,
+`seg.paint` through `datum_run`) send MCP progress notifications when the
+client asks for them: a fraction and a line of text ("Classify 40%"). When
+a wait times out the answer says how far each job has come.
 
 ## Left to the builder
 
@@ -274,4 +397,6 @@ every point, as a worker job; agent calls get strict argument checking;
 checkpoints keep put-back results, point changes stay with
 `analysis.undo`, and `scene.forget_index` is added; the engine keeps
 stepping for agents when the tab is hidden; 20 topics (an earlier count of
-32 was wrong).
+32 was wrong). After the owner's approval: the protocol is written in the
+crate (no SDK); the default level for a new user is Work, and Stop holds
+until Resume.
