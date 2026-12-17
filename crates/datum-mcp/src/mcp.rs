@@ -64,6 +64,13 @@ impl McpSession {
         Arc::new(McpSession::default())
     }
 
+    /// Cancel a call still running, by its request id written as JSON.
+    pub fn cancel(&self, key: &str) {
+        if let Some(cancel) = self.running.lock().ok().and_then(|r| r.get(key).cloned()) {
+            cancel.cancel();
+        }
+    }
+
     pub fn client(&self) -> String {
         self.client.lock().map(|c| c.clone()).unwrap_or_default()
     }

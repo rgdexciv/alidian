@@ -7,8 +7,12 @@ use datum_mcp::http::serve_http;
 use datum_mcp::mcp::{Content, Ctx, Server, ToolFuture, Tools};
 use serde_json::{json, Value};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Calls of the "wait" tool that were cancelled.
+static CANCELLED: AtomicUsize = AtomicUsize::new(0);
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Fake;
@@ -26,8 +30,22 @@ impl Tools for Fake {
     fn prompt(&self, _: &str, _: &Value) -> Result<Value, String> {
         Err("none".into())
     }
-    fn call<'a>(&'a self, _: &'a str, _: Value, ctx: Ctx) -> ToolFuture<'a> {
+    fn call<'a>(&'a self, name: &'a str, _: Value, ctx: Ctx) -> ToolFuture<'a> {
         Box::pin(async move {
+            if name == "wait" {
+                // Runs until cancelled, saying how far it is now and then.
+                for i in 0..300 {
+                    (ctx.progress)(f64::from(i) / 300.0, "Waiting");
+                    tokio::select! {
+                        () = ctx.cancel.cancelled() => {
+                            CANCELLED.fetch_add(1, Ordering::SeqCst);
+                            return Err("Cancelled.".into());
+                        }
+                        () = tokio::time::sleep(Duration::from_millis(100)) => {}
+                    }
+                }
+                return Ok(vec![Content::Text("late".into())]);
+            }
             (ctx.progress)(0.5, "Half");
             tokio::time::sleep(Duration::from_millis(100)).await;
             Ok(vec![Content::Text("done".into())])
@@ -189,4 +207,43 @@ async fn too_large_is_413() {
     let big = vec![b' '; (64 << 20) + 10];
     let a = request(addr, "POST", &format!("/mcp/{secret}"), &[("Content-Type", "application/json")], &big).await;
     assert_eq!(a.status, 413);
+}
+
+/// Send a request, then hang up before the answer.
+async fn hang_up(addr: SocketAddr, path: &str, session: &str, message: Value) {
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let body = message.to_string();
+    let head = format!("POST {path} HTTP/1.1
+Host: 127.0.0.1:{}
+Content-Type: application/json
+Accept: application/json, text/event-stream
+Mcp-Session-Id: {session}
+Content-Length: {}
+
+", addr.port(), body.len());
+    s.write_all(head.as_bytes()).await.unwrap();
+    s.write_all(body.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(s);
+}
+
+async fn cancelled_reaches(n: usize) -> bool {
+    for _ in 0..60 {
+        if CANCELLED.load(Ordering::SeqCst) >= n {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_cancels_its_call() {
+    let (addr, secret) = start("hangup").await;
+    let path = format!("/mcp/{secret}");
+    let id = session(addr, &path).await;
+    hang_up(addr, &path, &id, json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "wait", "arguments": {} } })).await;
+    assert!(cancelled_reaches(1).await, "a call answered in JSON is cancelled when its client hangs up");
+    hang_up(addr, &path, &id, json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": "wait", "arguments": {}, "_meta": { "progressToken": "t" } } })).await;
+    assert!(cancelled_reaches(2).await, "and one answered as events");
 }

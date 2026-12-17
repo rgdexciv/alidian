@@ -36,6 +36,23 @@ fn json_response(status: StatusCode, v: &Value) -> Response {
     (status, [(header::CONTENT_TYPE, "application/json")], v.to_string()).into_response()
 }
 
+/// Cancels a call when dropped before its answer went out: a client that
+/// hangs up (its request's answer, or its stream of events, dropped) ends
+/// what it asked for.
+struct Abandon {
+    session: Arc<McpSession>,
+    key: String,
+    armed: bool,
+}
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if self.armed {
+            self.session.cancel(&self.key);
+        }
+    }
+}
+
 fn new_id() -> String {
     let mut bytes = [0u8; 16];
     let _ = getrandom::fill(&mut bytes);
@@ -113,10 +130,14 @@ async fn on_post(State(h): State<Arc<Http>>, Path(secret): Path<String>, headers
         return StatusCode::ACCEPTED.into_response();
     };
     let streams = method == "tools/call" && message.get("params").and_then(|p| p.get("_meta")).and_then(|m| m.get("progressToken")).is_some();
+    let mut abandon = Abandon { session: session.clone(), key: id.to_string(), armed: method == "tools/call" };
     let mut response = if streams {
-        let events = futures_util::stream::unfold(rx, |mut rx| async move {
+        let events = futures_util::stream::unfold((rx, abandon, id.clone()), |(mut rx, mut abandon, id)| async move {
             let v = rx.recv().await?;
-            Some((Ok::<Bytes, Infallible>(Bytes::from(format!("data: {v}\n\n"))), rx))
+            if v.get("id") == Some(&id) {
+                abandon.armed = false;
+            }
+            Some((Ok::<Bytes, Infallible>(Bytes::from(format!("data: {v}\n\n"))), (rx, abandon, id)))
         });
         let mut r = Body::from_stream(events).into_response();
         r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
@@ -130,6 +151,7 @@ async fn on_post(State(h): State<Arc<Http>>, Path(secret): Path<String>, headers
                 break;
             }
         }
+        abandon.armed = false;
         match answer {
             Some(v) => json_response(StatusCode::OK, &v),
             None => json_response(StatusCode::INTERNAL_SERVER_ERROR, &error(&id, -32603, "The request was not answered.")),
