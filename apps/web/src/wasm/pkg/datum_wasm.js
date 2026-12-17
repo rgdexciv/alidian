@@ -13,24 +13,40 @@ export class Engine {
     }
     /**
      * Put a message on the status line, for what only the page did.
-     * One call from an agent (JSON), carried by the page from datum-mcp; the
+     * One call from an agent, carried by the page from datum-mcp; the
      * engine's reply (JSON). The engine decides everything; the page only
      * carries out what the reply plans (a picture, an export, an opening).
-     * @param {string} request
+     * The tool, its arguments as JSON text and the agent's name: arguments
+     * over the tool's limit are refused by their length, before they are read.
+     * @param {string} tool
+     * @param {string} args
+     * @param {string} agent
      * @returns {string}
      */
-    agent(request) {
-        let deferred2_0;
-        let deferred2_1;
+    agent_call(tool, args, agent) {
+        let deferred4_0;
+        let deferred4_1;
         try {
-            const ptr0 = passStringToWasm0(request, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len0 = WASM_VECTOR_LEN;
-            const ret = wasm.engine_agent(this.__wbg_ptr, ptr0, len0);
-            deferred2_0 = ret[0];
-            deferred2_1 = ret[1];
+            let ptr0, len0, ptr1, len1, ptr2, len2;
+            try {
+                ptr0 = passStringToWasm0(tool, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(args, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+                ptr2 = passStringToWasm0(agent, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len2 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.engine_agent_call(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+            deferred4_0 = ret[0];
+            deferred4_1 = ret[1];
             return getStringFromWasm0(ret[0], ret[1]);
         } finally {
-            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
         }
     }
     /**
@@ -54,6 +70,22 @@ export class Engine {
         const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         wasm.engine_agent_done(this.__wbg_ptr, val2, val3, ptr0, len0);
+    }
+    /**
+     * "" while agents may go on; else why not (switched off, or stopped).
+     * @returns {string}
+     */
+    agent_gate() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_agent_gate(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
     /**
      * Whether the tab is hidden.

@@ -45,15 +45,9 @@ impl Env<'static> {
             has: Box::new(|name| find_on_path(name).is_some()),
             run: Box::new(|program, args| {
                 let path = find_on_path(program).ok_or_else(|| format!("{program} is not on the PATH."))?;
-                let script = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-                let mut command = if script {
-                    let mut c = std::process::Command::new("cmd");
-                    c.arg("/C").arg(&path);
-                    c
-                } else {
-                    std::process::Command::new(&path)
-                };
-                let out = command.args(args).output().map_err(|e| format!("{program} could not be run: {e}."))?;
+                // A .cmd or .bat (an npm shim) is run directly too: the standard
+                // library quotes its arguments for cmd.exe, spaces in paths included.
+                let out = std::process::Command::new(&path).args(args).output().map_err(|e| format!("{program} could not be run: {e}."))?;
                 let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
                 if out.status.success() {
                     Ok(text)

@@ -75,7 +75,31 @@ function serveHttp(dir) {
   });
 }
 
+/**
+ * Windows: install reaches an agent whose command is an npm .cmd shim, with
+ * spaces in both the shim's folder and the program's path. A fake claude.cmd
+ * records the arguments it was given.
+ */
+function installThroughCmd() {
+  const dir = mkdtempSync(join(tmpdir(), "datum check "));
+  const bin = join(dir, "a bin");
+  const prog = join(dir, "prog dir");
+  const userHome = join(dir, "home");
+  for (const d of [bin, prog, userHome]) require("node:fs").mkdirSync(d, { recursive: true });
+  writeFileSync(join(bin, "claude.cmd"), ["@echo off", 'if "%1 %2"=="mcp get" exit /b 1', 'echo %*>>"%~dp0args.txt"', "exit /b 0", ""].join("\r\n"));
+  const copy = join(prog, "datum-mcp.exe");
+  require("node:fs").copyFileSync(exe, copy);
+  const run = spawnSync(copy, ["install", "--only", "claude"], { encoding: "utf8", env: { ...process.env, PATH: `${bin};${process.env.SystemRoot}\\System32`, USERPROFILE: userHome } });
+  let args = "";
+  try {
+    args = require("node:fs").readFileSync(join(bin, "args.txt"), "utf8");
+  } catch {}
+  check("install: a .cmd agent in a folder with spaces is set up", args.includes("mcp add --scope user datum --") && args.includes(copy), `${run.stdout}${run.stderr}`.trim().slice(-400));
+  rmSync(dir, { recursive: true, force: true });
+}
+
 async function inspect() {
+  if (windows) installThroughCmd();
   const stdioHome = home(48330, 48331);
   toolsAndStatus("stdio", [exe], { DATUM_HOME: stdioHome });
   const httpHome = home(48332, 48333);

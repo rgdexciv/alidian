@@ -27,6 +27,17 @@ pub const STEPS_KEPT: usize = 200;
 pub const MOST_ARGS_BYTES: usize = 8 << 20;
 /// How deeply an agent's arguments may nest.
 pub const MOST_DEPTH: usize = 64;
+/// A restore carries a whole project: as large as the link to datum-mcp carries.
+pub const MOST_RESTORE_BYTES: usize = 64 << 20;
+
+/// How large one tool's arguments may be.
+fn args_limit(tool: &str) -> usize {
+    if tool == "restore" {
+        MOST_RESTORE_BYTES
+    } else {
+        MOST_ARGS_BYTES
+    }
+}
 /// The tools of the engine, as an agent names them.
 pub const TOOLS: [&str; 13] = ["state", "commands", "read", "run", "pointer", "key", "answer", "recipes", "look", "save", "open", "checkpoint", "restore"];
 
@@ -146,6 +157,10 @@ pub struct Agents {
     pub(crate) recipe_run: Option<recipe::Running>,
     pub(crate) recipe_done: Option<Value>,
     pub(crate) recording: Option<recipe::Recording>,
+    /// Names of clouds an agent asked to open, waiting for the page to read
+    /// them; and the clouds agents opened, which an agent may close.
+    pub(crate) opening: VecDeque<String>,
+    pub(crate) opened: std::collections::BTreeSet<u32>,
 }
 
 /// How deeply a value nests, counted without recursion.
@@ -206,6 +221,35 @@ impl Session {
         }
     }
 
+    /// Whether agents may go on: "" when they may, else why not (agents
+    /// switched off, or stopped). The page asks before it opens what an
+    /// agent sent, and while the bytes arrive.
+    pub fn agent_gate(&self) -> String {
+        if !self.agents.settings.allow {
+            NOT_ALLOWED.into()
+        } else if self.agents.stopped {
+            STOPPED.into()
+        } else {
+            String::new()
+        }
+    }
+
+    /// One call as the page receives it: the tool, its arguments as JSON
+    /// text, the agent. Arguments over the tool's limit are refused by their
+    /// length, before they are read. The reply, as JSON text.
+    pub fn agent_call(&mut self, tool: &str, args: &str, agent: &str) -> String {
+        let limit = args_limit(tool);
+        let parsed = if args.len() > limit {
+            Err(format!("The arguments are too large: at most {} MB.", limit >> 20))
+        } else {
+            serde_json::from_str::<Value>(args).map_err(|e| format!("The arguments are not JSON: {e}."))
+        };
+        match parsed {
+            Ok(args) => self.agent(&json!({ "tool": tool, "args": args, "agent": agent })).to_string(),
+            Err(error) => json!({ "ok": false, "error": error, "rev": self.project_rev() }).to_string(),
+        }
+    }
+
     fn agent_inner(&mut self, request: &Value) -> Result<Value, String> {
         let list = TOOLS.join(", ");
         let req = request.as_object().ok_or_else(|| format!("A call is an object naming its \"tool\" ({list}) with its \"args\"."))?;
@@ -224,8 +268,9 @@ impl Session {
         if depth(&args) > MOST_DEPTH {
             return Err(format!("The arguments are nested too deep: at most {MOST_DEPTH} levels."));
         }
-        if serde_json::to_string(&args).map_or(true, |t| t.len() > MOST_ARGS_BYTES) {
-            return Err(format!("The arguments are too large: at most {} MB.", MOST_ARGS_BYTES >> 20));
+        let limit = args_limit(tool);
+        if serde_json::to_string(&args).map_or(true, |t| t.len() > limit) {
+            return Err(format!("The arguments are too large: at most {} MB.", limit >> 20));
         }
         if self.agents.stopped && tool != "state" {
             return Err(STOPPED.into());
@@ -309,7 +354,9 @@ impl Session {
 
     /// A number that changes whenever the project or the clips change.
     pub fn project_rev(&self) -> u64 {
-        ["draw", "measure", "labels", "work", "analysis", "clip"].iter().fold(0xcbf2_9ce4_8422_2325u64, |h, t| (h ^ u64::from(self.revision(t))).wrapping_mul(0x0100_0000_01b3))
+        // The visit's start time salts it: two visits never share a revision.
+        let salt = self.work.epoch_ms.to_bits();
+        ["draw", "measure", "labels", "work", "analysis", "clip"].iter().fold(0xcbf2_9ce4_8422_2325u64 ^ salt, |h, t| (h ^ u64::from(self.revision(t))).wrapping_mul(0x0100_0000_01b3))
     }
 
     fn agent_state(&self) -> Value {
@@ -366,7 +413,7 @@ impl Session {
         }
         let given = args.get("args").cloned().unwrap_or(Value::Null);
         command_docs::check(id, &given)?;
-        let (level, effect) = (self.agents.settings.level, command_docs::effect(id));
+        let (level, effect) = (self.agents.settings.level, self.agent_effect(id, &given));
         if !level.allows(effect) {
             return Err(refusal(id, level, effect));
         }
@@ -374,6 +421,19 @@ impl Session {
         let value = self.run(id, &given)?;
         let said = if self.message != before { self.message.clone() } else { String::new() };
         Ok(json!({ "value": value, "said": said }))
+    }
+
+    /// What a command an agent runs does, given its arguments: replacing a
+    /// recipe the user kept replaces something of theirs (Full control);
+    /// closing a cloud the agent opened itself only undoes its own opening.
+    fn agent_effect(&self, id: &str, args: &Value) -> Effect {
+        let kept = |name: Option<&str>| name.is_some_and(|n| self.agents.settings.recipes.iter().any(|r| r.name.eq_ignore_ascii_case(n.trim())));
+        match id {
+            "recipe.save" if kept(args.get("recipe").and_then(|r| r.get("name")).and_then(Value::as_str)) => Effect::Destroy,
+            "recipe.record_stop" if kept(args.get("name").and_then(Value::as_str)) => Effect::Destroy,
+            "scene.close" if args.get("id").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).is_some_and(|n| self.agents.opened.contains(&n)) => Effect::Edit,
+            _ => command_docs::effect(id),
+        }
     }
 
     /// Where an agent's place is on the canvas, in view `view`.
@@ -554,6 +614,12 @@ impl Session {
             })(),
             "agents.stop" => {
                 self.agents.stopped = true;
+                // Analyses an agent asked for and no worker has started are
+                // dropped; one already in a worker cannot be interrupted and finishes.
+                let agents_jobs: Vec<u32> = self.agents.queued_by.iter().filter(|(_, (_, agent))| *agent).map(|(n, _)| *n).collect();
+                for n in self.drop_queued_analyses(&agents_jobs) {
+                    self.agents.queued_by.remove(&n);
+                }
                 // A recipe an agent started ends with them.
                 if self.agents.recipe_run.as_ref().is_some_and(|r| r.level.is_some()) {
                     if let Some(run) = self.agents.recipe_run.take() {

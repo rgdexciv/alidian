@@ -6,11 +6,13 @@ export class Engine {
     [Symbol.dispose](): void;
     /**
      * Put a message on the status line, for what only the page did.
-     * One call from an agent (JSON), carried by the page from datum-mcp; the
+     * One call from an agent, carried by the page from datum-mcp; the
      * engine's reply (JSON). The engine decides everything; the page only
      * carries out what the reply plans (a picture, an export, an opening).
+     * The tool, its arguments as JSON text and the agent's name: arguments
+     * over the tool's limit are refused by their length, before they are read.
      */
-    agent(request: string): string;
+    agent_call(tool: string, args: string, agent: string): string;
     /**
      * The agents datum-mcp says are connected; none when its socket closes.
      */
@@ -19,6 +21,10 @@ export class Engine {
      * How a step the page carried out ended.
      */
     agent_done(step: number, ok: boolean, message: string): void;
+    /**
+     * "" while agents may go on; else why not (switched off, or stopped).
+     */
+    agent_gate(): string;
     /**
      * Whether the tab is hidden.
      */
@@ -412,9 +418,10 @@ export interface InitOutput {
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_importer_free: (a: number, b: number) => void;
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
-    readonly engine_agent: (a: number, b: number, c: number) => [number, number];
+    readonly engine_agent_call: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly engine_agent_connected: (a: number, b: number, c: number) => void;
     readonly engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly engine_agent_gate: (a: number) => [number, number];
     readonly engine_agent_page: (a: number, b: number) => void;
     readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;

@@ -13,6 +13,13 @@ use serde_json::Value;
 pub const MOST_MEASURE_POINTS: usize = 10_000;
 
 /// Points read from an agent's arguments: a list of x, y, z triples.
+/// A coordinate's own check: a number no farther from zero than a project file can hold.
+fn coordinate(x: f64) -> bool {
+    x.is_finite() && x.abs() <= crate::draw::project::FARTHEST
+}
+
+const TOO_FAR: &str = "is farther than 1,000,000,000 from zero, which a project file cannot hold: give coordinates in metres";
+
 pub(crate) fn world_points(v: Option<&Value>, name: &str, most: usize) -> Result<Vec<[f64; 3]>, String> {
     let list = v.and_then(Value::as_array).ok_or_else(|| format!("This needs \"{name}\": a list of points, each [x, y, z]."))?;
     if list.len() > most {
@@ -20,7 +27,8 @@ pub(crate) fn world_points(v: Option<&Value>, name: &str, most: usize) -> Result
     }
     list.iter()
         .map(|p| match p.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()) {
-            Some(Some(v)) if v.len() == 3 && v.iter().all(|x| x.is_finite()) => Ok([v[0], v[1], v[2]]),
+            Some(Some(v)) if v.len() == 3 && v.iter().all(|x| coordinate(*x)) => Ok([v[0], v[1], v[2]]),
+            Some(Some(v)) if v.len() == 3 && v.iter().all(|x| x.is_finite()) => Err(format!("A point of \"{name}\" {TOO_FAR}.")),
             _ => Err(format!("Every point of \"{name}\" is three numbers: x, y and z.")),
         })
         .collect()
@@ -29,7 +37,8 @@ pub(crate) fn world_points(v: Option<&Value>, name: &str, most: usize) -> Result
 /// One point, [x, y, z], from an agent's arguments.
 pub(crate) fn world_point(v: Option<&Value>, name: &str) -> Result<[f64; 3], String> {
     match v.and_then(Value::as_array).map(|a| a.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()) {
-        Some(Some(p)) if p.len() == 3 && p.iter().all(|x| x.is_finite()) => Ok([p[0], p[1], p[2]]),
+        Some(Some(p)) if p.len() == 3 && p.iter().all(|x| coordinate(*x)) => Ok([p[0], p[1], p[2]]),
+        Some(Some(p)) if p.len() == 3 && p.iter().all(|x| x.is_finite()) => Err(format!("\"{name}\" {TOO_FAR}.")),
         _ => Err(format!("This needs \"{name}\": three numbers, x, y and z.")),
     }
 }
@@ -122,6 +131,9 @@ impl Session {
         }
         if points.iter().flatten().any(|v| !v.is_finite()) {
             return Err("Every point needs three numbers: x, y and z.".into());
+        }
+        if points.iter().flatten().any(|v| !coordinate(*v)) {
+            return Err(format!("A point {TOO_FAR}."));
         }
         self.next_measure += 1;
         let nth = self.measures.iter().filter(|m| m.kind == kind).count() + 1;

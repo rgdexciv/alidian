@@ -27,8 +27,10 @@ interface Reply {
 interface Receiving {
   sizes: number[];
   names: string[];
-  parts: Uint8Array[];
+  /** Each chunk as a Blob, which the browser may keep on disk, not in memory. */
+  parts: Blob[];
   got: number;
+  step: number | undefined;
   done: () => void;
 }
 
@@ -167,6 +169,12 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
   const openArrived = async (id: number, reply: Reply, files: File[], names: string[]) => {
     const plan = reply.value ?? {};
     const step = plan.step;
+    // Stopped while the bytes came: nothing is opened.
+    const why = engine.agent_gate();
+    if (why) {
+      failed(id, step, why);
+      return;
+    }
     const kind = String(plan.as ?? "cloud");
     const statusMessage = () => {
       try {
@@ -193,11 +201,16 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     else failed(id, step, statusMessage() || `The ${kind} could not be opened.`);
   };
 
+  /** Bytes as the engine wrote them: text, or base64. */
+  const fileBytes = (file: { text?: string; base64?: string }) =>
+    typeof file.base64 === "string" ? Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0)) : new TextEncoder().encode(String(file.text ?? ""));
+
   const call = async (message: { id: number; agent: string; tool: string; args: unknown }) => {
     const { id } = message;
     let reply: Reply;
     try {
-      reply = JSON.parse(engine.agent(JSON.stringify({ tool: message.tool, args: message.args, agent: message.agent })));
+      // The engine checks the arguments' size before it reads them.
+      reply = JSON.parse(engine.agent_call(message.tool, JSON.stringify(message.args ?? null), String(message.agent ?? "")));
     } catch (why) {
       failed(id, undefined, why);
       return;
@@ -205,6 +218,19 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     const plan = reply.ok ? reply.value : undefined;
     const step = plan?.step;
     try {
+      // Large text goes as bytes, never as one message: a checkpoint's
+      // project, and files the engine wrote.
+      if (reply.ok && message.tool === "checkpoint" && typeof plan?.project === "string") {
+        await sendBytes(id, new TextEncoder().encode(plan.project));
+        send({ id, reply: { ...reply, value: { ...plan, project: undefined } } });
+        return;
+      }
+      const made = plan?.file as { name?: string; text?: string; base64?: string } | undefined;
+      if (reply.ok && made && typeof made === "object") {
+        await sendBytes(id, fileBytes(made));
+        finish(id, { ...reply, value: { ...plan, file: undefined, name: String(made.name ?? "datum-file") } }, step, true, `Saved ${String(made.name ?? "")}.`);
+        return;
+      }
       switch (plan?.page) {
         case "look": {
           const picture = look(engine, plan);
@@ -229,7 +255,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
           return;
         }
         case "export": {
-          const bytes = await bridge.exportBytes(Number(plan.scene), String(plan.name), String(plan.format));
+          const bytes = await bridge.exportBytes(Number(plan.scene), String(plan.name), String(plan.format), (value) => send({ id, progress: value, note: String(plan.name) }));
           await sendBytes(id, bytes);
           finish(id, reply, step, true, `Exported ${String(plan.name)}.`);
           return;
@@ -246,7 +272,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
           const arrived = () => {
             const entry = receiving.get(id);
             receiving.delete(id);
-            const all = new Blob((entry?.parts ?? []) as BlobPart[]);
+            const all = new Blob(entry?.parts ?? []);
             let at = 0;
             const files = listed.map((f) => {
               const part = all.slice(at, at + f.size);
@@ -255,7 +281,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
             });
             void openArrived(id, reply, files, listed.map((f) => f.name)).catch((why) => failed(id, step, why));
           };
-          receiving.set(id, { sizes: listed.map((f) => f.size), names: listed.map((f) => f.name), parts: [], got: 0, done: arrived });
+          receiving.set(id, { sizes: listed.map((f) => f.size), names: listed.map((f) => f.name), parts: [], got: 0, step, done: arrived });
           send({ id, send: true });
           if (total === 0) arrived();
           return;
@@ -275,7 +301,14 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     const seq = view.getUint32(4, true);
     const entry = receiving.get(id);
     if (!entry) return;
-    entry.parts.push(new Uint8Array(data, 8));
+    // Stop (or agents switched off) ends the transfer: the reply ends the stream.
+    const why = engine.agent_gate();
+    if (why) {
+      receiving.delete(id);
+      failed(id, entry.step, why);
+      return;
+    }
+    entry.parts.push(new Blob([new Uint8Array(data, 8)]));
     entry.got += data.byteLength - 8;
     send({ id, got: seq });
     if (entry.got >= entry.sizes.reduce((sum, n) => sum + n, 0)) entry.done();

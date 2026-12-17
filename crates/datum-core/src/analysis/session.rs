@@ -314,6 +314,21 @@ impl Session {
         Ok(number)
     }
 
+    /// Drop those of `jobs` no worker has started; the ones dropped come back.
+    pub(crate) fn drop_queued_analyses(&mut self, jobs: &[u32]) -> Vec<u32> {
+        let dropped: Vec<u32> = self.analyses.queue.iter().map(|(n, _, _)| *n).filter(|n| jobs.contains(n)).collect();
+        if dropped.is_empty() {
+            return dropped;
+        }
+        self.analyses.queue.retain(|(n, _, _)| !dropped.contains(n));
+        for n in &dropped {
+            self.analyses.running.remove(n);
+            self.analyses.progress.remove(n);
+        }
+        self.touch_all(&["analysis"]);
+        dropped
+    }
+
     /// Ask a cloud a question: queued for its worker; the number comes back.
     pub(crate) fn query_ask(&mut self, args: &Value) -> Result<u32, String> {
         let given = args.get("ask").cloned().ok_or("This needs the \"ask\": a question such as {\"query\": \"classes\"}.")?;

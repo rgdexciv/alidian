@@ -16,7 +16,8 @@ pub const PROJECT_VERSION: u64 = 1;
 const MOST_PAINTED: u64 = 1_000_000_000;
 
 /// No surveyed place is further than this from zero, in metres.
-const FARTHEST: f64 = 1e9;
+/// The farthest from zero a coordinate may be, in a project and from an agent.
+pub(crate) const FARTHEST: f64 = 1e9;
 
 fn usable(p: &[f64; 3]) -> bool {
     p.iter().all(|v| v.is_finite() && v.abs() <= FARTHEST)

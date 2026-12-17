@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 const MOST_TEXT: usize = 200_000;
 /// Files one opening of a folder takes at most.
 const MOST_FILES: usize = 10_000;
+/// The largest arguments an agent may give one tool, as the engine holds them.
+const MOST_ARGS: usize = 8 << 20;
 
 const INSTRUCTIONS: &str = "Datum is a point-cloud workbench open in the user's browser; these tools drive it.
 A survey job goes: datum_files (what is there) -> datum_open (a cloud) -> datum_wait (until it is read) -> datum_run the Survey commands (analysis.run with {\"job\": {\"kind\": \"denoise\"}} then {\"kind\": \"classify\"}, analysis.dtm, analysis.contours with the DTM's result number) -> datum_wait after each -> datum_read the \"analysis\" topic for results -> datum_save what the user needs (grids, drawings, the report).
@@ -111,15 +113,21 @@ impl DatumTools {
 
     /// Carry a call to the engine; its refusal becomes the error.
     async fn engine_with(&self, ctx: &Ctx, tool: &str, args: Value, files: Vec<(PathBuf, u64)>) -> Result<(Value, Option<PathBuf>), String> {
+        self.engine_rev(ctx, tool, args, files).await.map(|(v, f, _)| (v, f))
+    }
+
+    /// As engine_with, with the project's revision the reply came with.
+    async fn engine_rev(&self, ctx: &Ctx, tool: &str, args: Value, files: Vec<(PathBuf, u64)>) -> Result<(Value, Option<PathBuf>, Option<u64>), String> {
         let call = Call { agent: Self::agent(ctx), tool: tool.into(), args, files };
         let Reply { value, file } = self.link.call(call, ctx.progress.clone(), ctx.cancel.clone()).await?;
-        if let Some(rev) = value.get("rev").and_then(Value::as_u64) {
+        let rev = value.get("rev").and_then(Value::as_u64);
+        if let Some(rev) = rev {
             if let Ok(mut r) = self.revs.lock() {
                 r.0 = Some(rev);
             }
         }
         if value.get("ok").and_then(Value::as_bool) == Some(true) {
-            Ok((value.get("value").cloned().unwrap_or(Value::Null), file))
+            Ok((value.get("value").cloned().unwrap_or(Value::Null), file, rev))
         } else {
             if let Some(f) = file {
                 let _ = std::fs::remove_file(f);
@@ -132,10 +140,14 @@ impl DatumTools {
         self.engine_with(ctx, tool, args, Vec::new()).await.map(|(v, _)| v)
     }
 
-    /// Keep a checkpoint when the project changed since the last one kept.
+    /// Keep a checkpoint when the project changed since the last one kept:
+    /// the project as it is now (the user, a reload or another agent may
+    /// have changed it), not as this program last saw it.
     async fn checkpoint_first(&self, ctx: &Ctx, note: &str) -> Result<(), String> {
-        let (seen, saved) = self.revs.lock().map(|r| *r).unwrap_or((None, None));
-        if seen.is_some() && seen == saved {
+        let quiet = Ctx { client: ctx.client.clone(), progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
+        let (_, _, now) = self.engine_rev(&quiet, "state", json!({}), Vec::new()).await?;
+        let saved = self.revs.lock().map(|r| r.1).unwrap_or(None);
+        if now.is_some() && now == saved {
             return Ok(());
         }
         self.checkpoint_now(ctx, note).await.map(|_| ())
@@ -143,10 +155,19 @@ impl DatumTools {
 
     async fn checkpoint_now(&self, ctx: &Ctx, note: &str) -> Result<Option<Value>, String> {
         let quiet = Ctx { client: ctx.client.clone(), progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
-        let cp = self.engine(&quiet, "checkpoint", json!({})).await?;
-        let made = self.store.save(note, cp["project"].as_str().unwrap_or(""), cp["clips"].as_str().unwrap_or("[]"))?;
+        let (cp, back, rev) = self.engine_rev(&quiet, "checkpoint", json!({}), Vec::new()).await?;
+        // A large project comes as bytes, in a file of this program's own.
+        let project = match back {
+            Some(file) => {
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("The checkpoint could not be read: {e}."));
+                let _ = std::fs::remove_file(&file);
+                text?
+            }
+            None => cp["project"].as_str().unwrap_or("").to_string(),
+        };
+        let made = self.store.save(note, &project, cp["clips"].as_str().unwrap_or("[]"))?;
         if let Ok(mut r) = self.revs.lock() {
-            r.1 = r.0;
+            r.1 = rev;
         }
         Ok(made)
     }
@@ -190,6 +211,9 @@ impl DatumTools {
             Ok(state) => state,
             Err(why) => return Ok(vec![Content::Text(pretty(&json!({ "connected": true, "ready": false, "how": why, "folders": folders, "page": self.link.page() })))]),
         };
+        if !state.is_object() {
+            state = json!({ "state": state });
+        }
         state["connected"] = json!(true);
         state["ready"] = json!(true);
         state["folders"] = json!(folders);
@@ -496,18 +520,27 @@ impl DatumTools {
         let scene = state["clouds"].as_array().and_then(|l| l.iter().rev().find(|c| c["name"] == file_name.as_str())).and_then(|c| c["id"].as_u64()).ok_or_else(|| format!("{file_name} did not open."))?;
         let ran = self.recipe_once(ctx, name, values, Some(scene)).await;
         let mut saved = Vec::new();
+        let mut failed = Vec::new();
+        // A folder of the file's own, named with a slash so "site.2024" is a folder.
+        let folder = format!("out/{stem}/");
         if ran.is_ok() {
             for kind in kinds {
                 let (what, format) = kind.split_once(':').map_or((kind.as_str(), None), |(w, f)| (w, Some(f)));
-                let folder = format!("out/{stem}");
                 if what == "grids" {
-                    let analysis = self.engine(ctx, "read", json!({ "topic": "analysis" })).await?;
-                    for r in analysis["results"].as_array().into_iter().flatten().filter(|r| r["cloud"] == file_name.as_str()) {
-                        for (k, g) in r["grids"].as_array().into_iter().flatten().enumerate() {
-                            if g["held"] == true {
-                                saved.push(self.save(ctx, &json!({ "what": "grid", "result": r["id"], "grid": k, "path": folder })).await?);
+                    match self.engine(ctx, "read", json!({ "topic": "analysis" })).await {
+                        Ok(analysis) => {
+                            for r in analysis["results"].as_array().into_iter().flatten().filter(|r| r["cloud"] == file_name.as_str()) {
+                                for (k, g) in r["grids"].as_array().into_iter().flatten().enumerate() {
+                                    if g["held"] == true {
+                                        match self.save(ctx, &json!({ "what": "grid", "result": r["id"], "grid": k, "path": folder })).await {
+                                            Ok(s) => saved.push(s),
+                                            Err(why) => failed.push(format!("grid {k}: {why}")),
+                                        }
+                                    }
+                                }
                             }
                         }
+                        Err(why) => failed.push(format!("grids: {why}")),
                     }
                     continue;
                 }
@@ -518,16 +551,33 @@ impl DatumTools {
                 if what == "cloud" {
                     save_args["scene"] = json!(scene);
                 }
-                saved.push(self.save(ctx, &save_args).await?);
+                match self.save(ctx, &save_args).await {
+                    Ok(s) => saved.push(s),
+                    Err(why) => failed.push(format!("{kind}: {why}")),
+                }
             }
         }
-        let _ = self.run_command(ctx, "scene.close", json!({ "id": scene })).await;
-        ran.map(|said| if saved.is_empty() { said } else { format!("{said} {}", saved.join(" ")) })
+        // Closed whatever happened before; a close the tab refuses is said.
+        let left = match self.run_command(ctx, "scene.close", json!({ "id": scene })).await {
+            Ok(_) => String::new(),
+            Err(why) => format!(" {file_name} was left open: {why}"),
+        };
+        match ran {
+            Ok(said) => {
+                let mut parts = vec![said];
+                parts.extend(saved);
+                if !failed.is_empty() {
+                    parts.push(format!("Saving failed for {}.", failed.join("; ")));
+                }
+                Ok(format!("{}{left}", parts.join(" ")))
+            }
+            Err(why) => Err(format!("{why}{left}")),
+        }
     }
 
     async fn checkpoint(&self, ctx: &Ctx, args: &Value) -> Result<String, String> {
         match args.get("action").and_then(Value::as_str).unwrap_or("") {
-            "list" => Ok(pretty(&json!({ "checkpoints": self.store.list(), "folder": self.config.home.join("checkpoints") }))),
+            "list" => Ok(pretty(&json!({ "checkpoints": self.store.list(), "folder": self.config.home.join("checkpoints").display().to_string() }))),
             "save" => Ok(match self.checkpoint_now(ctx, "saved by an agent").await? {
                 Some(made) => format!("Checkpoint {} kept.", made["id"].as_str().unwrap_or("")),
                 None => "The project is as the newest checkpoint holds it: nothing new kept.".into(),
@@ -544,6 +594,10 @@ impl DatumTools {
     }
 
     async fn dispatch(&self, name: &str, args: Value, ctx: Ctx) -> Result<Vec<Content>, String> {
+        // Too large is refused before anything is copied or sent.
+        if serde_json::to_vec(&args).map_or(true, |v| v.len() > MOST_ARGS) {
+            return Err(format!("The arguments are too large: at most {} MB.", MOST_ARGS >> 20));
+        }
         Self::check_args(name, &args)?;
         let text = |s: String| Ok(vec![Content::Text(s)]);
         match name {

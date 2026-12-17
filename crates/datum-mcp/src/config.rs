@@ -110,6 +110,38 @@ pub fn default_home() -> PathBuf {
     home_dir().map_or_else(|| PathBuf::from("Datum"), |h| h.join("Datum"))
 }
 
+/// Write a file only its owner may read (on Unix; a Windows profile is
+/// already the user's own). With `new_only`, never over a file already there.
+pub fn write_private(path: &Path, bytes: &[u8], new_only: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.write(true);
+    if new_only {
+        options.create_new(true);
+    } else {
+        options.create(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        let mut file = options.open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        options.open(path)?.write_all(bytes)
+    }
+}
+
+/// Random bytes as hex.
+pub fn random_hex(bytes: usize) -> Result<String, String> {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).map_err(|e| format!("No random number could be made: {e}."))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn new_secret() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| format!("No secret could be made: {e}."))?;
@@ -170,7 +202,7 @@ impl Config {
         };
         if write {
             let text = serde_json::to_string_pretty(&saved).map_err(|e| e.to_string())?;
-            fs::write(&file, text).map_err(|e| format!("{} could not be written: {e}.", file.display()))?;
+            write_private(&file, text.as_bytes(), false).map_err(|e| format!("{} could not be written: {e}.", file.display()))?;
         }
         let canonical_home = canonical(&home).map_err(|e| format!("The folder {} could not be read: {e}.", home.display()))?;
         let mut folders = vec![canonical_home.clone()];

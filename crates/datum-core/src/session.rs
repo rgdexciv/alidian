@@ -295,6 +295,13 @@ impl Session {
         }
         self.stamped += 1;
         self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new(), stamp: self.stamped });
+        // A cloud an agent asked to open is the agent's.
+        let lower = name.to_lowercase();
+        self.agents.opened.remove(&(slot as u32));
+        if let Some(at) = self.agents.opening.iter().position(|n| *n == lower) {
+            self.agents.opening.remove(at);
+            self.agents.opened.insert(slot as u32);
+        }
         self.pick_mode();
         self.touch_all(&["scene", "look"]);
         self.analysis_cloud_opened(slot as u32);
@@ -305,6 +312,7 @@ impl Session {
         let Some(scene) = self.scenes.get_mut(id as usize).and_then(Option::take) else {
             return;
         };
+        self.agents.opened.remove(&id);
         for (node, loaded) in scene.loaded {
             self.cpu_bytes = self.cpu_bytes.saturating_sub(loaded.bytes);
             self.evictions.push(key_of(id, node));

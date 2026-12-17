@@ -159,7 +159,7 @@ impl Hub {
             }
             Target::Peer { conn, id } => {
                 let message = match result {
-                    Ok(reply) => json!({ "reply": { "id": id, "value": reply.value, "file": reply.file } }),
+                    Ok(reply) => json!({ "reply": { "id": id, "value": reply.value, "file": reply.file.map(|f| f.to_string_lossy().to_string()) } }),
                     Err(error) => json!({ "fail": { "id": id, "error": error } }),
                 };
                 if let Some(tx) = lock(&self.peers).get(&conn) {
@@ -276,7 +276,13 @@ impl Hub {
         let Some(tx) = lock(&self.page).as_ref().map(|p| p.tx.clone()) else { return };
         let mut seq = 0u32;
         let mut buf = vec![0u8; CHUNK];
+        // Progress as the bytes go: at most every 1% (and the end), so a
+        // client with a time limit sees the work moving.
+        let total: u64 = files.iter().map(|(_, n)| *n).sum::<u64>().max(1);
+        let mut sent = 0u64;
+        let mut said = -1.0f64;
         for (path, _) in files {
+            let shown = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let mut file = match tokio::fs::File::open(&path).await {
                 Ok(f) => f,
                 Err(e) => return self.cancel_call(id, &format!("{} could not be read: {e}.", path.display())),
@@ -297,6 +303,12 @@ impl Hub {
                 }
                 self.touch(id);
                 seq = seq.wrapping_add(1);
+                sent += n as u64;
+                let fraction = (sent as f64 / total as f64).min(1.0);
+                if fraction - said >= 0.01 || fraction >= 1.0 && said < 1.0 {
+                    said = fraction;
+                    self.progress(id, fraction, &format!("Sending {shown}"));
+                }
             }
         }
     }
@@ -345,8 +357,28 @@ impl Hub {
         self.peers_page();
     }
 
-    async fn peer_conn(self: Arc<Self>, socket: WebSocket) {
+    async fn peer_conn(self: Arc<Self>, socket: WebSocket, proof: String) {
         let (mut sink, mut stream) = socket.split();
+        // The peer's proof: a file in this user's Datum folder only its owner
+        // may read. Showing its content proves this hub is that user's; then
+        // the peer gives its key, and the key proves the peer.
+        let shown = std::fs::File::open(self.config.home.join(".incoming").join(&proof)).ok().and_then(|f| {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::Read::take(f, 256), &mut text).ok().map(|_| text)
+        });
+        let Some(shown) = shown else { return };
+        if sink.send(text(&json!({ "proof": shown }))).await.is_err() {
+            return;
+        }
+        let first = tokio::time::timeout(Duration::from_secs(5), stream.next()).await;
+        let keyed = match first {
+            Ok(Some(Ok(Message::Text(t)))) => serde_json::from_str::<Value>(t.as_str()).ok().and_then(|v| v.get("key").and_then(Value::as_str).map(|k| same(k, &self.config.secret))).unwrap_or(false),
+            _ => false,
+        };
+        if !keyed {
+            let _ = sink.close().await;
+            return;
+        }
         let conn = self.next_conn.fetch_add(1, Ordering::SeqCst);
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
         lock(&self.peers).insert(conn, tx.clone());
@@ -459,12 +491,17 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// A proof file's name, as a peer gives it: `peer-<16 hex>.proof`.
+fn proof_name(name: &str) -> bool {
+    name.strip_prefix("peer-").and_then(|n| n.strip_suffix(".proof")).is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 async fn peer_handler(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(query): Query<HashMap<String, String>>, ws: WebSocketUpgrade) -> Response {
-    let keyed = query.get("key").is_some_and(|k| same(k, &hub.config.secret));
-    if !local_host(&headers, hub.config.port) || headers.contains_key("origin") || !keyed {
+    let proof = query.get("proof").filter(|p| proof_name(p)).cloned();
+    let Some(proof) = proof.filter(|_| local_host(&headers, hub.config.port) && !headers.contains_key("origin")) else {
         return (StatusCode::FORBIDDEN, "Only datum-mcp may connect here.").into_response();
-    }
-    ws.max_message_size(MOST_MESSAGE).max_frame_size(MOST_MESSAGE).on_upgrade(move |socket| hub.peer_conn(socket))
+    };
+    ws.max_message_size(MOST_MESSAGE).max_frame_size(MOST_MESSAGE).on_upgrade(move |socket| hub.peer_conn(socket, proof))
 }
 
 // --- a peer: calls passed through the hub -------------------------------------
@@ -472,6 +509,8 @@ async fn peer_handler(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(que
 type PeerMsg = tokio_tungstenite::tungstenite::Message;
 
 pub(crate) struct Peer {
+    /// This program's folder for files the page sent: the only place a reply's file may be.
+    incoming: PathBuf,
     tx: mpsc::UnboundedSender<PeerMsg>,
     calls: Mutex<HashMap<u32, (oneshot::Sender<Result<Reply, String>>, Progress)>>,
     next: AtomicU32,
@@ -481,12 +520,37 @@ pub(crate) struct Peer {
 }
 
 impl Peer {
+    /// Join the hub holding the port, once it shows it is this user's: it
+    /// must read back a proof file only this user may read before the key
+    /// is given. The proof file is removed however it ends.
     async fn connect(config: &Config, name: &str) -> Result<Arc<Peer>, String> {
-        let url = format!("ws://127.0.0.1:{}/peer?key={}", config.port, config.secret);
-        let (socket, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| e.to_string())?;
+        let incoming = config.home.join(".incoming");
+        std::fs::create_dir_all(&incoming).map_err(|e| e.to_string())?;
+        let token = crate::config::random_hex(32)?;
+        let proof = format!("peer-{}.proof", crate::config::random_hex(8)?);
+        let path = incoming.join(&proof);
+        crate::config::write_private(&path, token.as_bytes(), true).map_err(|e| e.to_string())?;
+        let joined = Self::join(config, name, &proof, &token, incoming).await;
+        let _ = std::fs::remove_file(&path);
+        joined
+    }
+
+    async fn join(config: &Config, name: &str, proof: &str, token: &str, incoming: PathBuf) -> Result<Arc<Peer>, String> {
+        let url = format!("ws://127.0.0.1:{}/peer?proof={proof}", config.port);
+        let limits = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MOST_MESSAGE)).max_frame_size(Some(MOST_MESSAGE));
+        let (socket, _) = tokio_tungstenite::connect_async_with_config(url, Some(limits), false).await.map_err(|e| e.to_string())?;
         let (mut sink, mut stream) = socket.split();
+        let shown = match tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
+            Ok(Some(Ok(PeerMsg::Text(t)))) => serde_json::from_str::<Value>(t.as_str()).ok().and_then(|v| v.get("proof").and_then(Value::as_str).map(str::to_string)),
+            _ => None,
+        };
+        if !shown.is_some_and(|s| same(&s, token)) {
+            let _ = sink.close().await;
+            return Err(format!("The program on port {} could not show it is this user's datum-mcp: its key was not given.", config.port));
+        }
+        sink.send(PeerMsg::Text(json!({ "key": config.secret }).to_string().into())).await.map_err(|e| e.to_string())?;
         let (tx, mut rx) = mpsc::unbounded_channel::<PeerMsg>();
-        let peer = Arc::new(Peer { tx, calls: Mutex::new(HashMap::new()), next: AtomicU32::new(1), page: Mutex::new(None), closed: AtomicBool::new(false), gone: Notify::new() });
+        let peer = Arc::new(Peer { incoming, tx, calls: Mutex::new(HashMap::new()), next: AtomicU32::new(1), page: Mutex::new(None), closed: AtomicBool::new(false), gone: Notify::new() });
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
                 if sink.send(m).await.is_err() {
@@ -525,7 +589,12 @@ impl Peer {
         } else if let Some(r) = v.get("reply") {
             if let Some((done, _)) = id(r).and_then(|i| lock(&self.calls).remove(&i)) {
                 let file = r.get("file").and_then(Value::as_str).map(PathBuf::from);
-                let _ = done.send(Ok(Reply { value: r.get("value").cloned().unwrap_or(Value::Null), file }));
+                // A file the page sent is in this program's own folder, or refused.
+                let ours = |f: &PathBuf| f.parent() == Some(self.incoming.as_path()) && f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".part") && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') && !n.contains(".."));
+                let _ = done.send(match file {
+                    Some(f) if !ours(&f) => Err("The datum-mcp holding the port named a file outside this program's folder: refused.".into()),
+                    file => Ok(Reply { value: r.get("value").cloned().unwrap_or(Value::Null), file }),
+                });
             }
         } else if let Some(f) = v.get("fail") {
             if let Some((done, _)) = id(f).and_then(|i| lock(&self.calls).remove(&i)) {
@@ -543,10 +612,17 @@ impl Peer {
         if self.closed.load(Ordering::SeqCst) {
             return Err(HUB_LOST.into());
         }
+        // Paths go as text: one whose name is not text cannot be passed on.
+        let mut files: Vec<Value> = Vec::new();
+        for (p, n) in &call.files {
+            let Some(text) = p.to_str() else {
+                return Err(format!("The file name {} is not text, which datum-mcp cannot pass on: rename the file.", p.to_string_lossy()));
+            };
+            files.push(json!([text, n]));
+        }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (done, rx) = oneshot::channel();
         lock(&self.calls).insert(id, (done, progress));
-        let files: Vec<Value> = call.files.iter().map(|(p, n)| json!([p, n])).collect();
         let message = json!({ "call": { "id": id, "agent": call.agent, "tool": call.tool, "args": call.args, "files": files } });
         if self.tx.send(PeerMsg::Text(message.to_string().into())).is_err() {
             lock(&self.calls).remove(&id);

@@ -38,6 +38,12 @@ struct Engine {
     clouds: Vec<String>,
     /// The tab's refusal of every call, as when the user switched agents off.
     refuse: Option<String>,
+    /// A tab whose state is not an object (an older or broken page).
+    odd_state: bool,
+    /// Large replies come as bytes: the checkpoint's project, saved files.
+    as_bytes: bool,
+    /// Closing a cloud is refused.
+    refuse_close: bool,
 }
 
 /// A pretend tab: answers every call as the engine would.
@@ -84,6 +90,7 @@ async fn pretend(port: u16, engine: Arc<Mutex<Engine>>) {
         let refusal = engine.lock().unwrap().refuse.clone();
         let reply = match tool.as_str() {
             _ if refusal.is_some() => json!({ "id": id, "reply": { "ok": false, "error": refusal, "rev": rev } }),
+            "state" if engine.lock().unwrap().odd_state => ok(json!([1, 2, 3]), rev),
             "state" => {
                 let mut e = engine.lock().unwrap();
                 let busy = e.busy > 0;
@@ -97,10 +104,21 @@ async fn pretend(port: u16, engine: Arc<Mutex<Engine>>) {
                 let clouds: Vec<Value> = e.clouds.iter().enumerate().map(|(i, n)| json!({ "id": i, "name": n })).collect();
                 ok(json!({ "version": "0.1.0", "level": "full", "stopped": e.stopped, "busy": busy, "analyses": if busy { json!([{ "job": 1, "title": "Classify", "progress": 0.4 }]) } else { json!([]) }, "jobs": [], "clouds": clouds, "recipe": recipe, "hidden": false }), rev)
             }
+            "checkpoint" if engine.lock().unwrap().as_bytes => {
+                let project = format!("{{\"datum\":\"project\",\"rev\":{rev},\"as\":\"bytes\"}}");
+                ws.send(Message::Binary(frame(id as u32, 0, project.as_bytes()).into())).await.unwrap();
+                ok(json!({ "clips": "[]" }), rev)
+            }
             "checkpoint" => ok(json!({ "project": format!("{{\"datum\":\"project\",\"rev\":{rev}}}"), "clips": "[]" }), rev),
+            "save" if engine.lock().unwrap().as_bytes && args["what"] == "measurements" => {
+                ws.send(Message::Binary(frame(id as u32, 0, b"name,value\nDistance 1,5.000 m\n").into())).await.unwrap();
+                ok(json!({ "step": 3, "name": "datum-measurements.csv" }), rev)
+            }
             "run" => {
                 let id_run = args["id"].as_str().unwrap_or("").to_string();
-                if id_run == "query.ask" {
+                if id_run == "scene.close" && engine.lock().unwrap().refuse_close {
+                    json!({ "id": id, "reply": { "ok": false, "error": "\"scene.close\" removes, replaces or resets something, which Work does not allow.", "rev": rev } })
+                } else if id_run == "query.ask" {
                     ok(json!({ "value": { "query": 7 }, "said": "" }), rev)
                 } else if id_run.starts_with("view.") {
                     ok(json!({ "value": null, "said": "" }), rev)
@@ -214,6 +232,16 @@ async fn status_answers_even_when_the_tab_refuses() {
 }
 
 #[tokio::test]
+async fn status_answers_when_the_tab_says_something_odd() {
+    let s = setup("oddstate", 48218).await;
+    s.engine.lock().unwrap().odd_state = true;
+    let said = call(&s.tools, "datum_status", json!({})).await.expect("status always answers");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["connected"], true);
+    assert_eq!(v["state"], json!([1, 2, 3]));
+}
+
+#[tokio::test]
 async fn every_tool_has_a_schema_that_refuses_unknown_arguments() {
     let s = setup("schema", 48202).await;
     let list = s.tools.list();
@@ -236,9 +264,10 @@ async fn run_takes_a_checkpoint_first_when_the_project_changed() {
     let s = setup("checkpoint", 48203).await;
     let said = call(&s.tools, "datum_run", json!({ "id": "measure.add", "args": { "kind": "point", "points": [[1, 2, 3]] } })).await.unwrap();
     assert!(said.contains("Ran measure.add"), "{said}");
-    assert_eq!(tools_seen(&s.engine), ["checkpoint", "run measure.add"], "a checkpoint before the first change");
+    // The tab is asked for its revision first: the project as it is now.
+    assert_eq!(tools_seen(&s.engine), ["state", "checkpoint", "run measure.add"], "a checkpoint before the first change");
     call(&s.tools, "datum_run", json!({ "id": "analysis.dtm" })).await.unwrap();
-    assert_eq!(tools_seen(&s.engine)[2..], ["checkpoint", "run analysis.dtm"], "the project changed since: another");
+    assert_eq!(tools_seen(&s.engine)[3..], ["state", "checkpoint", "run analysis.dtm"], "the project changed since: another");
     // Nothing changed since the last: no new checkpoint.
     call(&s.tools, "datum_run", json!({ "id": "view.top" })).await.unwrap();
     call(&s.tools, "datum_run", json!({ "id": "view.iso" })).await.unwrap();
@@ -324,7 +353,7 @@ async fn pointer_and_key_take_a_checkpoint_first() {
     let s = setup("pointer", 48208).await;
     call(&s.tools, "datum_pointer", json!({ "action": "click", "at": { "world": [1, 2, 3] } })).await.unwrap();
     call(&s.tools, "datum_key", json!({ "chord": "Ctrl+Z" })).await.unwrap();
-    assert_eq!(tools_seen(&s.engine), ["checkpoint", "pointer", "checkpoint", "key"]);
+    assert_eq!(tools_seen(&s.engine), ["state", "checkpoint", "pointer", "state", "checkpoint", "key"]);
 }
 
 #[tokio::test]
@@ -430,4 +459,57 @@ fn the_store_keeps_the_newest_100_and_skips_the_same() {
     let (project, clips) = store.read(newest["id"].as_str().unwrap()).unwrap();
     assert_eq!(project, "{\"a\":104}");
     assert_eq!(clips, "[]");
+}
+
+fn newest_project(s: &Setup) -> String {
+    let store = Store::new(s.config.home.join("checkpoints"));
+    let id = store.list()[0]["id"].as_str().unwrap().to_string();
+    store.read(&id).unwrap().0
+}
+
+#[tokio::test]
+async fn a_change_made_by_hand_since_the_last_checkpoint_is_kept_before_the_next_change() {
+    let s = setup("byhand", 48240).await;
+    call(&s.tools, "datum_run", json!({ "id": "measure.add", "args": {} })).await.unwrap();
+    call(&s.tools, "datum_run", json!({ "id": "view.fit" })).await.unwrap();
+    assert!(newest_project(&s).contains("\"rev\":1"), "{}", newest_project(&s));
+    // The user changes the project by hand; this program does not see it.
+    s.engine.lock().unwrap().rev += 1;
+    call(&s.tools, "datum_run", json!({ "id": "measure.clear" })).await.unwrap();
+    assert!(newest_project(&s).contains("\"rev\":2"), "the user's change is kept before the agent's: {}", newest_project(&s));
+}
+
+#[tokio::test]
+async fn an_oversized_call_is_refused_before_it_is_sent() {
+    let s = setup("oversized", 48241).await;
+    let before = s.engine.lock().unwrap().seen.len();
+    let pad = "x".repeat(9 << 20);
+    let err = call(&s.tools, "datum_run", json!({ "id": "draw.add", "args": { "name": pad } })).await.unwrap_err();
+    assert!(err.contains("too large"), "{err}");
+    assert_eq!(s.engine.lock().unwrap().seen.len(), before, "nothing reached the tab");
+}
+
+#[tokio::test]
+async fn recipe_over_files_saves_into_a_folder_per_file_and_always_closes() {
+    let s = setup("recipeclose", 48242).await;
+    std::fs::write(s.config.home.join("site.2024.las"), b"A").unwrap();
+    let said = call(&s.tools, "datum_recipe", json!({ "action": "run", "name": "Topo survey", "files": ["site.2024.las"], "save": ["measurements", "bogus"] })).await.unwrap();
+    assert!(s.config.home.join("out").join("site.2024").join("datum-measurements.csv").is_file(), "{said}");
+    assert!(said.contains("failed"), "the save that failed is said: {said}");
+    let closes = tools_seen(&s.engine).iter().filter(|t| *t == "run scene.close").count();
+    assert_eq!(closes, 1, "the file is closed even when a save failed");
+    // A close the tab refuses is said, not dropped.
+    s.engine.lock().unwrap().refuse_close = true;
+    let said = call(&s.tools, "datum_recipe", json!({ "action": "run", "name": "Topo survey", "files": ["site.2024.las"], "save": ["measurements"] })).await.unwrap();
+    assert!(said.contains("left open"), "{said}");
+}
+
+#[tokio::test]
+async fn checkpoints_and_saved_files_can_come_as_bytes() {
+    let s = setup("asbytes", 48243).await;
+    s.engine.lock().unwrap().as_bytes = true;
+    call(&s.tools, "datum_checkpoint", json!({ "action": "save" })).await.unwrap();
+    assert!(newest_project(&s).contains("\"as\":\"bytes\""), "{}", newest_project(&s));
+    let said = call(&s.tools, "datum_save", json!({ "what": "measurements" })).await.unwrap();
+    assert_eq!(std::fs::read_to_string(s.config.home.join("datum-measurements.csv")).unwrap(), "name,value\nDistance 1,5.000 m\n", "{said}");
 }

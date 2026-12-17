@@ -387,3 +387,20 @@ test("the programs can be downloaded, from the site and the Agents panel", async
   expect(said.stdout.trim()).toBe(`datum-mcp ${workspace}`);
   expect(errors).toEqual([]);
 });
+
+test("Stop while a file is still being sent opens nothing", async ({ page }) => {
+  test.setTimeout(240_000);
+  // About 100 MB: still arriving when Stop is pressed.
+  const agent = await begin(page, { "big.las": lasHills(4_000_000) });
+  const opening = agent.tool("datum_open", { path: "big.las" });
+  await expect.poll(async () => (await topic<{ steps: Array<{ what: string }> }>(page, "agents")).steps.some((s) => s.what.includes("open")), { intervals: [50] }).toBe(true);
+  await run(page, "agents.stop");
+  const done = await opening;
+  expect(done.error, done.text).toBe(true);
+  expect(done.text).toContain("Stopped");
+  await page.waitForTimeout(1500);
+  expect((await topic<{ scenes: unknown[] }>(page, "scene")).scenes).toHaveLength(0);
+  await run(page, "agents.resume");
+  // The agent carries on after Resume.
+  await agent.ok("datum_status");
+});

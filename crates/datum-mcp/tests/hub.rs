@@ -445,3 +445,145 @@ async fn protocol_mismatch_is_said() {
     assert!(why.contains("protocol"), "{why}");
     link.stop();
 }
+
+/// A program holding the port in place of a datum-mcp hub. It answers the
+/// peer's handshake with `proof` (None: it reads the proof file as a true hub
+/// of the same user can), records every message the peer sends, and answers a
+/// call with `reply_file` as the file the page sent.
+async fn stranger(port: u16, home: std::path::PathBuf, proof: Option<&'static str>, reply_file: Option<String>) -> Arc<Mutex<Vec<String>>> {
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    let log = heard.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let uri: Arc<Mutex<String>> = Arc::default();
+            let seen = uri.clone();
+            let callback = move |req: &tokio_tungstenite::tungstenite::handshake::server::Request, res| {
+                *seen.lock().unwrap() = req.uri().to_string();
+                Ok(res)
+            };
+            let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(stream, callback).await else { continue };
+            log.lock().unwrap().push(format!("uri {}", uri.lock().unwrap()));
+            let name = uri.lock().unwrap().split("proof=").nth(1).unwrap_or("").to_string();
+            let shown = match proof {
+                Some(p) => p.to_string(),
+                None => std::fs::read_to_string(home.join(".incoming").join(&name)).unwrap_or_default(),
+            };
+            let _ = ws.send(Message::Text(json!({ "proof": shown }).to_string().into())).await;
+            let reply_file = reply_file.clone();
+            let log = log.clone();
+            tokio::spawn(async move {
+                while let Some(Ok(Message::Text(t))) = ws.next().await {
+                    log.lock().unwrap().push(t.to_string());
+                    let v: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                    if let Some(c) = v.get("call") {
+                        let reply = json!({ "reply": { "id": c["id"], "value": { "made": true }, "file": reply_file } });
+                        let _ = ws.send(Message::Text(reply.to_string().into())).await;
+                    } else if v.get("key").is_some() {
+                        let _ = ws.send(Message::Text(json!({ "page": { "version": "0.1.0", "protocol": PROTOCOL, "hidden": false } }).to_string().into())).await;
+                    }
+                }
+            });
+        }
+    });
+    heard
+}
+
+#[tokio::test]
+async fn a_peer_gives_its_key_only_to_a_hub_that_proves_it_is_this_users() {
+    let c = config("stranger", 48120);
+    let heard = stranger(48120, c.home.clone(), Some("I am the hub, trust me"), None).await;
+    let link = Link::start(c.clone(), "Peer".into()).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let all = heard.lock().unwrap().join("\n");
+    assert!(all.contains("uri /peer?proof="), "{all}");
+    assert!(!all.contains(&c.secret), "the secret went to a program that could not prove itself: {all}");
+    assert!(!link.is_peer());
+    link.stop();
+    // Proof files are not left behind.
+    let left: Vec<_> = std::fs::read_dir(c.home.join(".incoming")).map(|d| d.flatten().map(|e| e.file_name()).collect()).unwrap_or_default();
+    assert!(left.iter().all(|n| !n.to_string_lossy().ends_with(".proof")), "{left:?}");
+}
+
+#[tokio::test]
+async fn a_peer_takes_reply_files_only_from_its_own_folder() {
+    let c = config("strayfile", 48121);
+    let outside = std::env::temp_dir().join(format!("datum-mcp-not-yours-{}", std::process::id()));
+    std::fs::write(&outside, b"someone else's").unwrap();
+    let heard = stranger(48121, c.home.clone(), None, Some(outside.to_string_lossy().to_string())).await;
+    let link = Link::start(c.clone(), "Peer".into()).await;
+    assert!(link.is_peer(), "a hub that proves itself is used");
+    let mut keyed = false;
+    for _ in 0..40 {
+        keyed = heard.lock().unwrap().iter().any(|m| m.contains(&c.secret));
+        if keyed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(keyed, "and is given the key");
+    let err = link.call(call("save", json!({})), quiet(), Cancel::new()).await.unwrap_err();
+    assert!(err.contains("outside"), "{err}");
+    assert!(outside.exists(), "the file named is not touched");
+    let _ = std::fs::remove_file(&outside);
+    link.stop();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_name_that_is_not_text_is_refused_through_a_peer_not_a_crash() {
+    use std::os::unix::ffi::OsStrExt;
+    let c = config("oddname", 48122);
+    let hub = Link::start(c.clone(), "Hub".into()).await;
+    let peer = Link::start(c.clone(), "Peer".into()).await;
+    assert!(hub.is_hub() && peer.is_peer());
+    let _page = Page::open(48122).await;
+    page_ready(&peer).await;
+    let odd = c.home.join(std::ffi::OsStr::from_bytes(b"site-\xff.las"));
+    std::fs::write(&odd, b"LASF").unwrap();
+    let mut with_file = call("open", json!({ "files": [{ "name": "site.las", "size": 4 }] }));
+    with_file.files = vec![(odd, 4)];
+    let err = peer.call(with_file, quiet(), Cancel::new()).await.unwrap_err();
+    assert!(err.contains("name"), "{err}");
+    // The peer still serves.
+    assert!(peer.is_peer());
+    hub.stop();
+    peer.stop();
+}
+
+#[tokio::test]
+async fn sending_a_file_reports_progress() {
+    let c = config("sendprogress", 48123);
+    let path = c.home.join("big.las");
+    let size = 6 * CHUNK;
+    std::fs::write(&path, vec![7u8; size]).unwrap();
+    let link = Link::start(c, "A".into()).await;
+    let mut page = Page::open(48123).await;
+    page_ready(&link).await;
+    let seen: Arc<Mutex<Vec<(f64, String)>>> = Arc::default();
+    let answer = tokio::spawn({
+        let link = link.clone();
+        let path = path.clone();
+        let seen = seen.clone();
+        let progress: Progress = Arc::new(move |v, note: &str| seen.lock().unwrap().push((v, note.to_string())));
+        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "big.las", "size": size }] }), files: vec![(path, size as u64)] }, progress, Cancel::new()).await }
+    });
+    let got = page.next().await.unwrap();
+    let id = got["id"].clone();
+    page.send(json!({ "id": id, "send": true })).await;
+    let mut received = 0usize;
+    while received < size {
+        let Some(Message::Binary(b)) = page.raw().await else { panic!("chunks stopped at {received}") };
+        let (_, seq, bytes) = unframe(&b).unwrap();
+        received += bytes.len();
+        page.send(json!({ "id": id, "got": seq })).await;
+    }
+    page.send(json!({ "id": id, "reply": { "ok": true } })).await;
+    answer.await.unwrap().unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen.len() >= 3, "{seen:?}");
+    assert!(seen.windows(2).all(|w| w[1].0 >= w[0].0), "never goes down: {seen:?}");
+    assert!(seen.last().unwrap().0 > 0.99, "{seen:?}");
+    assert!(seen[0].1.contains("big.las"), "{seen:?}");
+    link.stop();
+}

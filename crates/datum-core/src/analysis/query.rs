@@ -85,7 +85,7 @@ fn two_hundred() -> usize {
 
 /// A question for the cloud.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "query", rename_all = "lowercase")]
+#[serde(tag = "query", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Ask {
     /// The heights of the points within `radius` of a place in plan.
     Height {

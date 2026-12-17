@@ -277,6 +277,16 @@ impl Session {
             return (Err(why), what);
         }
         let fresh = args.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+        if kind == "cloud" {
+            // The clouds this opening makes are the agent's: it may close them.
+            for name in &names {
+                let base = name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
+                self.agents.opening.push_back(base);
+            }
+            while self.agents.opening.len() > 256 {
+                self.agents.opening.pop_front();
+            }
+        }
         let step = self.agent_step(agent, "open", &what);
         (Ok(json!({ "page": "open", "step": step, "as": kind, "fresh": fresh, "files": files.len() })), what)
     }

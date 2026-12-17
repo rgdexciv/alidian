@@ -39,7 +39,7 @@ export class Bridge {
   /** Orthophoto files picked, by name: the engine names the one a job needs. */
   private images = new Map<string, File>();
   /** Exports an agent asked for: their bytes go to it, not to a download. */
-  private deliveries = new Map<number, { done: (bytes: Uint8Array, note: string) => void; fail: (why: string) => void }>();
+  private deliveries = new Map<number, { done: (bytes: Uint8Array, note: string) => void; fail: (why: string) => void; progress?: (value: number) => void }>();
   private disposed = false;
 
   constructor(private engine: Engine) {}
@@ -135,6 +135,7 @@ export class Bridge {
           break;
         case "export-progress":
           engine.job_progress(message.job, message.value);
+          this.deliveries.get(message.job)?.progress?.(message.value);
           break;
         case "exported": {
           const delivery = this.deliveries.get(message.job);
@@ -262,11 +263,11 @@ export class Bridge {
   }
 
   /** An export whose bytes come back here (for an agent), not as a download. */
-  exportBytes(scene: number, name: string, format: string): Promise<Uint8Array> {
+  exportBytes(scene: number, name: string, format: string, progress?: (value: number) => void): Promise<Uint8Array> {
     return new Promise((resolve, reject) => {
       const job = this.export(scene, name, format);
       if (job === null) reject(new Error("That cloud is no longer open."));
-      else this.deliveries.set(job, { done: (bytes) => resolve(bytes), fail: (why) => reject(new Error(why)) });
+      else this.deliveries.set(job, { done: (bytes) => resolve(bytes), fail: (why) => reject(new Error(why)), progress });
     });
   }
 

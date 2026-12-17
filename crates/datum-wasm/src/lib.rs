@@ -610,12 +610,18 @@ impl Engine {
     }
 
     /// Put a message on the status line, for what only the page did.
-    /// One call from an agent (JSON), carried by the page from datum-mcp; the
+    /// One call from an agent, carried by the page from datum-mcp; the
     /// engine's reply (JSON). The engine decides everything; the page only
     /// carries out what the reply plans (a picture, an export, an opening).
-    pub fn agent(&mut self, request: &str) -> String {
-        let request: serde_json::Value = serde_json::from_str(request).unwrap_or(serde_json::Value::Null);
-        self.session.agent(&request).to_string()
+    /// The tool, its arguments as JSON text and the agent's name: arguments
+    /// over the tool's limit are refused by their length, before they are read.
+    pub fn agent_call(&mut self, tool: &str, args: &str, agent: &str) -> String {
+        self.session.agent_call(tool, args, agent)
+    }
+
+    /// "" while agents may go on; else why not (switched off, or stopped).
+    pub fn agent_gate(&self) -> String {
+        self.session.agent_gate()
     }
 
     /// How a step the page carried out ended.
