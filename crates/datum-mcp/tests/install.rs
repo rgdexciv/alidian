@@ -256,3 +256,63 @@ fn antigravity_already_set_up_is_left_alone() {
     assert!(done.iter().find(|o| o.agent == "Antigravity").unwrap().changed);
     assert!(ran.borrow().iter().any(|r| r == "agy mcp add datum /elsewhere/datum-mcp"), "{:?}", ran.borrow());
 }
+
+#[test]
+fn a_json_config_keeps_its_keys_in_their_order() {
+    let f = Fake::new("order", vec![]);
+    let dir = f.home.join(".cursor");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("mcp.json");
+    fs::write(&file, r#"{"zeta": 1, "mcpServers": {"other": {"command": "x", "env": {"B": "1", "A": "2"}, "args": []}}, "alpha": true}"#).unwrap();
+    install(&f.env(), &["cursor".into()]);
+    let text = fs::read_to_string(&file).unwrap();
+    let at = |k: &str| text.find(&format!("\"{k}\"")).unwrap_or_else(|| panic!("{k} in {text}"));
+    assert!(at("zeta") < at("mcpServers") && at("mcpServers") < at("alpha"), "{text}");
+    assert!(at("B") < at("A") && at("env") < at("args"), "{text}");
+    assert!(at("other") < at("datum"), "ours comes last: {text}");
+    assert_eq!(read(&file)["mcpServers"]["datum"]["command"], "/opt/datum/datum-mcp");
+}
+
+#[test]
+fn a_codex_config_that_cannot_be_read_is_left_alone() {
+    let f = Fake::new("codexbad", vec!["codex"]);
+    let dir = f.home.join(".codex");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("config.toml");
+    let bytes = b"model = \"o3\"\n\xff\xfe not text\n".to_vec();
+    fs::write(&file, &bytes).unwrap();
+    let done = install(&f.env(), &["codex".into()]);
+    assert_eq!(fs::read(&file).unwrap(), bytes, "not overwritten");
+    let codex = done.iter().find(|o| o.agent == "Codex").unwrap();
+    assert!(!codex.changed && codex.said.contains("could not be read"), "{codex:?}");
+}
+
+#[test]
+fn claude_set_up_with_the_program_elsewhere_is_moved_to_this_one() {
+    let ran = RefCell::new(Vec::<String>::new());
+    let home = scratch("claudemoved");
+    let log = &ran;
+    let env = |command: &'static str| Env {
+        home: home.clone(),
+        config_dir: home.join(".config"),
+        exe: PathBuf::from("/opt/datum/datum-mcp"),
+        has: Box::new(|name| name == "claude"),
+        run: Box::new(move |program, args| {
+            log.borrow_mut().push(format!("{program} {}", args.join(" ")));
+            if args.get(1).map(String::as_str) == Some("get") {
+                Ok(format!("datum:\n  Scope: User config (available in all your projects)\n  Type: stdio\n  Command: {command}\n  Args:\n  Environment:\n"))
+            } else {
+                Ok(String::new())
+            }
+        }),
+    };
+    let done = install(&env("/old/place/datum-mcp"), &["claude".into()]);
+    let said = ran.borrow().clone();
+    assert!(said.contains(&"claude mcp remove --scope user datum".to_string()), "{said:?}");
+    assert!(said.contains(&"claude mcp add --scope user datum -- /opt/datum/datum-mcp".to_string()), "{said:?}");
+    assert!(done[0].changed, "{done:?}");
+    ran.borrow_mut().clear();
+    let done = install(&env("/opt/datum/datum-mcp"), &["claude".into()]);
+    assert!(!done[0].changed && done[0].said.contains("already"), "{done:?}");
+    assert!(!ran.borrow().iter().any(|r| r.contains("add")), "{:?}", ran.borrow());
+}

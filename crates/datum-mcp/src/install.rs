@@ -63,6 +63,119 @@ fn outcome(agent: &'static str, changed: bool, said: impl Into<String>) -> Outco
     Outcome { agent, changed, said: said.into() }
 }
 
+/// A JSON document that keeps every object's keys in the order they were
+/// written: a settings file is written back as it was, only our entry changed.
+#[derive(Clone, Debug)]
+enum Doc {
+    Plain(Value),
+    Array(Vec<Doc>),
+    Object(Vec<(String, Doc)>),
+}
+
+impl Doc {
+    fn to_value(&self) -> Value {
+        match self {
+            Doc::Plain(v) => v.clone(),
+            Doc::Array(a) => Value::Array(a.iter().map(Doc::to_value).collect()),
+            Doc::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), v.to_value())).collect()),
+        }
+    }
+
+    fn from_value(v: &Value) -> Doc {
+        match v {
+            Value::Array(a) => Doc::Array(a.iter().map(Doc::from_value).collect()),
+            Value::Object(o) => Doc::Object(o.iter().map(|(k, v)| (k.clone(), Doc::from_value(v))).collect()),
+            other => Doc::Plain(other.clone()),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Doc {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Doc, D::Error> {
+        struct Visit;
+        impl<'de> serde::de::Visitor<'de> for Visit {
+            type Value = Doc;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::Bool(b)))
+            }
+            fn visit_i64<E>(self, n: i64) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::from(n)))
+            }
+            fn visit_u64<E>(self, n: u64) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::from(n)))
+            }
+            fn visit_f64<E>(self, n: f64) -> Result<Doc, E> {
+                Ok(Doc::Plain(serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number)))
+            }
+            fn visit_str<E>(self, t: &str) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::String(t.to_string())))
+            }
+            fn visit_string<E>(self, t: String) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::String(t)))
+            }
+            fn visit_unit<E>(self) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::Null))
+            }
+            fn visit_none<E>(self) -> Result<Doc, E> {
+                Ok(Doc::Plain(Value::Null))
+            }
+            fn visit_some<D2: serde::Deserializer<'de>>(self, d: D2) -> Result<Doc, D2::Error> {
+                serde::Deserialize::deserialize(d)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Doc, A::Error> {
+                let mut out = Vec::new();
+                while let Some(x) = a.next_element()? {
+                    out.push(x);
+                }
+                Ok(Doc::Array(out))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Doc, A::Error> {
+                let mut out: Vec<(String, Doc)> = Vec::new();
+                while let Some((k, v)) = m.next_entry::<String, Doc>()? {
+                    // A key written twice: the last value, where the first stood.
+                    match out.iter_mut().find(|(o, _)| *o == k) {
+                        Some(slot) => slot.1 = v,
+                        None => out.push((k, v)),
+                    }
+                }
+                Ok(Doc::Object(out))
+            }
+        }
+        d.deserialize_any(Visit)
+    }
+}
+
+impl serde::Serialize for Doc {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Doc::Plain(v) => v.serialize(s),
+            Doc::Array(a) => {
+                let mut seq = s.serialize_seq(Some(a.len()))?;
+                for x in a {
+                    seq.serialize_element(x)?;
+                }
+                seq.end()
+            }
+            Doc::Object(o) => {
+                let mut map = s.serialize_map(Some(o.len()))?;
+                for (k, v) in o {
+                    map.serialize_entry(k, v)?;
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+/// Two program paths are the same (ignoring case on Windows).
+fn same_path(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
+}
+
 fn backup_once(file: &Path) {
     let backup = PathBuf::from(format!("{}.datum-backup", file.display()));
     if file.exists() && !backup.exists() {
@@ -73,29 +186,33 @@ fn backup_once(file: &Path) {
 /// Set (or with `None`, remove) `top.datum` in a JSON config file.
 fn json_entry(agent: &'static str, file: &Path, top: &str, entry: Option<Value>) -> Outcome {
     let mut doc = match fs::read_to_string(file) {
-        Ok(text) if text.trim().is_empty() => json!({}),
-        Ok(text) => match serde_json::from_str::<Value>(&text) {
-            Ok(v) if v.is_object() => v,
+        Ok(text) if text.trim().is_empty() => Doc::Object(Vec::new()),
+        Ok(text) => match serde_json::from_str::<Doc>(&text) {
+            Ok(d @ Doc::Object(_)) => d,
             _ => return outcome(agent, false, format!("{} could not be read as JSON, so it was left alone: add datum to it by hand.", file.display())),
         },
         Err(_) if entry.is_none() => return outcome(agent, false, "nothing to take out."),
-        Err(_) => json!({}),
+        Err(_) => Doc::Object(Vec::new()),
     };
-    let servers = doc.as_object_mut().map(|d| d.entry(top).or_insert_with(|| json!({})));
-    let Some(servers) = servers.and_then(Value::as_object_mut) else {
+    let Doc::Object(fields) = &mut doc else {
+        return outcome(agent, false, format!("{} could not be read as JSON, so it was left alone: add datum to it by hand.", file.display()));
+    };
+    if !fields.iter().any(|(k, _)| k == top) {
+        fields.push((top.to_string(), Doc::Object(Vec::new())));
+    }
+    let Some(Doc::Object(servers)) = fields.iter_mut().find(|(k, _)| k == top).map(|(_, v)| v) else {
         return outcome(agent, false, format!("{}'s \"{top}\" is not an object, so it was left alone.", file.display()));
     };
-    let now = servers.get("datum").cloned();
+    let now = servers.iter().find(|(k, _)| k == "datum").map(|(_, v)| v.to_value());
     if now == entry {
         return outcome(agent, false, if entry.is_some() { "already set up." } else { "nothing to take out." });
     }
     match &entry {
-        Some(e) => {
-            servers.insert("datum".into(), e.clone());
-        }
-        None => {
-            servers.remove("datum");
-        }
+        Some(e) => match servers.iter_mut().find(|(k, _)| k == "datum") {
+            Some(slot) => slot.1 = Doc::from_value(e),
+            None => servers.push(("datum".into(), Doc::from_value(e))),
+        },
+        None => servers.retain(|(k, _)| k != "datum"),
     }
     backup_once(file);
     if let Some(dir) = file.parent() {
@@ -117,7 +234,11 @@ fn toml_string(s: &str) -> String {
 
 /// Set (or remove) the `[mcp_servers.datum]` section of Codex's config.
 fn codex_entry(file: &Path, exe: Option<&Path>) -> Outcome {
-    let text = fs::read_to_string(file).unwrap_or_default();
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return outcome("Codex", false, format!("{} could not be read ({e}), so it was left alone: add datum to it by hand.", file.display())),
+    };
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     if let Some(start) = lines.iter().position(|l| l.trim() == "[mcp_servers.datum]") {
         let end = lines.iter().skip(start + 1).position(|l| l.trim_start().starts_with('[')).map_or(lines.len(), |k| start + 1 + k);
@@ -162,13 +283,20 @@ fn work(env: &Env, only: &[String], add: bool) -> Vec<Outcome> {
         out.push(if !(env.has)("claude") {
             outcome("Claude Code", false, "not found on this computer.")
         } else if add {
-            if (env.run)("claude", &["mcp".into(), "get".into(), "datum".into()]).is_ok() {
-                outcome("Claude Code", false, "already set up.")
-            } else {
-                match (env.run)("claude", &["mcp".into(), "add".into(), "--scope".into(), "user".into(), "datum".into(), "--".into(), exe.clone()]) {
-                    Ok(_) => outcome("Claude Code", true, "datum added (claude mcp add)."),
-                    Err(why) => outcome("Claude Code", false, format!("claude mcp add failed: {why}")),
-                }
+            let add_it = |said: &str| match (env.run)("claude", &["mcp".into(), "add".into(), "--scope".into(), "user".into(), "datum".into(), "--".into(), exe.clone()]) {
+                Ok(_) => outcome("Claude Code", true, said.to_string()),
+                Err(why) => outcome("Claude Code", false, format!("claude mcp add failed: {why}")),
+            };
+            match (env.run)("claude", &["mcp".into(), "get".into(), "datum".into()]) {
+                // Set up already: with this program, or with one elsewhere (moved, or an older copy).
+                Ok(listed) => match listed.lines().find_map(|l| l.trim().strip_prefix("Command:")).map(str::trim) {
+                    Some(command) if !same_path(command, &exe) => {
+                        let _ = (env.run)("claude", &["mcp".into(), "remove".into(), "--scope".into(), "user".into(), "datum".into()]);
+                        add_it("datum now starts this program (it started one elsewhere).")
+                    }
+                    _ => outcome("Claude Code", false, "already set up."),
+                },
+                Err(_) => add_it("datum added (claude mcp add)."),
             }
         } else {
             match (env.run)("claude", &["mcp".into(), "remove".into(), "--scope".into(), "user".into(), "datum".into()]) {
