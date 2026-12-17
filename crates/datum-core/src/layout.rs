@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Every panel there is.
-pub const PANELS: [&str; 19] = ["tools", "measure", "look", "clip", "files", "keys", "settings", "frames", "draw", "history", "labels", "attributes", "validation", "photo", "tasks", "review", "metrics", "survey", "results"];
+pub const PANELS: [&str; 20] = ["tools", "measure", "look", "clip", "files", "keys", "settings", "frames", "draw", "history", "labels", "attributes", "validation", "photo", "tasks", "review", "metrics", "survey", "results", "agents"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -88,7 +88,7 @@ impl Default for Dock {
     /// the middle.
     fn default() -> Dock {
         let left = Node::Split { dir: Dir::Column, ratio: 0.6, a: tabs(&["tools"]), b: tabs(&["files", "frames", "survey", "tasks", "metrics", "keys", "settings"]) };
-        let lower = Node::Split { dir: Dir::Column, ratio: 0.55, a: tabs(&["measure", "draw", "attributes"]), b: tabs(&["clip", "history", "validation", "review"]) };
+        let lower = Node::Split { dir: Dir::Column, ratio: 0.55, a: tabs(&["measure", "draw", "attributes"]), b: tabs(&["clip", "history", "validation", "review", "agents"]) };
         let right = Node::Split { dir: Dir::Column, ratio: 0.48, a: tabs(&["look", "labels", "photo", "results"]), b: Box::new(lower) };
         let middle = Node::Split { dir: Dir::Row, ratio: 0.78, a: Box::new(Node::View), b: Box::new(right) };
         Dock { root: Node::Split { dir: Dir::Row, ratio: 0.16, a: Box::new(left), b: Box::new(middle) } }

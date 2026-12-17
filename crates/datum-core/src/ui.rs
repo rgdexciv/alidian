@@ -16,7 +16,7 @@ pub const TOPICS: [&str; 21] = ["commands", "scene", "view", "settings", "status
 
 /// The topics the panels are drawn from: when any of these changes, so do
 /// the panels.
-const PANEL_SOURCES: [&str; 12] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels", "work", "analysis"];
+const PANEL_SOURCES: [&str; 13] = ["scene", "view", "jobs", "look", "measure", "clip", "settings", "frames", "draw", "labels", "work", "analysis", "agents"];
 
 /// The topics the photo is worked out from.
 const PHOTO_SOURCES: [&str; 3] = ["frames", "draw", "labels"];
@@ -453,7 +453,10 @@ impl Session {
                 "loading": self.loading(),
                 "held_mb": (self.cpu_bytes() >> 20),
                 "message": self.message,
-                "work": self.work_status(),
+                "work": match self.agents_status() {
+                    Some(agent) => format!("{} · {agent}", self.work_status()),
+                    None => self.work_status(),
+                },
             }),
             "palette" => json!({
                 "open": self.palette.open,

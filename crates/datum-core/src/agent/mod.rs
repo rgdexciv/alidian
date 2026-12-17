@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 pub mod process;
 pub mod page;
+pub mod panel;
 pub mod recipe;
 
 /// The local port the page connects to unless the user picks another.
@@ -281,7 +282,7 @@ impl Session {
         while self.agents.steps.len() > STEPS_KEPT {
             self.agents.steps.pop_front();
         }
-        self.touch("agents");
+        self.touch_all(&["agents", "status"]);
         self.agents.next_step
     }
 
@@ -297,7 +298,7 @@ impl Session {
     /// The agents the server says are connected; none when the link closes.
     pub fn agent_connected(&mut self, names: Vec<String>) {
         self.agents.connected = names.into_iter().take(16).map(|n| clean_name(&n)).collect();
-        self.touch("agents");
+        self.touch_all(&["agents", "status"]);
     }
 
     /// The page says whether its tab is hidden.

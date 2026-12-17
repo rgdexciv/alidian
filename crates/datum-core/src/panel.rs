@@ -589,6 +589,7 @@ impl Session {
             Panel { id: "metrics", title: "Metrics".into(), widgets: self.metrics_panel() },
             Panel { id: "survey", title: "Survey".into(), widgets: self.survey_panel() },
             Panel { id: "results", title: "Results".into(), widgets: self.results_panel() },
+            Panel { id: "agents", title: "Agents".into(), widgets: self.agents_panel() },
         ]
     }
 
