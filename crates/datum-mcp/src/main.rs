@@ -1,3 +1,103 @@
+use datum_mcp::cli::{configure, help, parse, Command};
+use datum_mcp::hub::Link;
+use datum_mcp::install::{install, uninstall, Env};
+use datum_mcp::mcp::Server;
+use datum_mcp::tools::DatumTools;
+use std::sync::Arc;
+
 fn main() {
-    println!("datum-mcp {}", env!("CARGO_PKG_VERSION"));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let command = match parse(&args) {
+        Ok(c) => c,
+        Err(why) => {
+            eprintln!("{why}");
+            std::process::exit(2);
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("datum-mcp could not start: {e}.");
+            std::process::exit(1);
+        }
+    };
+    let code = runtime.block_on(run(command));
+    std::process::exit(code);
+}
+
+async fn run(command: Command) -> i32 {
+    match command {
+        Command::Help => {
+            println!("{}", help());
+            0
+        }
+        Command::Version => {
+            println!("datum-mcp {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Command::Install(only, _) | Command::Uninstall(only, _) if std::env::current_exe().is_err() => {
+            let _ = only;
+            eprintln!("datum-mcp could not find itself on disk.");
+            1
+        }
+        Command::Install(only, _) => {
+            let exe = std::env::current_exe().unwrap_or_default();
+            for o in install(&Env::here(exe), &only) {
+                println!("{}: {}", o.agent, o.said);
+            }
+            println!("Then open Datum and switch on Allow agents in its Agents panel.");
+            0
+        }
+        Command::Uninstall(only, _) => {
+            let exe = std::env::current_exe().unwrap_or_default();
+            for o in uninstall(&Env::here(exe), &only) {
+                println!("{}: {}", o.agent, o.said);
+            }
+            0
+        }
+        Command::Doctor(o) => match configure(&o) {
+            Ok(c) => {
+                let mut well = true;
+                for (ok, said) in datum_mcp::doctor::doctor(&Arc::new(c)).await {
+                    well &= ok;
+                    println!("{} {said}", if ok { "ok " } else { "!! " });
+                }
+                i32::from(!well)
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                1
+            }
+        },
+        Command::Serve(o) => {
+            let config = match configure(&o) {
+                Ok(c) => Arc::new(c),
+                Err(why) => {
+                    eprintln!("{why}");
+                    return 1;
+                }
+            };
+            for w in &config.warnings {
+                eprintln!("datum-mcp: {w}");
+            }
+            let link = Link::start(config.clone(), "An agent".into()).await;
+            let server = Arc::new(Server::new(Arc::new(DatumTools::new(link.clone(), config.clone()))));
+            if o.http {
+                match datum_mcp::http::serve_http(server.clone(), config.clone()).await {
+                    Ok(addr) => eprintln!("datum-mcp: MCP over HTTP at http://{addr}/mcp/{} (point your tunnel there; keep the address secret).", config.secret),
+                    Err(why) => {
+                        eprintln!("datum-mcp: {why}");
+                        return 1;
+                    }
+                }
+            }
+            datum_mcp::stdio::serve_stdio(server).await;
+            if o.http {
+                // Served over HTTP too: keep running when stdin ends.
+                std::future::pending::<()>().await;
+            }
+            link.stop();
+            0
+        }
+    }
 }

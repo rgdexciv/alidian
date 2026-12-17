@@ -4,9 +4,12 @@
 //! carries their calls to the page, where the engine decides each.
 
 pub mod checkpoint;
+pub mod cli;
 pub mod config;
+pub mod doctor;
 pub mod http;
 pub mod hub;
+pub mod install;
 pub mod mcp;
 pub mod paths;
 pub mod stdio;
