@@ -157,9 +157,10 @@ pub struct Agents {
     pub(crate) recipe_run: Option<recipe::Running>,
     pub(crate) recipe_done: Option<Value>,
     pub(crate) recording: Option<recipe::Recording>,
-    /// Names of clouds an agent asked to open, waiting for the page to read
-    /// them; and the clouds agents opened, which an agent may close.
-    pub(crate) opening: VecDeque<String>,
+    /// The steps of agents' openings of clouds still under way; and the
+    /// clouds agents opened, which an agent may close. A cloud is the agent's
+    /// only when the page says which opening it came from, never by its name.
+    pub(crate) opening: VecDeque<u64>,
     pub(crate) opened: std::collections::BTreeSet<u32>,
 }
 
@@ -332,7 +333,17 @@ impl Session {
     }
 
     /// How a step ended.
+    /// The page opened `scene` from the files of the agent's opening `step`.
+    pub fn agent_opened(&mut self, step: u64, scene: u32) {
+        if self.agents.opening.contains(&step) && self.scene(scene).is_some() {
+            self.agents.opened.insert(scene);
+        }
+    }
+
     pub fn agent_done(&mut self, step: u64, ok: bool, message: &str) {
+        if !ok {
+            self.agents.opening.retain(|s| *s != step);
+        }
         if let Some(row) = self.agents.steps.iter_mut().find(|r| r.id == step) {
             row.ok = Some(ok);
             row.answer = message.chars().take(500).collect();
@@ -602,6 +613,7 @@ impl Session {
                 }
                 if !on {
                     self.agents.connected.clear();
+                    self.agents.opening.clear();
                 }
                 self.say(if on { "Agents are allowed in this tab." } else { "Agents are switched off." });
                 Ok(())
@@ -614,6 +626,7 @@ impl Session {
             })(),
             "agents.stop" => {
                 self.agents.stopped = true;
+                self.agents.opening.clear();
                 // Analyses an agent asked for and no worker has started are
                 // dropped; one already in a worker cannot be interrupted and finishes.
                 let agents_jobs: Vec<u32> = self.agents.queued_by.iter().filter(|(_, (_, agent))| *agent).map(|(n, _)| *n).collect();

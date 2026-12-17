@@ -26,6 +26,10 @@ export class Engine {
      */
     agent_gate(): string;
     /**
+     * The cloud `scene` came from the files of an agent's opening `step`.
+     */
+    agent_opened(step: number, scene: number): void;
+    /**
      * Whether the tab is hidden.
      */
     agent_page(hidden: boolean): void;
@@ -422,6 +426,7 @@ export interface InitOutput {
     readonly engine_agent_connected: (a: number, b: number, c: number) => void;
     readonly engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_agent_gate: (a: number) => [number, number];
+    readonly engine_agent_opened: (a: number, b: number, c: number) => void;
     readonly engine_agent_page: (a: number, b: number) => void;
     readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;

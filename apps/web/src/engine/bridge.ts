@@ -33,7 +33,7 @@ export class Bridge {
   private recordingShown = false;
   private frames = new Map<number, number>();
   /** Files waiting their turn: a few are read at a time, so memory is not all taken at once. */
-  private queue: Array<{ file: File; job?: number; columns?: string[]; fresh?: boolean }> = [];
+  private queue: Array<{ file: File; job?: number; columns?: string[]; fresh?: boolean; agentStep?: number }> = [];
   /** Each job's file, so a text file can be read again with other columns. */
   private files = new Map<number, File>();
   /** Orthophoto files picked, by name: the engine names the one a job needs. */
@@ -49,10 +49,11 @@ export class Bridge {
    * file, or anything picked as one) colours the open cloud; the rest open
    * as clouds or projects.
    */
-  openMany(files: File[], orthophoto = false, fresh = false) {
+  /** `agentStep`: the agent's opening these files came from; its clouds are that agent's. */
+  openMany(files: File[], orthophoto = false, fresh = false, agentStep?: number) {
     const ortho = orthophoto || files.some((file) => WORLD.test(file.name)) ? files.filter((file) => ORTHO.test(file.name)) : [];
     if (ortho.length) void this.orthophoto(ortho);
-    for (const file of files) if (!ortho.includes(file)) this.open(file, undefined, undefined, fresh);
+    for (const file of files) if (!ortho.includes(file)) this.open(file, undefined, undefined, fresh, agentStep);
   }
 
   /** Hand an orthophoto's files to the engine: names, and the text of the small ones. */
@@ -62,7 +63,7 @@ export class Bridge {
     this.engine.run("analysis.colour", JSON.stringify({ files: listed }));
   }
 
-  open(file: File, job?: number, columns?: string[], fresh = false) {
+  open(file: File, job?: number, columns?: string[], fresh = false, agentStep?: number) {
     // A project file holds drawings and measurements, not points.
     if (job === undefined && /\.datum$/i.test(file.name)) {
       file.text().then(
@@ -74,21 +75,21 @@ export class Bridge {
       return;
     }
     if (this.reading.size >= 2) {
-      this.queue.push({ file, job, columns, fresh });
+      this.queue.push({ file, job, columns, fresh, agentStep });
       return;
     }
-    this.read(file, job, columns, fresh);
+    this.read(file, job, columns, fresh, agentStep);
   }
 
   /** Start the next file waiting, if there is room. */
   private next() {
     while (this.reading.size < 2 && this.queue.length > 0) {
       const next = this.queue.shift()!;
-      this.read(next.file, next.job, next.columns, next.fresh);
+      this.read(next.file, next.job, next.columns, next.fresh, next.agentStep);
     }
   }
 
-  private read(file: File, again?: number, columns?: string[], fresh = false) {
+  private read(file: File, again?: number, columns?: string[], fresh = false, agentStep?: number) {
     const engine = this.engine;
     const job = again ?? engine.job_begin(file.name);
     this.files.set(job, file);
@@ -112,6 +113,7 @@ export class Bridge {
         case "ready":
           try {
             scene = engine.job_ready(job, file.name, message.tree, message.points, message.format, message.warnings);
+            if (agentStep !== undefined) engine.agent_opened(agentStep, scene);
             if (message.note) engine.job_note(job, message.note);
             if (message.layout) engine.job_layout(job, message.layout);
           } catch {

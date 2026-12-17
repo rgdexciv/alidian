@@ -619,6 +619,13 @@ impl Engine {
         self.session.agent_call(tool, args, agent)
     }
 
+    /// The cloud `scene` came from the files of an agent's opening `step`.
+    pub fn agent_opened(&mut self, step: f64, scene: u32) {
+        if step.is_finite() && step >= 0.0 {
+            self.session.agent_opened(step as u64, scene);
+        }
+    }
+
     /// "" while agents may go on; else why not (switched off, or stopped).
     pub fn agent_gate(&self) -> String {
         self.session.agent_gate()

@@ -418,3 +418,98 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 - Final: minor (deferred): the panel's "the two newest changes" repeats MOST_HELD by hand.
 - Final: minor (deferred): no test for the 2,000,000-voxel refusal, nor for the report's 500-row and 20-chart caps.
 - Final: minor (deferred): clippy style lints in track.rs (chunks_exact, then-closures) and track_fixes.rs (field assignment after Default).
+
+## MCP (2026-12-17)
+
+From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`), plan `docs/superpowers/plans/2026-12-17-datum-mcp.md`.
+
+### Rulings (63)
+
+- - Ruling: the spec's `scene.forget_index` command becomes the `fresh` option of `datum_open` — a kept index is named from the file's name, size and date inside its reader, which exists only while the file is being opened — cost if wrong: a user (not an agent) has no single-cloud "forget", only Settings' "clear kept files".
+- - Ruling: `seg.paint` takes `classes` (LAS class numbers) in place of the spec's `ground_only` — more general, and ground only is `classes: [2]`; the brush's ground choice needs loaded neighbours — cost if wrong: unclassified clouds cannot paint "ground only" by command.
+- - Ruling: the MCP protocol is written in the crate, no SDK (in the spec since approval) — cost if wrong: a client needing a protocol corner we skipped; guarded by T19's three real clients.
+- Task 1: Ruling: the panel test found survey.earlier handled and sent by the Survey panel but missing from the command list — added it to the list (Survey group, not listed in the palette) — cost if wrong: one more entry in the Keys panel.
+- Task 2: Ruling: a box's yaw in draw.add is in degrees (as in draw.update), stored in radians — agents get one unit for headings everywhere — cost if wrong: none for the page, which never sends draw.add.
+- Task 3: Ruling: Look only allows commands whose effect is View (camera, colours, panels, picking a tool up) besides reading — the spec lists "read topics, queries, pictures, list files", and an agent that may take pictures needs to move the view — cost if wrong: a look-only agent can change what the user sees on screen, never the project.
+- Task 3: Ruling: clicks and drags need Work at least; keys at Look only run only View commands with no tool in hand — a click's effect depends on the tool in hand, which the engine cannot know before the click — cost if wrong: a look-only agent cannot turn the view by dragging (it uses view commands instead).
+- Task 3: Ruling: agents never run agents.* commands (allow, level, stop, resume, clear) nor palette.run, whatever their level — otherwise an agent could raise its own level, or run any command past the level through the command list — cost if wrong: none for agents' work.
+- Task 3: Ruling: tests were written before the module but first run after it; their teeth were then proven by breaking the level, argument and Stop checks on purpose (5 of 11 failed) and restoring — cost if wrong: none found.
+- Task 4: Ruling: commands that change only the user's own setup (keys.*, agents.*, ramp.*, who.set, settings.reset) are not logged, though their effect is Edit or Destroy — the log is of the project, which these do not change — cost if wrong: a deliverable does not show who switched agents on.
+- Task 4: Ruling: brush strokes, edit-tool drags and clip-gizmo drags are not logged (commands, measurements, drawings and analysis results are) — the plan names these four; strokes come in as seg.paint (T6) when given as a command — cost if wrong: hand painting is missing from How this was made.
+- Task 5: Ruling: a query's place is given inline (min, max or polygon, and z) on region and sample rather than as a nested object — one shape to learn, and serde's flatten inside a tagged enum is avoided — cost if wrong: none.
+- Task 5: Ruling: unknown names inside a query's "ask" are ignored, as serde does by default (the top level of query.ask is checked strictly) — cost if wrong: a misspelt optional ("radus") quietly takes its default.
+- Task 5: Ruling: query.ask has the effect View, so Look only may ask — a query changes nothing — cost if wrong: none.
+- Task 7: Ruling: results are named in recipes as "$last:Title" (the newest result of that title made in the run), and values as "$value:name" given to recipe.run — a bare "$last" would point at the wrong grid after a step that makes a result of its own (slope after DTM) — cost if wrong: none.
+- Task 7: Ruling: the built-in "Volumes against a level" takes its level as a value at the start ({"level": 100}); "Inspection report" works on the selected outline (flatness, then deviation from the fitted plane) — the plan named them without saying where their inputs come from — cost if wrong: an agent must select outlines before running those two; the recipe's note says so.
+- Task 7: Ruling: a recipe's steps start on the next frame after recipe.run, not inside it — so each step is logged as the outermost command, by the recipe's starter — cost if wrong: none (one frame).
+- Task 7: Ruling: recording drops every step's "scene" argument (the runner gives the working cloud to commands that take one) — cost if wrong: a recorded registration between two named clouds replays onto the working cloud.
+- Task 8: Ruling: opening a project or a label list needs Full control (they replace what is there); clouds, orthophotos, control points, folders and task packages need Work — cost if wrong: a Work agent cannot open a .datum file the user handed it.
+- Task 8: Ruling: saving needs only Look, except a task's package (sending a task changes it: Work) — saving reads the project out, it changes nothing in it — cost if wrong: a look-only agent can write files into the allowed folders.
+- Task 8: Ruling: marks are placed at a line's or outline's mean corner, a box's middle, a measurement's own anchor, a box or slab clip's middle; height-range clips get no mark — cost if wrong: a mark on a long bent line can sit off the line.
+- Task 9: Ruling: the Agents panel docks in the lower right stack (clip, history, validation, review, agents) — the two stacks named in the plan's place are pinned by the dock browser tests — cost if wrong: one tab further from the files.
+- Task 10: Ruling: getrandom (MIT/Apache, =0.4.3) added for the secret; direct dependencies pinned to exact versions at least two weeks old, the ones they pull in left to Cargo — cost if wrong: a newer transitive crate.
+- Task 10: Ruling: Config::load also takes the folders given on the command line (load(home, extra)), and keeps warnings to say at start — cost if wrong: none.
+- Task 11: Ruling: tokio-tungstenite =0.29.0, the line axum 0.8.9 uses, not 0.30 — one copy of the WebSocket stack, and the same message types on both sides — cost if wrong: none.
+- Task 11: Ruling: a second tab is told it is busy and let go rather than held in a queue; it connects when it next tries (the page retries every 2 s) — simpler, and the same for the user — cost if wrong: up to 2 s before the second tab takes over.
+- Task 11: Ruling: bytes the tab sends back (exports, pictures) are written to a file in the program's folder (.incoming) and the reply names it; a peer is given the path, on the same computer — no export is held in memory whole — cost if wrong: a peer started with another --home still reads the hub's file by its full path.
+- Task 11: Ruling: the link refuses a Host other than 127.0.0.1:port or localhost:port (a site using DNS rebinding cannot pass the Origin check anyway) — cost if wrong: none.
+- Task 12: Ruling: an unknown tool name is refused by the tools (as an error result listing the tools), not by the protocol layer with -32602 — so the agent reads the list of tools in the answer — cost if wrong: a strict client expecting -32602 sees an error result instead.
+- Task 13: Ruling: a save path that does not exist and has no extension is a folder (the file goes inside it under Datum's name) — Datum's files all have an extension, and agents name output folders this way — cost if wrong: an agent wanting a file with no extension gets a folder.
+- Task 13: Ruling: the recipe actions are list, show, run, record, keep (stop and keep), discard (stop, keep nothing), cancel (the running recipe), save, delete — the plan's single "record/stop" pair is split so stopping and cancelling cannot be confused — cost if wrong: none.
+- Task 13: Ruling: a recipe over files saves the kinds measurements, drawing[:format], grids (every held grid of the file's results), project, report, picture, labels, metrics, cloud[:format] into out/<file stem>/ — cost if wrong: a kind not in the list is refused by Datum's save.
+- Task 15: Ruling: Claude Code is registered at user scope (claude mcp add --scope user), so Datum is there in every folder the user starts Claude in — cost if wrong: an entry the user may have wanted per project.
+- Task 15: Ruling: Gemini CLI is written only when gemini is on the PATH (~/.gemini also holds Antigravity's own files); Cursor and VS Code only when their folders exist; Codex when ~/.codex exists or codex is on the PATH — cost if wrong: an agent installed somewhere unusual is skipped and said to be not found.
+- Task 15: Ruling: with --http the program keeps running after stdin ends (a tunnel's server is often started with no terminal) — cost if wrong: none.
+- Task 16: Ruling: the carrier was written before the journey test — teeth proven by running the journey with the carrier not started (failed: no tab connected), then started (passed) — cost if wrong: none.
+- Task 16: Ruling: `fresh` is handled in import.worker.ts (the kept index file is removed from site storage before reading), not in importer.rs — the worker already owns those storage files (sweep, keepNewest) — cost if wrong: none.
+- Task 16: Ruling: datum_status always answers; when the tab refuses (agents switched off a moment ago) it says {connected: true, ready: false, how} instead of an error — found by the journey (the carrier closes the socket within a second) — cost if wrong: an agent reading only `connected` may try once more and be told why.
+- Task 16: Ruling: paths are made canonical without Windows' \?\ prefix, and place() resolves through the nearest folder that exists (true case, links followed) — found running the Windows program (doctor printed \?\C:\...) — cost if wrong: none.
+- Task 16: Ruling: datum-mcp sends each opened file's modified time and the carrier keeps it on the File, so a large cloud's kept index is reused across agent opens (before, every agent open had "now" as its time and built the index again) — the page half is tested in Task 17's fresh-open test — cost if wrong: a rebuilt index each open.
+- Task 16: Ruling: the built programs stay untracked in apps/web/public/downloads until Task 18 commits the final builds (each build is ~2 MB of history) — the journey reads them from there or DATUM_MCP_EXE — cost if wrong: a fresh clone must build them before the journey runs.
+- Task 17: Ruling: the marks test reads edge coordinates after nav.topdown + view.fit — view.top alone is not orthographic and ticks are only given straight down without perspective (as the core test ticks_only_from_above does) — cost if wrong: none.
+- Task 17: Ruling: no pairing between the tab and datum-mcp (security review: another OS account on a shared computer could take port 47130 first and drive the tab at the allowed level, and a later datum-mcp would hand it the secret as a peer) — a pairing step is a login, which the owner ruled out; on a one-person computer any program that can take the port already runs as the user; docs/mcp.md says so with what to do — cost if wrong: on shared multi-account computers, another account can drive the tab while Allow agents is on.
+- Task 18: Ruling: the empty page gets a "Let an AI agent work here" button (allows agents, shows the Agents panel) and the dock shows whenever agents are allowed — found by the downloads test: with no cloud open every panel was hidden, so a new user could not reach Allow agents or the downloads at all — cost if wrong: one more button on the empty page.
+- Task 18: Ruling: downloads are a page action "download" limited to /downloads/<name> paths (as "notices" is), not a new widget kind — cost if wrong: none.
+- Task 18: Ruling: the dirs crate is removed (it brings option-ext, MPL-2.0, against "crates only as permissive dependencies"); the home and settings folders come from USERPROFILE/HOME, APPDATA, Application Support, XDG_CONFIG_HOME or ~/.config — test the_home_and_settings_folders_come_from_the_usual_places RED→GREEN — cost if wrong: a Windows account without USERPROFILE (none in practice) falls back to HOME.
+- Task 18: Ruling: both builds pass --remap-path-prefix ($HOME as ~, the project as .) and fail when a path of this computer is left in their output — found checking the downloads: they, and the engine served since before this block, held /home/<wsl user>/.cargo/... paths — earlier deployments on Vercel still hold that path — cost if wrong: none.
+- Task 18: Ruling: the page tries to reach datum-mcp again after 2 s, then 4, 8, up to 15 s while none runs (before: every 2 s, each a console error) — cost if wrong: up to 15 s before a just-started datum-mcp is reached.
+- Task 19: Ruling: the real-agent check sets the tab to Look only and asks for version and level, since datum-mcp's own version equals the tab's (0.1.0) — cost if wrong: none.
+- Final: Ruling: Stop cannot interrupt an analysis already running in a worker (a busy worker takes no messages, and stopping it would lose the cloud); queued ones are dropped and the result of a running one can be undone — cost if wrong: an agent's running analysis still lands after Stop.
+- Final: Ruling: restore takes projects up to 64 MB (the link's message size); a larger checkpoint is kept but refused on restore with the size said — cost if wrong: projects over 64 MB cannot be restored by an agent (the user can still open the checkpoint file as a project).
+- Final: Ruling: declined "100 checkpoints with no byte budget" is a finding (on a nearly full disk, as this computer's, 100 large projects is gigabytes) — fixed in the pass: newest 100 within 1 GB, the newest always kept — the_store_keeps_checkpoints_within_a_size_budget_and_the_newest_always RED→GREEN — cost if wrong: older checkpoints of very large projects are dropped sooner.
+- Final: Ruling: declined "no macOS build; Firefox and Safari reaching ws://127.0.0.1" stands — the spec names Windows and Linux builds and Chromium browsers — cost if wrong: Mac, Firefox and Safari users cannot use agents yet.
+- Final: Ruling: declined "unsigned Windows binary (SmartScreen)" stands — code signing is outside the spec and costs a certificate — cost if wrong: a SmartScreen warning on first run.
+- Final: Ruling: declined "the Linux build needs glibc 2.34 or newer" stands — current distributions have it — cost if wrong: Ubuntu 20.04 and older cannot run it.
+- Final: Ruling: declined "ticks redraw a hidden tab at 10 fps while a datum-mcp is connected, even idle" stands — the spec asks work to go on while hidden — cost if wrong: some CPU and battery while hidden with an agent connected.
+- Final: Ruling: declined "datum_files and checkpoint list answer after Stop" stands — local reads, nothing in the tab is touched — cost if wrong: a stopped agent can still list its files.
+- Final: Ruling: declined "cloud export builds the whole file in memory" stands — the export design predates this block — cost if wrong: exporting a very large cloud for an agent can run out of memory, as it can for the user.
+- Final: Ruling: declined "brush strokes not logged" stands (Task 4 ruling, the plan's four logged kinds) — cost if wrong: "How this was made" omits brush painting.
+- Final: Ruling: declined "analysis.run accepts the query and inside job kinds directly" stands — harmless, same checks — cost if wrong: none found.
+- Final: Ruling: declined "seg.paint outcome of up to 5M runs as JSON" stands — within the plan's cap — cost if wrong: a slow reply for the largest paints.
+- Final: Ruling: declined "device names COM¹/LPT¹ and name: forms" stands — no harm found, differs by Windows version — cost if wrong: an odd file name on some Windows versions.
+- Final: Ruling: declined "Chrome's Local Network Access prompt" stands — cannot be exercised headless — cost if wrong: Chrome may ask the user once to let the page reach the program.
+
+### Deferred minors (22)
+
+- .incoming files are not swept at start; files stay when a save fails after bytes arrived or the hub is killed.
+- rename of a page-made file can replace a file that appeared since new_file chose its name (the text path uses create_new).
+- datum_recipe save path= and the picture read have no size limit (a recipe path naming a scan reads it whole).
+- recipes have no size cap; one very large recipe can stop settings from being kept in localStorage.
+- a second tab says the busy message every 2 s for ever (tries resets on open).
+- a tab takeover is silent to agents; the next call lands on another project.
+- two programs started at once on a first run each make a secret; the loser cannot peer.
+- an allowed folder on a mapped network drive is unusable (canonical is UNC, which is refused).
+- units.set, import.large_above, view.budget, layout.save are View; recipe.cancel and recipe.record_cancel are View, so a Look agent can discard the user's recording.
+- Look can write files (Task 8 ruling) but docs/mcp.md says "Nothing changes".
+- restore replaces the processing log; entries for point changes that stay are lost from "How this was made".
+- georef.paste on an agent's open is logged under the user's name.
+- the Agents panel has no port field, no Local Network Access note, no recipe "save as file", no web-agent line; "This tab listens" should say connects.
+- install rewrites JSON configs with sorted keys; overwrites an unreadable Codex config (backup kept); the Claude check ignores a changed exe path.
+- an HTTP client disconnecting does not cancel its tool call.
+- two processes saving a checkpoint in one second can pick the same id; list parses every file whole.
+- section rows `as usize + 1` wraps on wasm32 for lengths over 4.3e9 steps.
+- a cancelled open never gets agent_done; its step shows "…".
+- a file that changes size between listing and sending misaligns a multi-file open.
+- two tabs connecting in the same instant can both win the page slot.
+- progress can go down across a call's phases.
+- agent.ts holds the .datum rule and some user-facing sentences (against "no rule in agent.ts").

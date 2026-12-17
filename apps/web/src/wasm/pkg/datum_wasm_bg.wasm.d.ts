@@ -8,6 +8,7 @@ export const engine_agent_call: (a: number, b: number, c: number, d: number, e: 
 export const engine_agent_connected: (a: number, b: number, c: number) => void;
 export const engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
 export const engine_agent_gate: (a: number) => [number, number];
+export const engine_agent_opened: (a: number, b: number, c: number) => void;
 export const engine_agent_page: (a: number, b: number) => void;
 export const engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;

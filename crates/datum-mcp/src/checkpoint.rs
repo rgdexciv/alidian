@@ -1,5 +1,5 @@
 //! Checkpoints: the project and the clips as they were before an agent
-//! changed them, kept as files in the program's folder (the newest 100; the
+//! changed them, kept as files in the program's folder (the newest 100, within 1 GB; the
 //! same content twice is kept once), to be put back by datum_checkpoint.
 
 use serde_json::{json, Value};
@@ -8,9 +8,13 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const KEPT: usize = 100;
+/// At most this many bytes of checkpoints are kept; the newest always.
+pub const KEPT_BYTES: u64 = 1 << 30;
 
 pub struct Store {
     dir: PathBuf,
+    most: usize,
+    most_bytes: u64,
 }
 
 fn hash(text: &str) -> u64 {
@@ -35,7 +39,12 @@ fn stamp() -> String {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Store {
-        Store { dir }
+        Store::with_budget(dir, KEPT, KEPT_BYTES)
+    }
+
+    /// A store keeping at most `most` checkpoints and `most_bytes` bytes of them.
+    pub fn with_budget(dir: PathBuf, most: usize, most_bytes: u64) -> Store {
+        Store { dir, most: most.max(1), most_bytes }
     }
 
     fn ids(&self) -> Vec<String> {
@@ -63,8 +72,14 @@ impl Store {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let file = json!({ "at": at, "note": note, "sum": sum, "project": project, "clips": clips });
         fs::write(self.dir.join(format!("{id}.json")), file.to_string()).map_err(|e| format!("The checkpoint could not be written: {e}."))?;
-        for old in self.ids().into_iter().skip(KEPT) {
-            let _ = fs::remove_file(self.dir.join(format!("{old}.json")));
+        // The newest `most`, within `most_bytes`; the newest always stays.
+        let mut used = 0u64;
+        for (n, old) in self.ids().into_iter().enumerate() {
+            let path = self.dir.join(format!("{old}.json"));
+            used += fs::metadata(&path).map_or(0, |m| m.len());
+            if n > 0 && (n >= self.most || used > self.most_bytes) {
+                let _ = fs::remove_file(path);
+            }
         }
         Ok(Some(json!({ "id": id, "at": at, "note": note })))
     }

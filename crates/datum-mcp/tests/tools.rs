@@ -513,3 +513,25 @@ async fn checkpoints_and_saved_files_can_come_as_bytes() {
     let said = call(&s.tools, "datum_save", json!({ "what": "measurements" })).await.unwrap();
     assert_eq!(std::fs::read_to_string(s.config.home.join("datum-measurements.csv")).unwrap(), "name,value\nDistance 1,5.000 m\n", "{said}");
 }
+
+#[test]
+fn the_store_keeps_checkpoints_within_a_size_budget_and_the_newest_always() {
+    let dir = std::env::temp_dir().join(format!("datum-mcp-store-budget-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // A budget of 5 KB: each checkpoint here is about 1 KB.
+    let store = Store::with_budget(dir.clone(), 100, 5_000);
+    for i in 0..12 {
+        store.save("n", &format!("{{\"a\":{i},\"pad\":\"{}\"}}", "x".repeat(900)), "[]").unwrap();
+    }
+    let list = store.list();
+    assert!(list.len() <= 5 && list.len() >= 3, "{}", list.len());
+    let total: u64 = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum();
+    assert!(total <= 5_000, "{total}");
+    assert!(store.read(list[0]["id"].as_str().unwrap()).unwrap().0.contains("\"a\":11"), "the newest is kept");
+    // One larger than the whole budget: still kept, alone.
+    store.save("big", &format!("{{\"pad\":\"{}\"}}", "y".repeat(9_000)), "[]").unwrap();
+    let list = store.list();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["note"], "big");
+    assert_eq!(datum_mcp::checkpoint::KEPT_BYTES, 1 << 30, "a gigabyte by default");
+}

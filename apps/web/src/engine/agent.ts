@@ -190,7 +190,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
       return;
     }
     let ok = true;
-    if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh));
+    if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh), step);
     else if (kind === "orthophoto") bridge.openMany(files, true);
     else if (kind === "folder") bridge.openFolder(files, names);
     else if (kind === "project") ok = engine.project_open(await files[0].text());

@@ -404,3 +404,21 @@ test("Stop while a file is still being sent opens nothing", async ({ page }) => 
   // The agent carries on after Resume.
   await agent.ok("datum_status");
 });
+
+test("at Work an agent may close a cloud it opened, not the user's", async ({ page }) => {
+  const agent = await begin(page, { "theirs.las": yard() });
+  await run(page, "agents.level", { level: "work" });
+  // The user's own cloud, through the file picker.
+  await page.getByTestId("file-input").setInputFiles({ name: "mine.las", mimeType: "application/octet-stream", buffer: yard() });
+  await expect.poll(async () => (await topic<{ scenes: unknown[] }>(page, "scene")).scenes.length).toBe(1);
+  await agent.ok("datum_open", { path: "theirs.las" });
+  await agent.ok("datum_wait", { seconds: 60 });
+  const scenes = (await topic<{ scenes: Array<{ id: number; name: string }> }>(page, "scene")).scenes;
+  const theirs = scenes.find((s) => s.name === "theirs.las")!;
+  const mine = scenes.find((s) => s.name === "mine.las")!;
+  const refused = await agent.tool("datum_run", { id: "scene.close", args: { id: mine.id } });
+  expect(refused.error).toBe(true);
+  expect(refused.text).toContain("Full control");
+  await agent.ok("datum_run", { id: "scene.close", args: { id: theirs.id } });
+  await expect.poll(async () => (await topic<{ scenes: Array<{ name: string }> }>(page, "scene")).scenes.map((s) => s.name)).toEqual(["mine.las"]);
+});

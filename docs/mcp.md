@@ -60,7 +60,7 @@ The Agents panel decides, and you can change it at any time:
   **Resume**. A recipe an agent started stops with it.
 - The panel lists every step each agent took, under the agent's name.
 - Before an agent changes the project, a **checkpoint** is kept (the newest
-  100, in `Datum/checkpoints`). An agent with Full control can put one back
+  100 within 1 GB, in `Datum/checkpoints`). An agent with Full control can put one back
   with `datum_checkpoint`.
 - Every change an agent makes is written in the project's processing log,
   which the report prints as "How this was made".

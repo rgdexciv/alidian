@@ -88,6 +88,14 @@ export class Engine {
         }
     }
     /**
+     * The cloud `scene` came from the files of an agent's opening `step`.
+     * @param {number} step
+     * @param {number} scene
+     */
+    agent_opened(step, scene) {
+        wasm.engine_agent_opened(this.__wbg_ptr, step, scene);
+    }
+    /**
      * Whether the tab is hidden.
      * @param {boolean} hidden
      */

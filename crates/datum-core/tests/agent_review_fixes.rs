@@ -113,14 +113,30 @@ fn an_agent_may_close_a_cloud_it_opened() {
     let mut s = allowed("work");
     // The user's cloud: closing it needs Full control.
     assert!(refused(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": 0 } }))).contains("Full control"));
-    // A cloud the agent opened: the page reads it, the engine opens it.
-    ok(call(&mut s, "open", json!({ "files": [{ "name": "Site.LAS", "size": 10 }] })));
+    // A cloud the agent opened: the page reads it and says which opening it came from.
+    let step = ok(call(&mut s, "open", json!({ "files": [{ "name": "Site.LAS", "size": 10 }] })))["step"].as_u64().unwrap();
     let id = s.scene_open("Site.LAS", small_tree());
+    s.agent_opened(step, id);
     ok(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": id } })));
-    // The slot used again by the user's own file: not the agent's.
-    let again = s.scene_open("mine.las", small_tree());
-    assert_eq!(again, id);
-    assert!(refused(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": again } }))).contains("Full control"));
+    // The user's own file of the same name, in the same slot: not the agent's.
+    let mine = s.scene_open("Site.LAS", small_tree());
+    assert_eq!(mine, id);
+    assert!(refused(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": mine } }))).contains("Full control"));
+    // An opening that failed, or one made before Stop, gives nothing.
+    let failed = ok(call(&mut s, "open", json!({ "files": [{ "name": "b.las", "size": 10 }] })))["step"].as_u64().unwrap();
+    s.agent_done(failed, false, "The file could not be read.");
+    let b = s.scene_open("b.las", small_tree());
+    s.agent_opened(failed, b);
+    assert!(refused(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": b } }))).contains("Full control"));
+    let before_stop = ok(call(&mut s, "open", json!({ "files": [{ "name": "c.las", "size": 10 }] })))["step"].as_u64().unwrap();
+    s.run("agents.stop", &Value::Null).unwrap();
+    s.run("agents.resume", &Value::Null).unwrap();
+    let c = s.scene_open("c.las", small_tree());
+    s.agent_opened(before_stop, c);
+    assert!(refused(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": c } }))).contains("Full control"));
+    // A step that never was an opening gives nothing either.
+    s.agent_opened(9_999, c);
+    assert!(refused(call(&mut s, "run", json!({ "id": "scene.close", "args": { "id": c } }))).contains("Full control"));
 }
 
 #[test]
