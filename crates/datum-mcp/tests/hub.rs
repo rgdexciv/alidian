@@ -215,12 +215,13 @@ async fn never_more_than_32_chunks_ahead() {
     });
     let got = page.next().await.unwrap();
     page.send(json!({ "id": got["id"], "send": true })).await;
-    // Take nothing: exactly 32 come, then nothing more.
-    let mut n = 0;
-    while let Ok(Some(Ok(Message::Binary(_)))) = tokio::time::timeout(Duration::from_millis(700), page.ws.next()).await {
-        n += 1;
+    // Take nothing: 32 come (however slowly the machine runs), then nothing more.
+    for n in 0..32 {
+        let m = tokio::time::timeout(Duration::from_secs(10), page.ws.next()).await;
+        assert!(matches!(m, Ok(Some(Ok(Message::Binary(_))))), "chunk {n} of 32 comes");
     }
-    assert_eq!(n, 32);
+    let extra = tokio::time::timeout(Duration::from_millis(700), page.ws.next()).await;
+    assert!(!matches!(extra, Ok(Some(Ok(Message::Binary(_))))), "no 33rd before one is taken");
     page.send(json!({ "id": got["id"], "got": 0 })).await;
     let more = tokio::time::timeout(Duration::from_secs(2), page.ws.next()).await;
     assert!(matches!(more, Ok(Some(Ok(Message::Binary(_))))), "one taken, one more comes");
@@ -385,7 +386,14 @@ async fn ticks_go_only_to_a_hidden_page() {
     assert!(ticks(&mut page).await >= 3);
     assert!(link.page().unwrap().hidden);
     page.send(json!({ "hidden": false })).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Once the hub has heard it, ticks already on their way are let pass; then none.
+    for _ in 0..100 {
+        if !link.page().unwrap().hidden {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    ticks(&mut page).await;
     assert_eq!(ticks(&mut page).await, 0);
     link.stop();
 }
