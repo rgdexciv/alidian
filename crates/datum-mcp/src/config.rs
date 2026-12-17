@@ -156,6 +156,23 @@ fn good_port(p: Option<u16>, default: u16) -> u16 {
     p.filter(|p| *p >= 1024).unwrap_or(default)
 }
 
+/// Make a new file whole or not at all: written beside it, then linked in
+/// under its name, which fails when a file is already there. Another
+/// program reading it never sees it half written.
+fn publish_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tag = random_hex(8).map_err(std::io::Error::other)?;
+    let beside = path.with_file_name(format!("{FILE_NAME}.{tag}.new"));
+    write_private(&beside, bytes, true)?;
+    let linked = fs::hard_link(&beside, path);
+    let _ = fs::remove_file(&beside);
+    match linked {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        // A file system without links: made in place, still never over another.
+        Err(_) => write_private(path, bytes, true),
+        Ok(()) => Ok(()),
+    }
+}
+
 /// Move a file that cannot be read aside, under a name not taken.
 fn set_aside(path: &Path) -> Option<PathBuf> {
     for n in 1..1000 {
@@ -176,21 +193,44 @@ impl Config {
         let file = home.join(FILE_NAME);
         let mut warnings = Vec::new();
         let mut write = false;
-        let mut saved = match fs::read_to_string(&file) {
-            Ok(text) => match serde_json::from_str::<Saved>(&text) {
-                Ok(saved) => saved,
-                Err(e) => {
-                    let aside = set_aside(&file);
-                    warnings.push(format!("{} could not be read ({e}); it was set aside as {}, and a new one made.", file.display(), aside.map_or_else(|| "nothing".into(), |a| a.display().to_string())));
-                    write = true;
-                    Saved::default()
+        let mut found = None;
+        // On the first run the file is made with its secret in one step; a
+        // program started at the same moment that made it first wins, and
+        // this one reads its secret, so every program shares one.
+        for _ in 0..20 {
+            match fs::read_to_string(&file) {
+                Ok(text) => {
+                    found = Some(match serde_json::from_str::<Saved>(&text) {
+                        Ok(saved) => saved,
+                        Err(e) => {
+                            let aside = set_aside(&file);
+                            warnings.push(format!("{} could not be read ({e}); it was set aside as {}, and a new one made.", file.display(), aside.map_or_else(|| "nothing".into(), |a| a.display().to_string())));
+                            write = true;
+                            Saved::default()
+                        }
+                    });
+                    break;
                 }
-            },
-            Err(_) => {
-                write = true;
-                Saved::default()
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let fresh = Saved { secret: Some(new_secret()?), ..Saved::default() };
+                    let text = serde_json::to_string_pretty(&fresh).map_err(|e| e.to_string())?;
+                    match publish_new(&file, text.as_bytes()) {
+                        Ok(()) => {
+                            found = Some(fresh);
+                            break;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => return Err(format!("{} could not be written: {e}.", file.display())),
+                    }
+                }
+                Err(_) => {
+                    write = true;
+                    found = Some(Saved::default());
+                    break;
+                }
             }
-        };
+        }
+        let mut saved = found.ok_or_else(|| format!("{} could not be read.", file.display()))?;
         let secret = match saved.secret.as_deref().filter(|s| good_secret(s)) {
             Some(s) => s.to_string(),
             None => {

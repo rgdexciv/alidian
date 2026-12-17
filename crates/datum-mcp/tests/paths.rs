@@ -230,3 +230,26 @@ fn the_home_and_settings_folders_come_from_the_usual_places() {
     assert_eq!(home_dir_from(false, env(&[("HOME", "")])), None);
     assert_eq!(config_dir_from(true, false, env(&[])), None);
 }
+
+#[test]
+fn programs_started_together_on_the_first_run_share_one_secret() {
+    for round in 0..5 {
+        let home = scratch(&format!("together-{round}")).join("Datum");
+        let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let secrets: Vec<String> = (0..8)
+            .map(|_| {
+                let home = home.clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    Config::load(Some(home), &[]).unwrap().secret
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert!(secrets.iter().all(|s| s == &secrets[0]), "round {round}: one secret for all");
+        assert_eq!(Config::load(Some(home), &[]).unwrap().secret, secrets[0], "and it is the one kept");
+    }
+}

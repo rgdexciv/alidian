@@ -535,3 +535,44 @@ fn the_store_keeps_checkpoints_within_a_size_budget_and_the_newest_always() {
     assert_eq!(list[0]["note"], "big");
     assert_eq!(datum_mcp::checkpoint::KEPT_BYTES, 1 << 30, "a gigabyte by default");
 }
+
+#[test]
+fn checkpoints_saved_at_the_same_instant_by_two_programs_are_both_kept() {
+    let dir = std::env::temp_dir().join(format!("datum-mcp-store-race-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for round in 0..6 {
+        let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let saves: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                let start = start.clone();
+                std::thread::spawn(move || {
+                    let store = Store::new(dir);
+                    start.wait();
+                    store.save("n", &format!("{{\"round\":{round},\"program\":{i}}}"), "[]").unwrap().is_some()
+                })
+            })
+            .collect();
+        let kept = saves.into_iter().map(|s| s.join().unwrap()).filter(|k| *k).count();
+        let listed = Store::new(dir.clone()).list().len();
+        assert_eq!(kept, 8);
+        assert_eq!(listed, (round + 1) * 8, "round {round}: every checkpoint said kept is there ({kept} said kept, {listed} listed)");
+    }
+}
+
+#[test]
+fn listing_checkpoints_reads_only_their_heads() {
+    let dir = std::env::temp_dir().join(format!("datum-mcp-store-heads-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::new(dir.clone());
+    store.save("before measuring", "{\"datum\":\"project\"}", "[]").unwrap();
+    // Damage everything after the head: the listing still says what it is.
+    let file = std::fs::read_dir(&dir).unwrap().flatten().next().unwrap().path();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let head = text.split('\n').next().unwrap().to_string();
+    std::fs::write(&file, format!("{head}\n{{\"project\": not json")).unwrap();
+    let list = store.list();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0]["note"], "before measuring");
+    assert!(store.read(list[0]["id"].as_str().unwrap()).is_err(), "reading it says it is damaged");
+}
