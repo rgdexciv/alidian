@@ -12,6 +12,7 @@ pub mod hub;
 pub mod install;
 pub mod mcp;
 pub mod paths;
+pub mod setup;
 pub mod stdio;
 pub mod tools;
 pub mod wire;

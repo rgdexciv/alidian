@@ -7,6 +7,13 @@ use std::sync::Arc;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Double-clicked by a person (agents start it through pipes): set it up.
+    if datum_mcp::setup::double_clicked(&args, std::io::IsTerminal::is_terminal(&std::io::stdin())) {
+        let from = std::env::current_exe().unwrap_or_default();
+        let to = datum_mcp::setup::lasting_place(cfg!(windows), std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(Into::into), datum_mcp::config::home_dir());
+        let code = datum_mcp::setup::welcome(&mut std::io::stdin().lock(), &mut std::io::stdout(), Env::here, &from, to);
+        std::process::exit(code);
+    }
     let command = match parse(&args) {
         Ok(c) => c,
         Err(why) => {

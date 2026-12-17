@@ -109,7 +109,7 @@ impl Session {
                 text("1. Put datum-mcp on this computer.", "plain"),
                 action("Download for Windows", "download", json!({ "path": "/downloads/datum-mcp-windows-x64.exe" }), false),
                 action("Download for Linux", "download", json!({ "path": "/downloads/datum-mcp-linux-x64" }), false),
-                text("2. Run datum-mcp install: it adds Datum to Claude Code, Antigravity, Cursor, VS Code, Gemini CLI and Codex.", "plain"),
+                text("2. Double-click it and answer Y (or run datum-mcp install): it puts itself in your programs folder and adds Datum to Claude Code, Antigravity, Cursor, VS Code, Gemini CLI and Codex.", "plain"),
                 text("Or by hand: claude mcp add datum -- datum-mcp, or agy mcp add datum datum-mcp.", "dim"),
                 text("3. Switch on Allow agents above. Agents read and write files only in the Datum folder of your home folder.", "plain"),
                 text(format!("This tab connects to datum-mcp on port {}. Another port: start datum-mcp with --port and the same number here.", a.settings.port), "dim"),

@@ -17,8 +17,12 @@ agent  <-- MCP (stdio or HTTP) -->  datum-mcp  <-- socket on 127.0.0.1 -->  your
    - Windows: `datum-mcp-windows-x64.exe`
    - Linux: `datum-mcp-linux-x64` (then `chmod +x datum-mcp-linux-x64`)
 
-   Keep it somewhere it can stay, such as a `Programs` folder.
-2. Register it with your agents, all at once:
+2. Double-click it and answer **Y**. It copies itself to your programs
+   folder (`%LOCALAPPDATA%\Programs\datum-mcp` on Windows, `~/.local/bin`
+   elsewhere), sets itself up for every agent it finds, and says what to do
+   next. (Started by an agent, it opens no window: agents talk to it directly.)
+
+   Or, from a terminal, register it with your agents all at once:
 
    ```
    datum-mcp install
