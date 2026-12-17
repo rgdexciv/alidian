@@ -7,6 +7,32 @@ use crate::measure::{Kind, Label, Measure, Pen};
 use crate::pick;
 use crate::session::Session;
 use glam::Vec3;
+use serde_json::Value;
+
+/// Points one measurement may have.
+pub const MOST_MEASURE_POINTS: usize = 10_000;
+
+/// Points read from an agent's arguments: a list of x, y, z triples.
+pub(crate) fn world_points(v: Option<&Value>, name: &str, most: usize) -> Result<Vec<[f64; 3]>, String> {
+    let list = v.and_then(Value::as_array).ok_or_else(|| format!("This needs \"{name}\": a list of points, each [x, y, z]."))?;
+    if list.len() > most {
+        return Err(format!("\"{name}\" may hold at most {most} points."));
+    }
+    list.iter()
+        .map(|p| match p.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()) {
+            Some(Some(v)) if v.len() == 3 && v.iter().all(|x| x.is_finite()) => Ok([v[0], v[1], v[2]]),
+            _ => Err(format!("Every point of \"{name}\" is three numbers: x, y and z.")),
+        })
+        .collect()
+}
+
+/// One point, [x, y, z], from an agent's arguments.
+pub(crate) fn world_point(v: Option<&Value>, name: &str) -> Result<[f64; 3], String> {
+    match v.and_then(Value::as_array).map(|a| a.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>()) {
+        Some(Some(p)) if p.len() == 3 && p.iter().all(|x| x.is_finite()) => Ok([p[0], p[1], p[2]]),
+        _ => Err(format!("This needs \"{name}\": three numbers, x, y and z.")),
+    }
+}
 
 impl Session {
     pub fn measures(&self) -> &[Measure] {
@@ -78,13 +104,35 @@ impl Session {
         if self.draft.len() < kind.needs() {
             return Err(kind.too_few().to_string());
         }
+        let points = std::mem::take(&mut self.draft);
+        self.measure_add(kind, points, None).map(|_| ())
+    }
+
+    /// Add a measurement of a kind from its points, in world coordinates,
+    /// with a name or the kind's next ("Distance 3"). Its number comes back.
+    pub fn measure_add(&mut self, kind: Kind, points: Vec<[f64; 3]>, name: Option<&str>) -> Result<u64, String> {
+        if points.len() < kind.needs() {
+            return Err(kind.too_few().to_string());
+        }
+        if let Some(n) = kind.takes().filter(|n| points.len() != *n) {
+            return Err(format!("A {} measurement takes {n} point{}.", kind.id(), if n == 1 { "" } else { "s" }));
+        }
+        if points.len() > MOST_MEASURE_POINTS {
+            return Err(format!("A measurement takes at most {MOST_MEASURE_POINTS} points."));
+        }
+        if points.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("Every point needs three numbers: x, y and z.".into());
+        }
         self.next_measure += 1;
         let nth = self.measures.iter().filter(|m| m.kind == kind).count() + 1;
-        let mut made = Measure::new(self.next_measure, kind, std::mem::take(&mut self.draft));
-        made.name = format!("{} {nth}", kind.title());
+        let mut made = Measure::new(self.next_measure, kind, points);
+        made.name = match name.map(str::trim).filter(|n| !n.is_empty()) {
+            Some(given) => given.chars().take(80).collect(),
+            None => format!("{} {nth}", kind.title()),
+        };
         self.measures.push(made);
         self.touch("measure");
-        Ok(())
+        Ok(self.next_measure)
     }
 
     /// Keys a tool in hand takes before anything else: Escape drops what is

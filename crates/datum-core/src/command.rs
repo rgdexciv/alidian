@@ -32,6 +32,7 @@ static COMMANDS: &[Spec] = &[
     spec("view.zoom_in", "Zoom in", "View", &["+", "="], true),
     spec("view.zoom_out", "Zoom out", "View", &["-"], true),
     spec("view.zoom", "Zoom by a factor", "View", &[], false),
+    spec("view.frame", "Frame a place in the view", "View", &[], false),
     spec("view.top", "Look from the top", "View", &["Alt+7"], true),
     spec("view.bottom", "Look from the bottom", "View", &["Ctrl+Alt+7"], true),
     spec("view.front", "Look from the front", "View", &["Alt+1"], true),
@@ -86,6 +87,7 @@ static COMMANDS: &[Spec] = &[
     spec("measure.angle", "Measure an angle", "Measure", &[], true),
     spec("measure.slope", "Measure a slope", "Measure", &[], true),
     spec("measure.point", "Read the coordinates of a point, and mark it in the photos", "Measure", &["I"], true),
+    spec("measure.add", "Add a measurement from its points", "Measure", &[], false),
     spec("measure.finish", "Finish the measurement", "Measure", &[], false),
     spec("draw.polyline", "Draw a line", "Draw", &["L"], true),
     spec("draw.polygon", "Draw a polygon", "Draw", &["O"], true),
@@ -94,6 +96,7 @@ static COMMANDS: &[Spec] = &[
     spec("draw.spline", "Draw a curve", "Draw", &["Shift+R"], true),
     spec("draw.edit", "Select and edit drawn objects", "Draw", &["V"], true),
     spec("draw.cut", "Cut a line or polygon", "Draw", &["X"], true),
+    spec("draw.add", "Add a drawing from its coordinates", "Draw", &[], false),
     spec("draw.finish", "Finish the drawing", "Draw", &[], false),
     spec("seg.brush", "Paint points with a brush", "Paint", &["K"], true),
     spec("seg.lasso", "Paint the points inside a loop", "Paint", &["Shift+K"], true),
@@ -530,6 +533,45 @@ impl Session {
                 self.take_tool(id.strip_prefix("measure.").and_then(Kind::parse));
             }
             "measure.finish" => self.finish_measure()?,
+            "measure.add" => {
+                let kind = text(args, "kind")?;
+                let kind = Kind::parse(kind).ok_or("A measurement is a point, distance, path, area, height, angle or slope.")?;
+                let points = crate::tool::world_points(args.get("points"), "points", crate::tool::MOST_MEASURE_POINTS)?;
+                let id = self.measure_add(kind, points, args.get("name").and_then(Value::as_str))?;
+                return Ok(serde_json::json!({ "id": id }));
+            }
+            "draw.add" => {
+                let id = self.draw_add(args)?;
+                return Ok(serde_json::json!({ "id": id }));
+            }
+            "view.frame" => {
+                let (lo, hi) = match (args.get("min"), args.get("max"), args.get("center")) {
+                    (Some(min), Some(max), _) => {
+                        let (lo, hi) = (crate::tool::world_point(Some(min), "min")?, crate::tool::world_point(Some(max), "max")?);
+                        let (lo, hi) = ([0, 1, 2].map(|k| lo[k].min(hi[k])), [0, 1, 2].map(|k| lo[k].max(hi[k])));
+                        if (0..3).all(|k| hi[k] - lo[k] <= 1e-6) {
+                            return Err("A place to frame needs some size: give \"min\" and \"max\" corners apart.".into());
+                        }
+                        (lo, hi)
+                    }
+                    (None, None, Some(center)) => {
+                        let c = crate::tool::world_point(Some(center), "center")?;
+                        let radius = number(args, "radius")?;
+                        if radius <= 0.0 {
+                            return Err("The radius must be above zero.".into());
+                        }
+                        ([0, 1, 2].map(|k| c[k] - radius), [0, 1, 2].map(|k| c[k] + radius))
+                    }
+                    _ => return Err("This needs a place: \"min\" and \"max\" corners, or a \"center\" and a \"radius\".".into()),
+                };
+                let (a, b) = (self.to_local(lo), self.to_local(hi));
+                if !(a.is_finite() && b.is_finite()) || (b - a).length() > 1e7 {
+                    return Err("That place is too far away to frame.".into());
+                }
+                let mut to = self.camera.clone();
+                to.fit(a, b);
+                self.go(to);
+            }
             "measure.undo_point" => {
                 self.draft.pop();
                 self.touch("measure");

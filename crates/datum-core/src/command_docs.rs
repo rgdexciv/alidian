@@ -113,6 +113,7 @@ const GROUND: &str = "The ground to measure heights from: {\"result\": n, \"grid
 /// Commands that take arguments. Every other command takes none.
 static TABLE: &[Doc] = &[
     d("view.zoom", &[r("factor", N, "Below 1 zooms in, above 1 zooms out; must be above zero.")], r#"{"factor": 0.5}"#),
+    d("view.frame", &[o("min", P3, "One corner of the place: x, y, z."), o("max", P3, "The opposite corner."), o("center", P3, "Or the place's middle."), o("radius", N, "With a middle, how far round it, in metres.")], r#"{"min": [512014, 4649014, 100], "max": [512018, 4649017, 101]}"#),
     d("view.grid", &[o("on", Bool, ON)], r#"{"on": true}"#),
     d("view.split", &[r("count", W, "How many views, 1 to 4.")], r#"{"count": 2}"#),
     d("view.link", &[o("on", Bool, ON)], r#"{"on": true}"#),
@@ -136,6 +137,15 @@ static TABLE: &[Doc] = &[
     d("look.theme", &[r("name", T, "dark or light.")], r#"{"name": "dark"}"#),
     d("seg.radius", &[r("px", N, "The brush's radius in pixels.")], r#"{"px": 20}"#),
     d("seg.ground", &[r("mode", T, "Which points painting takes: any, only (ground only) or skip (not the ground).")], r#"{"mode": "any"}"#),
+    d(
+        "draw.add",
+        &[
+            r("shape", Any, "What to draw: {\"kind\": \"polyline\" | \"polygon\" | \"spline\", \"points\": [[x, y, z], ...]}, {\"kind\": \"arc\", \"points\": [start, through, end]}, or {\"kind\": \"cuboid\", \"center\": [x, y, z], \"size\": [length, width, height], \"yaw\": degrees}."),
+            o("name", T, "Its name; left out, its label's or the tool's next, such as Car 3."),
+            o("label", T, "A label's id or name, from the labels topic, of the shape's kind (a line, polygon or box label)."),
+        ],
+        r#"{"shape": {"kind": "polygon", "points": [[512003, 4649003, 100], [512009, 4649003, 100], [512009, 4649009, 100]]}, "label": "Crosswalk"}"#,
+    ),
     d("draw.select", &[r("id", T, "The id of a drawn object, from the draw topic."), o("add", Bool, "Add to the selection instead of replacing it.")], r#"{"id": "obj-line"}"#),
     d("draw.rename", &[r("id", T, "The id of a drawn object."), o("name", T, "Its new name.")], r#"{"id": "obj-line", "name": "Kerb"}"#),
     d(
@@ -260,6 +270,7 @@ static TABLE: &[Doc] = &[
     d("georef.toggle", &[r("id", W, "The control point's number.")], r#"{"id": 1}"#),
     d("georef.remove", &[r("id", W, "The control point's number.")], r#"{"id": 1}"#),
     d("georef.solve", &[o("scene", W, SCENE), o("scale", Bool, "True to let the cloud's size change too; false for a turn and shift only. Left out, true.")], r#"{"scale": false}"#),
+    d("measure.add", &[r("kind", T, "point, distance, path, area, height, angle or slope."), r("points", List, "Its points in world coordinates, each [x, y, z]: 1 for a point; 2 for a distance, height or slope; 3 for an angle (the corner in the middle); 2 or more for a path; 3 or more for an area."), o("name", T, "Its name; left out, the kind's next, such as Distance 3.")], r#"{"kind": "distance", "points": [[512000, 4649000, 100], [512003, 4649004, 100]]}"#),
     d("measure.delete", &[r("id", W, "The measurement's number, from the measure topic.")], r#"{"id": 1}"#),
     d("measure.rename", &[r("id", W, "The measurement's number."), r("name", T, "Its new name.")], r#"{"id": 1, "name": "Slab"}"#),
     d("units.set", &[o("feet", Bool, "True for feet, false for metres."), o("decimals", W, "Decimals shown, 0 to 6.")], r#"{"feet": false, "decimals": 3}"#),

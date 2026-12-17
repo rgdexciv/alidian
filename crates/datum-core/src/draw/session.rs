@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 
+/// Corners a drawing given by coordinates may have.
+pub const MOST_SHAPE_POINTS: usize = 100_000;
+
 /// What snaps, how near counts, and how finely curves are drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -600,13 +603,68 @@ impl Session {
     /// the tool, labelled with the label picked, followed through frames when
     /// a box is drawn where frames have positions, as one step.
     pub(crate) fn add_drawn(&mut self, kind: ToolKind, shape: Shape) -> Result<(), String> {
-        // Named after its label, or the tool: "Car 3" follows the highest car number in use.
         let class = self.picked_for(kind).cloned();
+        self.add_object(kind, shape, class, None)?;
+        self.drawing.draft.clear();
+        self.drawing.vertices.clear();
+        Ok(())
+    }
+
+    /// A drawing from coordinates, as an agent gives it: the shape, and a
+    /// name and a label (by id or name) when given. The tool in hand and what
+    /// it has placed are left as they are. The new object's id comes back.
+    pub(crate) fn draw_add(&mut self, args: &Value) -> Result<String, String> {
+        let shape = args.get("shape").filter(|s| s.is_object()).ok_or("This needs \"shape\": an object with its \"kind\" and its points, or a box's \"center\" and \"size\".")?;
+        let kind = match shape.get("kind").and_then(Value::as_str) {
+            Some("polyline") => ToolKind::Polyline,
+            Some("polygon") => ToolKind::Polygon,
+            Some("arc") => ToolKind::Arc,
+            Some("spline") => ToolKind::Spline,
+            Some("cuboid") => ToolKind::Cuboid,
+            _ => return Err("A shape's \"kind\" is polyline, polygon, arc, spline or cuboid.".into()),
+        };
+        let made = if kind == ToolKind::Cuboid {
+            let center = crate::tool::world_point(shape.get("center"), "center")?;
+            let size = crate::tool::world_point(shape.get("size"), "size").ok().filter(|s| s.iter().all(|v| *v > 0.0)).ok_or("A box needs some size in every direction: \"size\" is its length, width and height, each above zero.")?;
+            let yaw = match shape.get("yaw") {
+                None | Some(Value::Null) => 0.0,
+                Some(v) => v.as_f64().filter(|d| d.is_finite()).ok_or("A box's \"yaw\" is its heading in degrees.")?.to_radians(),
+            };
+            Shape::Cuboid { center, size, yaw }
+        } else {
+            let placed: Vec<DVec3> = crate::tool::world_points(shape.get("points"), "points", MOST_SHAPE_POINTS)?.into_iter().map(DVec3::from).collect();
+            tools::finish(kind, &placed, self.drawing.settings.curve_tolerance, &|_| None)?
+        };
+        let class = match args.get("label").and_then(Value::as_str).map(str::trim).filter(|l| !l.is_empty()) {
+            None => None,
+            Some(wanted) => {
+                let c = self.labels.taxonomy.classes.iter().find(|c| c.id == wanted).or_else(|| self.labels.taxonomy.classes.iter().find(|c| c.name.eq_ignore_ascii_case(wanted))).ok_or_else(|| format!("There is no label \"{wanted}\": the labels topic lists them."))?;
+                let fits = crate::annotate::session::geometry_of_tool(kind) == Some(c.geometry);
+                if !fits {
+                    let what = |g: crate::annotate::Geometry| match g {
+                        crate::annotate::Geometry::Line => "line",
+                        crate::annotate::Geometry::Polygon => "polygon",
+                        crate::annotate::Geometry::Box => "box",
+                        crate::annotate::Geometry::Points => "points",
+                    };
+                    let drawn = crate::annotate::session::geometry_of_tool(kind).map_or("shape", what);
+                    return Err(format!("{} is a {} label; a {drawn} cannot take it.", c.name, what(c.geometry)));
+                }
+                Some(c.clone())
+            }
+        };
+        let name = args.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(80).collect::<String>());
+        self.add_object(kind, made, class, name).map(|id| id.0)
+    }
+
+    /// Add an object as one step and select it.
+    fn add_object(&mut self, kind: ToolKind, shape: Shape, class: Option<crate::annotate::LabelClass>, name: Option<String>) -> Result<ObjectId, String> {
+        // Named after its label, or the tool: "Car 3" follows the highest car number in use.
         let title = class.as_ref().map_or_else(|| kind.title().to_string(), |c| c.name.clone());
         let nth = self.drawing.objects.iter().filter_map(|o| o.name.strip_prefix(title.as_str())?.strip_prefix(' ')?.parse::<usize>().ok()).max().unwrap_or(0) + 1;
         let frame = self.recording.as_ref().filter(|r| !r.has_poses()).map(|r| r.current);
         let id = self.drawing.ids.next();
-        let mut object = Object::new(id.clone(), format!("{title} {nth}"), shape, frame);
+        let mut object = Object::new(id.clone(), name.unwrap_or_else(|| format!("{title} {nth}")), shape, frame);
         if let Some(c) = &class {
             object.label = Some(c.id.clone());
             crate::annotate::fill_defaults(&mut object.attrs, &c.attrs);
@@ -620,12 +678,9 @@ impl Session {
             _ => "Draw line",
         };
         self.step(step, vec![(id.clone(), Some(object))])?;
-        let d = &mut self.drawing;
-        d.draft.clear();
-        d.selected = [id].into();
-        d.vertices.clear();
+        self.drawing.selected = [id.clone()].into();
         self.touch("draw");
-        Ok(())
+        Ok(id)
     }
 
     /// Escape, Enter and Backspace with a drawing tool in hand. True when used.
