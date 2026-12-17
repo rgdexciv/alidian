@@ -780,8 +780,12 @@ impl Session {
         self.touch_all(&["analysis", "scene"]);
     }
 
-    /// Changes when the surface to draw changes (what is shown, or the colour ramp).
+    /// Changes when the surface to draw changes (what is shown, or the colour
+    /// ramp, or whether any cloud is open: see `surface_draw`).
     pub fn surface_key(&self) -> u64 {
+        if self.scenes().next().is_none() {
+            return 0;
+        }
         // The colours come from the ramp alone: other Look changes keep the mesh.
         let ramp = self.paint().ramp;
         let hash = ramp.iter().flatten().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193));
@@ -794,7 +798,12 @@ impl Session {
     }
 
     /// The surface to draw, and where its base is in session coordinates.
+    /// None while no cloud is open: the page hides the Results panel then, so
+    /// a surface left over the empty view could not be hidden.
     pub fn surface_draw(&self) -> Option<(super::surface::Mesh, [f32; 3])> {
+        if self.scenes().next().is_none() {
+            return None;
+        }
         let (id, k) = self.analyses.shown?;
         let (height, colour) = self.surface_of(id, k).ok()?;
         let mesh = super::surface::mesh_over(height, colour, &self.paint().ramp, 512);

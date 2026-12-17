@@ -214,19 +214,9 @@ impl Engine {
 
         // Build what goes over the points first, so the views can borrow it.
         let grids: Vec<Option<Overlay>> = session.viewports().iter().map(|port| (has_cloud && session.grid_on()).then(|| gizmo::grid(&port.camera, ground))).collect();
-        // Nothing to find one's way around until a cloud is open.
-        let overs: Vec<Overlay> = (0..session.viewports().len())
-            .map(|index| {
-                let mut over = session.measure_overlay(index);
-                let clips = session.clip_overlay(index);
-                over.lines.extend(clips.lines);
-                over.tris.extend(clips.tris);
-                let drawn = session.draw_overlay(index);
-                over.lines.extend(drawn.lines);
-                over.tris.extend(drawn.tris);
-                over
-            })
-            .collect();
+        // Nothing to find one's way around until a cloud is open, and nothing
+        // of the project drawn over the empty view (see `view_overlay`).
+        let overs: Vec<Overlay> = (0..session.viewports().len()).map(|index| session.view_overlay(index)).collect();
         let cube = session.cube_rect().filter(|_| has_cloud).map(|rect| (rect, gizmo::cube_camera(&session.camera), gizmo::view_cube(&session.camera, session.cube_hover())));
 
         let views: Vec<ViewDraw<'_>> = session

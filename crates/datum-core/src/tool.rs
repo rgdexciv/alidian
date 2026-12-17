@@ -132,10 +132,30 @@ impl Session {
         pen.finish()
     }
 
+    /// Everything drawn over the points in one view: the measurements, the
+    /// clips' outlines and the drawings. Nothing while no cloud is open: the
+    /// page hides the panels and the toolbar then, so what is drawn could be
+    /// neither picked nor deleted. The project keeps it for the next cloud.
+    pub fn view_overlay(&self, view: usize) -> Overlay {
+        if self.scenes().next().is_none() {
+            return Overlay::default();
+        }
+        let mut over = self.measure_overlay(view);
+        for more in [self.clip_overlay(view), self.draw_overlay(view)] {
+            over.lines.extend(more.lines);
+            over.tris.extend(more.tris);
+        }
+        over
+    }
+
     /// The value written beside each measurement, placed in every view:
-    /// first all of the main view's labels, then each side view's.
+    /// first all of the main view's labels, then each side view's. None while
+    /// no cloud is open, as with what `view_overlay` draws.
     pub fn labels(&self) -> Vec<Label> {
         let mut out = Vec::new();
+        if self.scenes().next().is_none() {
+            return out;
+        }
         for port in self.viewports() {
             let rect = port.rect;
             for m in &self.measures {

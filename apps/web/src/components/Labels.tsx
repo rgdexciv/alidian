@@ -12,12 +12,15 @@ export function Labels() {
   const engine = useStore((state) => state.engine);
   const measure = useTopic("measure");
   const split = useTopic("view")?.split;
+  // No label is written while no cloud is open, so opening or closing one
+  // changes them too.
+  const scenes = useTopic("scene")?.scenes.length ?? 0;
   const [texts, setTexts] = useState<string[]>([]);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setTexts(engine ? engine.label_texts() : []);
-  }, [engine, measure, split]);
+  }, [engine, measure, split, scenes]);
 
   useEffect(() => {
     if (!engine) return;
