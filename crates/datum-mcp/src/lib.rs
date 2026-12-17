@@ -5,6 +5,7 @@
 
 pub mod checkpoint;
 pub mod config;
+pub mod http;
 pub mod hub;
 pub mod mcp;
 pub mod paths;
