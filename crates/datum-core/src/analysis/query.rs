@@ -380,12 +380,7 @@ fn section(line: &[[f64; 2]], width: f64, step: f64, cloud: &dyn Cloud, progress
     if length <= 0.0 {
         return Err("The section's line has no length.".into());
     }
-    let (mut step, mut note) = (step, String::new());
-    if (length / step).floor() as usize + 1 > MOST_ROWS {
-        step = length / (MOST_ROWS - 1) as f64;
-        note = format!("The step was widened to {step:.3} m so the section has at most {MOST_ROWS} rows.");
-    }
-    let rows = (length / step).floor() as usize + 1;
+    let (rows, step, note) = section_rows(length, step);
     let half_w = width / 2.0;
     let lo = [0, 1].map(|k| line.iter().map(|p| p[k]).fold(f64::MAX, f64::min) - half_w);
     let hi = [0, 1].map(|k| line.iter().map(|p| p[k]).fold(f64::MIN, f64::max) + half_w);
@@ -417,4 +412,33 @@ fn section(line: &[[f64; 2]], width: f64, step: f64, cloud: &dyn Cloud, progress
     });
     let rows: Vec<Value> = (0..rows).map(|r| json!({ "along": r as f64 * step, "count": all[r].n, "lowest": all[r].low(), "highest": all[r].high(), "ground": ground[r].mean() })).collect();
     Ok(json!({ "length": length, "step": step, "width": width, "rows": rows, "note": note }))
+}
+
+/// How many rows a section `length` long has at `step`: the step is widened,
+/// and that said, so there are at most `MOST_ROWS`.
+fn section_rows(length: f64, step: f64) -> (usize, f64, String) {
+    // Counted as a float: a count of steps can be past what usize holds
+    // (2^32 on wasm32), and must not wrap to a small number.
+    let (mut step, mut note) = (step, String::new());
+    if (length / step).floor() + 1.0 > MOST_ROWS as f64 {
+        step = length / (MOST_ROWS - 1) as f64;
+        note = format!("The step was widened to {step:.3} m so the section has at most {MOST_ROWS} rows.");
+    }
+    let rows = ((length / step).floor() + 1.0).min(MOST_ROWS as f64) as usize;
+    (rows, step, note)
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    #[test]
+    fn a_section_far_longer_than_its_step_never_overflows_its_row_count() {
+        // More steps than a count holds (2^32 on wasm32; here, past 2^64).
+        let (rows, step, note) = section_rows(1e20, 1.0);
+        assert!(rows <= MOST_ROWS && rows >= MOST_ROWS - 1, "{rows}");
+        assert!(step > 1.0 && note.contains("widened"), "{step} {note}");
+        let (rows, step, note) = section_rows(100.0, 1.0);
+        assert_eq!((rows, step, note.as_str()), (101, 1.0, ""));
+    }
 }

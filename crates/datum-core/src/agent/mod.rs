@@ -443,6 +443,9 @@ impl Session {
             "recipe.save" if kept(args.get("recipe").and_then(|r| r.get("name")).and_then(Value::as_str)) => Effect::Destroy,
             "recipe.record_stop" if kept(args.get("name").and_then(Value::as_str)) => Effect::Destroy,
             "scene.close" if args.get("id").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).is_some_and(|n| self.agents.opened.contains(&n)) => Effect::Edit,
+            // Throwing away the user's recording, or ending their recipe run, is Full control's; an agent's own, Work's.
+            "recipe.record_cancel" if self.agents.recording.as_ref().is_some_and(|r| !r.by_agent) => Effect::Destroy,
+            "recipe.cancel" if self.agents.recipe_run.as_ref().is_some_and(|r| r.level.is_none()) => Effect::Destroy,
             _ => command_docs::effect(id),
         }
     }

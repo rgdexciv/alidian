@@ -390,9 +390,6 @@ pub fn known(id: &str, name: &str) -> bool {
 pub fn effect(id: &str) -> Effect {
     const DESTROYS: &[&str] = &["scene.close", "job.dismiss", "frame.close", "who.set", "keys.bind", "keys.unbind", "keys.capture", "keys.profile_save", "keys.profile_use"];
     const VIEWS: &[&str] = &[
-        "recipe.cancel",
-        "recipe.record",
-        "recipe.record_cancel",
         "tool.select",
         "measure.distance",
         "measure.path",
@@ -420,8 +417,6 @@ pub fn effect(id: &str) -> Effect {
         "draw.tolerance",
         "label.pick",
         "label.edit",
-        "units.set",
-        "import.large_above",
         "validation.go",
         "review.go",
         "review.draft",
@@ -438,10 +433,15 @@ pub fn effect(id: &str) -> Effect {
         "keys.capture_stop",
         "survey.breakline",
     ];
+    // Settings the user keeps (units, how files are read, the point budget,
+    // a saved layout) and starting a recording change more than the view.
+    const SETUP: &[&str] = &["units.set", "import.large_above", "view.budget", "layout.save", "recipe.record"];
     let ends = |tails: &[&str]| tails.iter().any(|tail| id.ends_with(tail));
     let starts = |heads: &[&str]| heads.iter().any(|head| id.starts_with(head));
     if ends(&[".delete", ".clear", ".remove", ".reset", "_delete", ".reject_all"]) || DESTROYS.contains(&id) || id == "agents.level" || id == "agents.allow" {
         Effect::Destroy
+    } else if SETUP.contains(&id) {
+        Effect::Edit
     } else if VIEWS.contains(&id) || starts(&["query.", "view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume") {
         Effect::View
     } else {

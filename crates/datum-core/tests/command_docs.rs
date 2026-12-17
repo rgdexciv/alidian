@@ -180,13 +180,17 @@ fn effects_are_sane() {
         let destroys = [".delete", ".clear", ".remove", ".reset", "_delete", ".reject_all"].iter().any(|end| id.ends_with(end));
         if destroys || ["scene.close", "job.dismiss", "frame.close", "settings.reset", "who.set", "keys.bind", "keys.unbind", "keys.capture", "keys.profile_save", "keys.profile_use"].contains(&id) {
             assert_eq!(e, Effect::Destroy, "{id}");
-        } else if ["view.", "nav.", "palette.", "look.", "color."].iter().any(|start| id.starts_with(start)) || id.starts_with("layout.") {
+        } else if (["view.", "nav.", "palette.", "look.", "color."].iter().any(|start| id.starts_with(start)) || id.starts_with("layout.")) && !["view.budget", "layout.save"].contains(&id) {
             assert_eq!(e, Effect::View, "{id}");
         }
     }
     // Picking a tool up changes nothing; what it then makes does.
-    for id in ["measure.distance", "draw.polygon", "seg.brush", "tool.select", "draw.select", "survey.block", "analysis.show", "frame.next", "units.set"] {
+    for id in ["measure.distance", "draw.polygon", "seg.brush", "tool.select", "draw.select", "survey.block", "analysis.show", "frame.next"] {
         assert_eq!(effect(id), Effect::View, "{id}");
+    }
+    // Settings the user keeps, and starting a recording, change more than the view.
+    for id in ["units.set", "import.large_above", "view.budget", "layout.save", "recipe.record", "recipe.record_cancel", "recipe.cancel"] {
+        assert_eq!(effect(id), Effect::Edit, "{id}");
     }
     for id in ["measure.finish", "draw.finish", "analysis.dtm", "analysis.run", "analysis.apply", "label.class_add", "task.act", "draw.rename", "ramp.save", "clip.box", "georef.add", "attr.set"] {
         assert_eq!(effect(id), Effect::Edit, "{id}");

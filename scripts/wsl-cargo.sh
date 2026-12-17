@@ -5,4 +5,7 @@ source ~/.cargo/env
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=$HOME/.cache/datum-target
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
+# Line tables only in debug builds: each test file is its own binary, and
+# full debug info in every one filled the small disk; backtraces keep lines.
+export CARGO_PROFILE_DEV_DEBUG=${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}
 exec cargo "$@"

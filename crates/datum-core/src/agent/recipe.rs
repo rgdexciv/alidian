@@ -15,6 +15,11 @@ use serde_json::{json, Map, Value};
 pub const MOST_STEPS: usize = 200;
 /// Recipes kept, besides the built-in ones.
 pub const MOST_KEPT: usize = 64;
+/// A recipe is at most this large as JSON, and the recipes kept together at
+/// most `MOST_KEPT_BYTES`: they live in the settings the browser keeps,
+/// which one huge recipe could stop from being saved.
+pub const MOST_RECIPE_BYTES: usize = 64 << 10;
+pub const MOST_KEPT_BYTES: usize = 1 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
@@ -129,6 +134,10 @@ pub fn validate(recipe: &Recipe) -> Result<(), String> {
     if recipe.about.chars().count() > 300 || recipe.note.chars().count() > 300 {
         return Err("A recipe's description and note are 300 characters at most.".into());
     }
+    let size = serde_json::to_string(recipe).map_or(usize::MAX, |t| t.len());
+    if size > MOST_RECIPE_BYTES {
+        return Err(format!("A recipe is at most 64 KB as JSON; this one is {} KB.", size.div_ceil(1024)));
+    }
     for (i, s) in recipe.steps.iter().enumerate() {
         let n = i + 1;
         if crate::command::find(&s.run).is_none() {
@@ -167,6 +176,8 @@ pub(crate) struct Running {
 pub(crate) struct Recording {
     pub(crate) steps: Vec<Step>,
     pub(crate) note: String,
+    /// An agent started it (an agent at Work may throw it away).
+    pub(crate) by_agent: bool,
 }
 
 impl Session {
@@ -183,6 +194,10 @@ impl Session {
             return Err(format!("\"{name}\" is built in: choose another name."));
         }
         let kept = &mut self.agents.settings.recipes;
+        let others: usize = kept.iter().filter(|r| !r.name.eq_ignore_ascii_case(&name)).map(|r| serde_json::to_string(r).map_or(0, |t| t.len())).sum();
+        if others + serde_json::to_string(&recipe).map_or(0, |t| t.len()) > MOST_KEPT_BYTES {
+            return Err("The recipes kept hold at most 1 MB together: delete one first.".into());
+        }
         match kept.iter().position(|r| r.name.eq_ignore_ascii_case(&name)) {
             Some(at) => kept[at] = Recipe { name, ..recipe },
             None if kept.len() >= MOST_KEPT => return Err(format!("At most {MOST_KEPT} recipes are kept: delete one first.")),
@@ -405,7 +420,7 @@ impl Session {
             "recipe.record" => match self.agents.recording.is_some() {
                 true => Err("A recipe is already being recorded.".into()),
                 false => {
-                    self.agents.recording = Some(Recording::default());
+                    self.agents.recording = Some(Recording { by_agent: self.agents.current.is_some(), ..Recording::default() });
                     self.say("Recording a recipe: what you change is kept as its steps until you stop recording.");
                     Ok(())
                 }

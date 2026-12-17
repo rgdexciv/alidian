@@ -20,9 +20,10 @@ pub const ANSWER_KEPT: usize = 300;
 pub(crate) const SELF_LOGGED: [&str; 5] = ["measure.add", "measure.finish", "draw.add", "draw.finish", "seg.paint"];
 
 /// Whether a command that ran is written in the log: it changed the project,
-/// not only the view or the user's own setup (keys, agents, ramps, name).
+/// not only the view or the user's own setup (keys, agents, ramps, name,
+/// units, how files are read, the point budget, saved layouts).
 pub(crate) fn logged(id: &str) -> bool {
-    let setup = ["keys.", "agents.", "ramp."].iter().any(|head| id.starts_with(head)) || (id.starts_with("recipe.") && id != "recipe.run") || matches!(id, "who.set" | "settings.reset");
+    let setup = ["keys.", "agents.", "ramp."].iter().any(|head| id.starts_with(head)) || (id.starts_with("recipe.") && id != "recipe.run") || matches!(id, "who.set" | "settings.reset" | "units.set" | "import.large_above" | "view.budget" | "layout.save");
     !setup && !SELF_LOGGED.contains(&id) && crate::command_docs::effect(id) != crate::command_docs::Effect::View
 }
 
