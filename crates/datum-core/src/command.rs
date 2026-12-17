@@ -101,6 +101,7 @@ static COMMANDS: &[Spec] = &[
     spec("seg.brush", "Paint points with a brush", "Paint", &["K"], true),
     spec("seg.lasso", "Paint the points inside a loop", "Paint", &["Shift+K"], true),
     spec("seg.box", "Paint the points inside a rectangle", "Paint", &["Alt+K"], true),
+    spec("seg.paint", "Paint every point inside a place", "Paint", &[], false),
     spec("seg.radius", "Set the brush size", "Paint", &[], false),
     spec("seg.ground", "Choose which points painting takes", "Paint", &[], false),
     spec("draw.delete", "Delete the selection", "Draw", &["Delete"], true),
@@ -565,6 +566,10 @@ impl Session {
                 let points = crate::tool::world_points(args.get("points"), "points", crate::tool::MOST_MEASURE_POINTS)?;
                 let id = self.measure_add(kind, points, args.get("name").and_then(Value::as_str))?;
                 return Ok(serde_json::json!({ "id": id }));
+            }
+            "seg.paint" => {
+                let n = self.seg_paint(args)?;
+                return Ok(serde_json::json!({ "job": n }));
             }
             "query.ask" => {
                 let n = self.query_ask(args)?;

@@ -17,6 +17,47 @@ pub const MOST_CORNERS: usize = 2_000;
 pub const MOST_LINE: usize = 1_000;
 /// Answers kept for agents to collect.
 pub const KEPT_ANSWERS: usize = 32;
+/// Points painted by one command at most.
+pub const MOST_PAINTED: usize = 5_000_000;
+
+/// The places in their source (file order) of every point inside a region
+/// question's place, of the classes given when any, sorted; refused when more
+/// than `most` are inside.
+pub fn inside(ask: &Ask, classes: Option<&[u8]>, most: usize, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Result<Vec<u32>, String> {
+    let Ask::Region { min, max, polygon, z } = ask else {
+        return Err("Painting takes a place: a box or an outline.".into());
+    };
+    let area = Area::of(min, max, polygon, z)?;
+    let (lo, hi) = area.reach();
+    let (mut found, mut count) = (Vec::new(), 0usize);
+    each_point(cloud, lo, hi, progress, |c, i| {
+        let (Some(p), Some(at)) = (c.world.get(i), c.index.get(i)) else { return };
+        if area.has(*p) && classes.is_none_or(|list| list.contains(&class_of(c, i))) {
+            count += 1;
+            if count <= most {
+                found.push(*at);
+            }
+        }
+    });
+    if count > most {
+        return Err(format!("{count} points are inside; at most {most} are painted at a time: paint a smaller place."));
+    }
+    found.sort_unstable();
+    found.dedup();
+    Ok(found)
+}
+
+/// Sorted places as runs of [first, how many].
+pub fn runs(sorted: &[u32]) -> Vec<[u32; 2]> {
+    let mut out: Vec<[u32; 2]> = Vec::new();
+    for &i in sorted {
+        match out.last_mut() {
+            Some(run) if run[0].checked_add(run[1]) == Some(i) => run[1] += 1,
+            _ => out.push([i, 1]),
+        }
+    }
+    out
+}
 
 /// Refuse a question that cannot be answered before it goes to the worker.
 pub fn check(ask: &Ask) -> Result<(), String> {

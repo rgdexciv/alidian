@@ -375,6 +375,12 @@ pub enum Job {
     },
     /// A question asked of the cloud: answered with numbers, kept by no result.
     Query { ask: query::Ask },
+    /// The points inside a place, to paint: their places in the source.
+    Inside {
+        ask: query::Ask,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        classes: Option<Vec<u8>>,
+    },
 }
 
 fn ten() -> f64 {
@@ -448,6 +454,7 @@ impl Job {
             Job::Compare { .. } => "Comparison",
             Job::ChangeDetect { .. } => "Change detection",
             Job::Query { .. } => "Query",
+            Job::Inside { .. } => "Painting",
         }
     }
 
@@ -586,6 +593,9 @@ pub struct Outcome {
     /// A query's answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<serde_json::Value>,
+    /// The points inside a place, as runs of [first, how many] in source order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inside: Vec<[u32; 2]>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -652,6 +662,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Progress { zones, tolerance, surface, label } => track::progress(cloud, zones, *tolerance, surface.as_ref(), label, progress),
         Job::Occupancy { voxel } => track::occupancy(cloud, *voxel, progress).map(|o| Outcome { message: format!("{} voxels filled.", o.filled.len()), occupancy: Some(o), ..Outcome::default() }),
         Job::Compare { name, other_name, found, other, own } => track::compare(cloud, name, other_name, found, other.as_ref(), *own, progress),
+        Job::Inside { ask, classes } => query::inside(ask, classes.as_deref(), query::MOST_PAINTED, cloud, progress).map(|found| Outcome { message: format!("{} points inside.", found.len()), inside: query::runs(&found), ..Outcome::default() }),
         Job::Query { ask } => query::answer(ask, cloud, progress).map(|answer| Outcome { message: "Answered.".into(), answer: Some(answer), ..Outcome::default() }),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } | Job::ChangeDetect { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }

@@ -17,7 +17,7 @@ pub const ARGS_KEPT: usize = 400;
 /// Characters of an answer kept.
 pub const ANSWER_KEPT: usize = 300;
 /// Commands that log themselves, as what they made.
-pub(crate) const SELF_LOGGED: [&str; 4] = ["measure.add", "measure.finish", "draw.add", "draw.finish"];
+pub(crate) const SELF_LOGGED: [&str; 5] = ["measure.add", "measure.finish", "draw.add", "draw.finish", "seg.paint"];
 
 /// Whether a command that ran is written in the log: it changed the project,
 /// not only the view or the user's own setup (keys, agents, ramps, name).

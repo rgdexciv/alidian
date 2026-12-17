@@ -196,6 +196,8 @@ pub(crate) enum Follow {
     ChangeB { a: u32, b: u32, tolerance: f64, stamps: [u64; 2], earlier: Box<super::track::Occupancy> },
     /// A query: its answer is kept for the agent that asked.
     Query,
+    /// Painting what is inside a place: the label (none clears) and the command's arguments.
+    Paint { label: Option<String>, args: Value },
     /// Step three: the earlier scan against the later's (its removals).
     ChangeC { a: u32, b: u32, tolerance: f64, stamps: [u64; 2], earlier: Box<super::track::Occupancy>, later: Box<super::track::Occupancy>, added: Box<(Vec<super::inspect::FoundBox>, [u64; 4])> },
 }
@@ -321,6 +323,82 @@ impl Session {
         let n = self.analysis_queue(scene, Job::Query { ask })?;
         self.analyses.follow.insert(n, Follow::Query);
         Ok(n)
+    }
+
+    /// Paint every point of a cloud inside a place: refused before any work
+    /// when the label, the place or the classes are wrong; the job's number
+    /// comes back.
+    pub(crate) fn seg_paint(&mut self, args: &Value) -> Result<u32, String> {
+        let label = match args.get("label") {
+            None => return Err("This needs \"label\": a points label's id or name, or null to clear what is painted.".into()),
+            Some(Value::Null) => None,
+            Some(v) => {
+                let wanted = v.as_str().map(str::trim).unwrap_or("");
+                let classes = &self.labels.taxonomy.classes;
+                let c = classes.iter().find(|c| c.id == wanted).or_else(|| classes.iter().find(|c| c.name.eq_ignore_ascii_case(wanted))).ok_or_else(|| format!("There is no label \"{wanted}\": the labels topic lists them."))?;
+                if c.geometry != crate::annotate::Geometry::Points {
+                    return Err(format!("{} is not a points label; painting takes a points label, such as Ground or Building.", c.name));
+                }
+                Some(c.id.clone())
+            }
+        };
+        fn get<T: serde::de::DeserializeOwned>(args: &Value, k: &str) -> Result<Option<T>, String> {
+            match args.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|_| format!("\"{k}\" could not be read.")),
+            }
+        }
+        let ask = super::query::Ask::Region { min: get(args, "min")?, max: get(args, "max")?, polygon: get(args, "polygon")?, z: get(args, "z")? };
+        super::query::check(&ask)?;
+        let classes = match args.get("classes") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(v.as_array().ok_or("\"classes\" is a list of LAS class numbers.")?.iter().map(|c| c.as_u64().and_then(|c| u8::try_from(c).ok())).collect::<Option<Vec<u8>>>().ok_or("A class is a LAS class number from 0 to 255.")?),
+        };
+        let scene = self.analysis_scene(args)?;
+        let n = self.analysis_queue(scene, Job::Inside { ask, classes })?;
+        self.analyses.follow.insert(n, Follow::Paint { label, args: args.clone() });
+        let name = self.scene(scene).map(|s| s.name.clone()).unwrap_or_default();
+        self.say(&format!("Finding the points to paint in {name}."));
+        Ok(n)
+    }
+
+    /// The points inside came back: painted as one step, logged as the command.
+    fn paint_inside_done(&mut self, scene: u32, label: Option<String>, args: &Value, found: Option<Vec<[u32; 2]>>, failure: Option<&str>) {
+        let runs = match (failure, found) {
+            (Some(why), _) => return self.say(&format!("Painting failed: {why}")),
+            (None, found) => found.unwrap_or_default(),
+        };
+        let Some((scan, total)) = self.scan_key(scene) else {
+            return self.say("Painting failed: the cloud was closed.");
+        };
+        let indices: Vec<u32> = runs.iter().flat_map(|[first, n]| (0..*n).filter_map(move |k| first.checked_add(k))).filter(|i| (*i as usize) < total).collect();
+        let found = indices.len();
+        let class = label.as_deref().and_then(|id| self.labels.taxonomy.find(id)).map(|c| c.name.clone());
+        let code = match &label {
+            Some(id) => match self.drawing.objects.painted.code_of(id) {
+                Some(code) => code,
+                None => return self.say("Only 255 labels can be painted in one project."),
+            },
+            None => 0,
+        };
+        let step = class.as_ref().map_or_else(|| "Clear painted points".to_string(), |c| format!("Paint {c}"));
+        let changed = match self.step_points(&step, code, vec![(scan, total, indices)]) {
+            Ok(n) => n,
+            Err(why) => return self.say(&format!("Painting failed: {why}")),
+        };
+        let points = |n: usize| if n == 1 { "1 point".to_string() } else { format!("{n} points") };
+        let said = match (&class, changed) {
+            (_, 0) if found == 0 => "No points were inside.".to_string(),
+            (None, n) => format!("Cleared {}.", points(n)),
+            (Some(name), 0) => format!("Those points are already {name}."),
+            (Some(name), n) => format!("Painted {} {name}.", points(n)),
+        };
+        if changed > 0 && class.is_some() && self.color_mode() != crate::color::Mode::Label && self.mode_available(crate::color::Mode::Label) {
+            self.set_mode(crate::color::Mode::Label);
+        }
+        self.say(&said);
+        self.note_step("seg.paint", args, &said);
+        self.touch_all(&["draw", "labels"]);
     }
 
     /// Where a query stands: running (how far), answered, or failed.
@@ -512,6 +590,11 @@ impl Session {
                 kept.pop_front();
             }
             let _ = (scene, spec);
+            return Ok(());
+        }
+        if let Some(Follow::Paint { label, args }) = follow {
+            let _ = spec;
+            self.paint_inside_done(scene, label, &args, outcome.map(|o| o.inside), failure);
             return Ok(());
         }
         let cloud = self.scene(scene).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());

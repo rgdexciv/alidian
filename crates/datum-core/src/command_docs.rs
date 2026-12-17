@@ -135,6 +135,19 @@ static TABLE: &[Doc] = &[
     d("look.edl", &[r("strength", N, "Depth shading from 0 (off) to 3.")], r#"{"strength": 1}"#),
     d("look.adaptive", &[o("on", Bool, ON)], r#"{"on": true}"#),
     d("look.theme", &[r("name", T, "dark or light.")], r#"{"name": "dark"}"#),
+    d(
+        "seg.paint",
+        &[
+            o("label", Any, "A points label's id or name (Ground, Building, ...); null clears what is painted inside. Required."),
+            o("min", Kind::Point2, "One corner of a box in plan: [x, y]."),
+            o("max", Kind::Point2, "The opposite corner."),
+            o("polygon", List, "Or an outline: corners [[x, y], ...]."),
+            o("z", Kind::Point2, "Only points from this height to that: [low, high]."),
+            o("classes", List, "Only points of these LAS classes, such as [2] for ground."),
+            o("scene", W, SCENE),
+        ],
+        r#"{"min": [512009, 4649009], "max": [512013, 4649013], "label": "Building"}"#,
+    ),
     d("seg.radius", &[r("px", N, "The brush's radius in pixels.")], r#"{"px": 20}"#),
     d("seg.ground", &[r("mode", T, "Which points painting takes: any, only (ground only) or skip (not the ground).")], r#"{"mode": "any"}"#),
     d(
