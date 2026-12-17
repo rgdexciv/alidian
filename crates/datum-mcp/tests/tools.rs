@@ -48,10 +48,15 @@ struct Engine {
 
 /// A pretend tab: answers every call as the engine would.
 async fn pretend(port: u16, engine: Arc<Mutex<Engine>>) {
+    pretend_as(port, engine, "").await;
+}
+
+/// A pretend tab that names itself (a page load's own id) in its hello.
+async fn pretend_as(port: u16, engine: Arc<Mutex<Engine>>, tab: &'static str) {
     let mut req = format!("ws://127.0.0.1:{port}/page").into_client_request().unwrap();
     req.headers_mut().insert("origin", "http://localhost:5190".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
-    ws.send(Message::Text(json!({ "hello": { "version": "0.1.0", "protocol": PROTOCOL } }).to_string().into())).await.unwrap();
+    ws.send(Message::Text(json!({ "hello": { "version": "0.1.0", "protocol": PROTOCOL, "tab": tab } }).to_string().into())).await.unwrap();
     let mut receiving: Option<(u64, Vec<(String, u64)>, Vec<u8>)> = None;
     while let Some(Ok(m)) = ws.next().await {
         let call: Value = match m {
@@ -592,4 +597,56 @@ async fn a_save_that_fails_after_the_bytes_came_leaves_nothing_behind() {
     assert!(why.contains("dot"), "{why}");
     let left = std::fs::read_dir(s.config.home.join(".incoming")).map(|d| d.count()).unwrap_or(0);
     assert_eq!(left, 0, "the bytes the page sent are not left in the incoming folder");
+}
+
+async fn tab_is(link: &Link, tab: Option<&str>) {
+    for _ in 0..150 {
+        let now = link.page();
+        if now.as_ref().map(|p| p.tab.as_str()) == tab && now.as_ref().is_none_or(|p| p.protocol == PROTOCOL) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the tab never became {tab:?}");
+}
+
+#[tokio::test]
+async fn a_different_tab_taking_over_is_said_before_a_call_lands_on_it() {
+    let config = config("takeover", 48246);
+    let link = Link::start(config.clone(), "Claude Code".into()).await;
+    let tools = DatumTools::new(link.clone(), config.clone());
+    let first: Arc<Mutex<Engine>> = Arc::default();
+    let one = tokio::spawn(pretend_as(48246, first.clone(), "tab-one"));
+    tab_is(&link, Some("tab-one")).await;
+    call(&tools, "datum_read", json!({ "topic": "scene" })).await.unwrap();
+    // That tab closes; another opens Datum and connects.
+    one.abort();
+    tab_is(&link, None).await;
+    let second: Arc<Mutex<Engine>> = Arc::default();
+    tokio::spawn(pretend_as(48246, second.clone(), "tab-two"));
+    tab_is(&link, Some("tab-two")).await;
+    let why = call(&tools, "datum_read", json!({ "topic": "scene" })).await.unwrap_err();
+    assert!(why.contains("different Datum tab"), "{why}");
+    assert!(second.lock().unwrap().seen.is_empty(), "the call did not land on the other tab");
+    // Said once: the next call goes on.
+    call(&tools, "datum_read", json!({ "topic": "scene" })).await.unwrap();
+    link.stop();
+}
+
+#[tokio::test]
+async fn datum_status_says_a_different_tab_took_over() {
+    let config = config("takeover2", 48247);
+    let link = Link::start(config.clone(), "Claude Code".into()).await;
+    let tools = DatumTools::new(link.clone(), config.clone());
+    let one = tokio::spawn(pretend_as(48247, Arc::default(), "tab-one"));
+    tab_is(&link, Some("tab-one")).await;
+    call(&tools, "datum_status", json!({})).await.unwrap();
+    one.abort();
+    tab_is(&link, None).await;
+    tokio::spawn(pretend_as(48247, Arc::default(), "tab-two"));
+    tab_is(&link, Some("tab-two")).await;
+    let said = call(&tools, "datum_status", json!({})).await.unwrap();
+    assert!(said.contains("different Datum tab"), "{said}");
+    call(&tools, "datum_read", json!({ "topic": "scene" })).await.unwrap();
+    link.stop();
 }

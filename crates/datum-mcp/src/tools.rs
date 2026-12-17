@@ -100,11 +100,13 @@ pub struct DatumTools {
     store: Store,
     /// The project's revision last seen, and the one the newest checkpoint holds.
     revs: Mutex<(Option<u64>, Option<u64>)>,
+    /// The tab (its page load's id) the agent last worked with.
+    tab: Mutex<Option<String>>,
 }
 
 impl DatumTools {
     pub fn new(link: Link, config: Arc<Config>) -> DatumTools {
-        DatumTools { folders: Folders::new(&config), store: Store::new(config.home.join("checkpoints")), link, config, revs: Mutex::new((None, None)) }
+        DatumTools { folders: Folders::new(&config), store: Store::new(config.home.join("checkpoints")), link, config, revs: Mutex::new((None, None)), tab: Mutex::new(None) }
     }
 
     fn agent(ctx: &Ctx) -> String {
@@ -611,14 +613,37 @@ impl DatumTools {
         }
     }
 
+    /// Whether a different tab took over since the agent's last call; the
+    /// tab now connected becomes the one it works with.
+    fn tab_changed(&self) -> bool {
+        let now = self.link.page().map(|p| p.tab).filter(|t| !t.is_empty());
+        let Ok(mut seen) = self.tab.lock() else { return false };
+        let changed = matches!((&*seen, &now), (Some(a), Some(b)) if a != b);
+        if now.is_some() {
+            *seen = now;
+        }
+        changed
+    }
+
     async fn dispatch(&self, name: &str, args: Value, ctx: Ctx) -> Result<Vec<Content>, String> {
         // Too large is refused before anything is copied or sent.
         if serde_json::to_vec(&args).map_or(true, |v| v.len() > MOST_ARGS) {
             return Err(format!("The arguments are too large: at most {} MB.", MOST_ARGS >> 20));
         }
         Self::check_args(name, &args)?;
+        // Another tab took over: said first, so no call lands on a project
+        // the agent has not seen; datum_status says it and answers.
+        let took_over = self.tab_changed();
+        if took_over && name != "datum_status" {
+            return Err(crate::wire::TAB_CHANGED.into());
+        }
         let text = |s: String| Ok(vec![Content::Text(s)]);
         match name {
+            "datum_status" if took_over => {
+                let mut said = self.status(&ctx).await?;
+                said.insert(0, Content::Text("A different Datum tab is connected now: its project may not be the one you were working on.".into()));
+                Ok(said)
+            }
             "datum_status" => self.status(&ctx).await,
             "datum_commands" => text(pretty(&self.engine(&ctx, "commands", args).await?)),
             "datum_run" => {

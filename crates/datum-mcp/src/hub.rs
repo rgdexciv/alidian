@@ -222,6 +222,7 @@ impl Hub {
             if let Some(p) = lock(&self.page).as_mut() {
                 p.info.version = h.get("version").and_then(Value::as_str).unwrap_or("").chars().take(40).collect();
                 p.info.protocol = h.get("protocol").and_then(Value::as_u64).unwrap_or(0);
+                p.info.tab = h.get("tab").and_then(Value::as_str).unwrap_or("").chars().take(64).collect();
             }
             self.peers_page();
             return;

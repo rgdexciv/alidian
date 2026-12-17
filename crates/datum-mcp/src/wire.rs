@@ -5,7 +5,7 @@
 //! To the page: `{"id", "agent", "tool", "args"}` a call; `{"id", "cancel":
 //! true}`; `{"tick": 1}` while the tab is hidden; `{"agents": [names]}`;
 //! `{"busy": text}` to a second tab. From the page: `{"hello": {"version",
-//! "protocol"}}`; `{"hidden": bool}`; `{"id", "progress", "note"}`; `{"id",
+//! "protocol", "tab"}}`; `{"hidden": bool}`; `{"id", "progress", "note"}`; `{"id",
 //! "send": true}` (send the call's files now); `{"id", "got": seq}` a chunk
 //! taken; `{"id", "reply": {...}}` the engine's reply, after any bytes it
 //! sends back as binary frames.
@@ -104,7 +104,13 @@ pub struct PageInfo {
     pub version: String,
     pub protocol: u64,
     pub hidden: bool,
+    /// The page load's own id: another means another tab (or the tab
+    /// reloaded), whose project may not be the one an agent worked on.
+    #[serde(default)]
+    pub tab: String,
 }
+
+pub const TAB_CHANGED: &str = "A different Datum tab is connected now (the one you worked in closed, reloaded or let agents go): its project may not be the one you were working on. Call datum_status to see it, then go on; this call was not carried out.";
 
 pub const NO_PAGE: &str = "No Datum tab is connected: open Datum, and switch on Allow agents in its Agents panel.";
 pub const PAGE_LOST: &str = "The Datum tab closed, or switched agents off, while the call ran.";
