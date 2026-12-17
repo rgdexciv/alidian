@@ -151,8 +151,14 @@ impl Server {
                 }
                 let progress: Progress = {
                     let out = out.clone();
+                    // Progress only ever goes up (MCP requires it): a value not
+                    // above the last said is not sent.
+                    let last = std::sync::Mutex::new(f64::NEG_INFINITY);
                     Arc::new(move |value: f64, note: &str| {
-                        if let Some(token) = &token {
+                        let Some(token) = &token else { return };
+                        let mut last = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if value > *last {
+                            *last = value;
                             let _ = out.send(json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": { "progressToken": token, "progress": value, "total": 1.0, "message": note } }));
                         }
                     })

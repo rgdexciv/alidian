@@ -583,7 +583,126 @@ async fn sending_a_file_reports_progress() {
     let seen = seen.lock().unwrap().clone();
     assert!(seen.len() >= 3, "{seen:?}");
     assert!(seen.windows(2).all(|w| w[1].0 >= w[0].0), "never goes down: {seen:?}");
-    assert!(seen.last().unwrap().0 > 0.99, "{seen:?}");
+    assert!(seen.last().unwrap().0 > 0.49, "sending fills the first half: {seen:?}");
     assert!(seen[0].1.contains("big.las"), "{seen:?}");
+    link.stop();
+}
+
+#[tokio::test]
+async fn files_left_in_incoming_are_swept_when_the_hub_starts() {
+    let c = config("sweep", 48124);
+    let incoming = c.home.join(".incoming");
+    std::fs::create_dir_all(&incoming).unwrap();
+    let old = incoming.join("9999-1.part");
+    let fresh = incoming.join("9999-2.part");
+    std::fs::write(&old, b"left behind").unwrap();
+    std::fs::write(&fresh, b"in use").unwrap();
+    let day_ago = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+    std::fs::File::options().write(true).open(&old).unwrap().set_modified(day_ago).unwrap();
+    let link = Link::start(c, "A".into()).await;
+    assert!(link.is_hub());
+    assert!(!old.exists(), "a file left by a program that ended is swept");
+    assert!(fresh.exists(), "a file another program may still be using is kept");
+    link.stop();
+}
+
+#[tokio::test]
+async fn a_file_that_changed_size_since_it_was_listed_fails_the_call_and_never_sends_more() {
+    let c = config("grew", 48125);
+    let path = c.home.join("grew.las");
+    let listed = 2 * CHUNK;
+    std::fs::write(&path, vec![1u8; listed + 100]).unwrap();
+    let link = Link::start(c, "A".into()).await;
+    let mut page = Page::open(48125).await;
+    page_ready(&link).await;
+    let answer = tokio::spawn({
+        let link = link.clone();
+        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "grew.las", "size": listed }] }), files: vec![(path, listed as u64)] }, quiet(), Cancel::new()).await }
+    });
+    let got = page.next().await.unwrap();
+    let id = got["id"].clone();
+    page.send(json!({ "id": id, "send": true })).await;
+    let mut received = 0usize;
+    loop {
+        match page.raw().await {
+            Some(Message::Binary(b)) => {
+                let (_, seq, bytes) = unframe(&b).unwrap();
+                received += bytes.len();
+                page.send(json!({ "id": id, "got": seq })).await;
+            }
+            Some(Message::Text(t)) if t.as_str().contains("cancel") => break,
+            Some(_) => {}
+            None => break,
+        }
+    }
+    assert!(received <= listed, "never more bytes than the page was told: {received}");
+    let why = tokio::time::timeout(Duration::from_secs(5), answer).await.expect("the call ends").unwrap().unwrap_err();
+    assert!(why.contains("changed"), "{why}");
+    link.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tabs_connecting_at_the_same_instant_never_both_win() {
+    let link = Link::start(config("race", 48126), "A".into()).await;
+    for round in 0..12 {
+        let tries: Vec<_> = (0..8).map(|_| tokio::spawn(Page::connect(48126, Some("https://datum-lime.vercel.app")))).collect();
+        let mut pages = Vec::new();
+        for t in tries {
+            pages.push(t.await.unwrap().expect("a tab connects"));
+        }
+        let mut busy = 0;
+        for p in &mut pages {
+            if let Some(Message::Text(t)) = p.raw().await {
+                if t.as_str().contains("busy") {
+                    busy += 1;
+                }
+            }
+        }
+        assert_eq!(busy, 7, "round {round}: one tab is taken, every other is told it is busy");
+        drop(pages);
+        for _ in 0..100 {
+            if link.page().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(link.page().is_none());
+    }
+    link.stop();
+}
+
+#[tokio::test]
+async fn a_call_with_files_reports_sending_then_reading_and_never_goes_down() {
+    let c = config("phases", 48127);
+    let path = c.home.join("scan.las");
+    let size = 4 * CHUNK;
+    std::fs::write(&path, vec![3u8; size]).unwrap();
+    let link = Link::start(c, "A".into()).await;
+    let mut page = Page::open(48127).await;
+    page_ready(&link).await;
+    let seen: Arc<Mutex<Vec<(f64, String)>>> = Arc::default();
+    let answer = tokio::spawn({
+        let link = link.clone();
+        let seen = seen.clone();
+        let progress: Progress = Arc::new(move |v, note: &str| seen.lock().unwrap().push((v, note.to_string())));
+        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "scan.las", "size": size }] }), files: vec![(path, size as u64)] }, progress, Cancel::new()).await }
+    });
+    let got = page.next().await.unwrap();
+    let id = got["id"].clone();
+    page.send(json!({ "id": id, "send": true })).await;
+    let mut received = 0usize;
+    while received < size {
+        let Some(Message::Binary(b)) = page.raw().await else { panic!("chunks stopped at {received}") };
+        let (_, seq, bytes) = unframe(&b).unwrap();
+        received += bytes.len();
+        page.send(json!({ "id": id, "got": seq })).await;
+    }
+    page.send(json!({ "id": id, "progress": 0.5, "note": "Reading scan.las" })).await;
+    page.send(json!({ "id": id, "reply": { "ok": true } })).await;
+    answer.await.unwrap().unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen.windows(2).all(|w| w[1].0 >= w[0].0), "never goes down: {seen:?}");
+    assert!(seen.iter().filter(|(_, n)| n.starts_with("Sending")).all(|(v, _)| *v <= 0.5 + 1e-9), "sending is the first half: {seen:?}");
+    assert_eq!(seen.last().unwrap(), &(0.75, "Reading scan.las".to_string()), "the page's half is the second: {seen:?}");
     link.stop();
 }

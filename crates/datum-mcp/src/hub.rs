@@ -50,6 +50,8 @@ struct Pending {
     acked: watch::Sender<u32>,
     /// Bytes the page sends back: the file they go to, and how many so far.
     back: Option<(PathBuf, std::fs::File, u64)>,
+    /// The progress said last: what is said never goes below it.
+    said: f64,
 }
 
 struct PageConn {
@@ -115,7 +117,7 @@ impl Hub {
         let id = self.next_call.fetch_add(1, Ordering::SeqCst);
         let (acked, _) = watch::channel(0u32);
         let message = json!({ "id": id, "agent": call.agent, "tool": call.tool, "args": call.args });
-        lock(&self.calls).insert(id, Pending { target, last: Instant::now(), files: call.files, acked, back: None });
+        lock(&self.calls).insert(id, Pending { target, last: Instant::now(), files: call.files, acked, back: None, said: 0.0 });
         if p.tx.send(text(&message)).is_err() {
             drop(page);
             self.finish(id, Err(PAGE_LOST.into()));
@@ -189,11 +191,16 @@ impl Hub {
         }
     }
 
+    /// Say how far a call has come; a value below one already said is not said.
     fn progress(&self, id: u32, value: f64, note: &str) {
         let peer = {
             let mut calls = lock(&self.calls);
             let Some(p) = calls.get_mut(&id) else { return };
             p.last = Instant::now();
+            if value.is_nan() || value < p.said {
+                return;
+            }
+            p.said = value;
             match &p.target {
                 Target::Local { progress, .. } => {
                     let progress = progress.clone();
@@ -238,6 +245,9 @@ impl Hub {
                 p.acked.send_modify(|a| *a = (*a).max(seq.saturating_add(1)));
             }
         } else if let Some(value) = v.get("progress").and_then(Value::as_f64) {
+            // A call that sent files: sending was the first half, the page's work is the second.
+            let sent_files = lock(&self.calls).get(&id).is_some_and(|p| !p.files.is_empty());
+            let value = if sent_files { 0.5 + value.clamp(0.0, 1.0) / 2.0 } else { value };
             self.progress(id, value, v.get("note").and_then(Value::as_str).unwrap_or(""));
         }
     }
@@ -281,18 +291,30 @@ impl Hub {
         let total: u64 = files.iter().map(|(_, n)| *n).sum::<u64>().max(1);
         let mut sent = 0u64;
         let mut said = -1.0f64;
-        for (path, _) in files {
+        for (path, listed) in files {
             let shown = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let mut file = match tokio::fs::File::open(&path).await {
+            // The page was told each file's size: exactly that many bytes go,
+            // or the call fails (a file that changed would misalign the next).
+            let changed = |now: u64| format!("{} changed while it was being opened (it was {listed} bytes, now {now}): open it again once it is finished.", path.display());
+            let file = match tokio::fs::File::open(&path).await {
                 Ok(f) => f,
                 Err(e) => return self.cancel_call(id, &format!("{} could not be read: {e}.", path.display())),
             };
+            match file.metadata().await {
+                Ok(m) if m.len() == listed => {}
+                Ok(m) => return self.cancel_call(id, &changed(m.len())),
+                Err(e) => return self.cancel_call(id, &format!("{} could not be read: {e}.", path.display())),
+            }
+            let mut file = file.take(listed);
+            let mut read = 0u64;
             loop {
                 let n = match file.read(&mut buf).await {
-                    Ok(0) => break,
+                    Ok(0) if read == listed => break,
+                    Ok(0) => return self.cancel_call(id, &changed(read)),
                     Ok(n) => n,
                     Err(e) => return self.cancel_call(id, &format!("{} could not be read: {e}.", path.display())),
                 };
+                read += n as u64;
                 while seq >= acked.borrow().saturating_add(AHEAD) {
                     if acked.changed().await.is_err() {
                         return;
@@ -307,7 +329,12 @@ impl Hub {
                 let fraction = (sent as f64 / total as f64).min(1.0);
                 if fraction - said >= 0.01 || fraction >= 1.0 && said < 1.0 {
                     said = fraction;
-                    self.progress(id, fraction, &format!("Sending {shown}"));
+                    self.progress(id, fraction / 2.0, &format!("Sending {shown}"));
+                }
+            }
+            if let Ok(m) = tokio::fs::metadata(&path).await {
+                if m.len() != listed {
+                    return self.cancel_call(id, &changed(m.len()));
                 }
             }
         }
@@ -316,14 +343,21 @@ impl Hub {
     async fn page_conn(self: Arc<Self>, socket: WebSocket) {
         let (mut sink, mut stream) = socket.split();
         let conn = self.next_conn.fetch_add(1, Ordering::SeqCst);
-        let taken = lock(&self.page).is_some() || self.closing.load(Ordering::SeqCst);
-        if taken {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+        // Looked at and taken under one lock: two tabs at the same instant never both win.
+        let won = {
+            let mut page = lock(&self.page);
+            let free = page.is_none() && !self.closing.load(Ordering::SeqCst);
+            if free {
+                *page = Some(PageConn { conn, tx, info: PageInfo::default() });
+            }
+            free
+        };
+        if !won {
             let _ = sink.send(text(&json!({ "busy": BUSY }))).await;
             let _ = sink.close().await;
             return;
         }
-        let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
-        *lock(&self.page) = Some(PageConn { conn, tx, info: PageInfo::default() });
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
                 if sink.send(m).await.is_err() {
@@ -655,6 +689,21 @@ impl Peer {
 
 // --- the link: hub or peer, chosen and chosen again ----------------------------
 
+/// A file in `.incoming` older than this was left by a program that ended
+/// (killed, or a save that failed): the hub sweeps it when it starts.
+const LEFT_BEHIND: Duration = Duration::from_secs(3600);
+
+/// Remove the files of a folder last changed longer ago than `age`.
+fn sweep(dir: &std::path::Path, age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let old = entry.metadata().ok().filter(std::fs::Metadata::is_file).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|e| e > age);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Role {
     None,
@@ -710,6 +759,7 @@ impl Link {
         while !self.0.stop.is_cancelled() {
             match tokio::net::TcpListener::bind(("127.0.0.1", config.port)).await {
                 Ok(listener) => {
+                    sweep(&config.home.join(".incoming"), LEFT_BEHIND);
                     let hub = Hub::new(config.clone(), lock(&self.0.name).clone());
                     self.set_role(Role::Hub(hub.clone()));
                     hub.serve(listener, self.0.stop.clone()).await;

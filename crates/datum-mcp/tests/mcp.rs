@@ -46,6 +46,12 @@ impl Tools for Fake {
                 "echo" => Ok(vec![Content::Text(args["say"].as_str().unwrap_or("").to_string())]),
                 "fail" => Err("It went wrong.".into()),
                 "picture" => Ok(vec![Content::Text("A picture.".into()), Content::Image { png: b"\x89PNG".to_vec() }]),
+                "phases" => {
+                    (ctx.progress)(0.5, "Sending");
+                    (ctx.progress)(0.2, "Reading");
+                    (ctx.progress)(0.7, "Reading more");
+                    Ok(vec![Content::Text("done".into())])
+                }
                 "slow" => {
                     (ctx.progress)(0.25, "A quarter");
                     (ctx.progress)(0.5, "Half");
@@ -221,4 +227,19 @@ async fn stdio_reads_lines_and_writes_lines() {
     assert_eq!(next(&mut lines).await["error"]["code"], -32700);
     client_write.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n").await.unwrap();
     assert_eq!(next(&mut lines).await["id"], 3);
+}
+
+#[tokio::test]
+async fn progress_only_ever_goes_up() {
+    let (mut w, _) = Wire::new();
+    w.send(json!({ "jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": { "name": "phases", "arguments": {}, "_meta": { "progressToken": 7 } } })).await;
+    let mut said = Vec::new();
+    loop {
+        let v = w.next().await;
+        if v["id"] == 30 {
+            break;
+        }
+        said.push(v["params"]["progress"].as_f64().unwrap());
+    }
+    assert_eq!(said, vec![0.5, 0.7], "a value below the last is not sent");
 }
