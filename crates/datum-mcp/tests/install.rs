@@ -226,3 +226,33 @@ async fn doctor_says_each_thing_in_plain_words() {
     assert!(said.iter().any(|(ok, _)| !ok), "a missing tab is a problem");
     link.stop();
 }
+
+#[test]
+fn antigravity_already_set_up_is_left_alone() {
+    let home = scratch("agy-twice");
+    let ran = RefCell::new(Vec::<String>::new());
+    let env = Env {
+        home: home.clone(),
+        config_dir: home.join(".config"),
+        exe: PathBuf::from("/opt/datum/datum-mcp"),
+        has: Box::new(|name| name == "agy"),
+        run: Box::new(|program, args| {
+            ran.borrow_mut().push(format!("{program} {}", args.join(" ")));
+            if args.first().map(String::as_str) == Some("mcp") && args.get(1).map(String::as_str) == Some("list") {
+                Ok("NAME      TYPE   STATUS   COMMAND/URL\ndatum     stdio  enabled  /opt/datum/datum-mcp\nn8n       http   enabled  http://localhost:5678/mcp\n".into())
+            } else {
+                Ok(String::new())
+            }
+        }),
+    };
+    let done = install(&env, &[]);
+    let agy = done.iter().find(|o| o.agent == "Antigravity").unwrap();
+    assert!(!agy.changed, "{agy:?}");
+    assert_eq!(agy.said, "already set up.");
+    assert!(ran.borrow().iter().all(|r| !r.contains("mcp add")), "{:?}", ran.borrow());
+    // Registered with another program: it is pointed at this one.
+    let other = Env { exe: PathBuf::from("/elsewhere/datum-mcp"), ..env };
+    let done = install(&other, &[]);
+    assert!(done.iter().find(|o| o.agent == "Antigravity").unwrap().changed);
+    assert!(ran.borrow().iter().any(|r| r == "agy mcp add datum /elsewhere/datum-mcp"), "{:?}", ran.borrow());
+}

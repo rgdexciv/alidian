@@ -26,7 +26,7 @@ pub async fn doctor(config: &Arc<Config>) -> Vec<(bool, String)> {
     }
     if std::net::TcpListener::bind(("127.0.0.1", config.port)).is_ok() {
         out.push((true, format!("No datum-mcp is running yet on port {}: one starts when an agent uses Datum.", config.port)));
-        out.push((true, "Open Datum, switch on Allow agents in its Agents panel, then start your agent.".into()));
+        out.push((true, "Open Datum, press Let an AI agent work here (or switch on Allow agents in its Agents panel), then start your agent.".into()));
         return out;
     }
     let link = Link::start(config.clone(), "datum-mcp doctor".into()).await;

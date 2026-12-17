@@ -187,10 +187,17 @@ fn work(env: &Env, only: &[String], add: bool) -> Vec<Outcome> {
         out.push(if !(env.has)("agy") {
             outcome("Antigravity", false, "not found on this computer.")
         } else {
+            // `agy mcp list` is a table: NAME TYPE STATUS COMMAND/URL.
+            let listed = (env.run)("agy", &["mcp".into(), "list".into()]).unwrap_or_default();
+            let same = listed.lines().any(|l| l.split_whitespace().next() == Some("datum") && l.trim_end().ends_with(exe.as_str()));
             let args: Vec<String> = if add { vec!["mcp".into(), "add".into(), "datum".into(), exe.clone()] } else { vec!["mcp".into(), "remove".into(), "datum".into()] };
-            match (env.run)("agy", &args) {
-                Ok(_) => outcome("Antigravity", true, if add { "datum added (agy mcp add)." } else { "datum taken out." }),
-                Err(why) => outcome("Antigravity", false, why),
+            if add && same {
+                outcome("Antigravity", false, "already set up.")
+            } else {
+                match (env.run)("agy", &args) {
+                    Ok(_) => outcome("Antigravity", true, if add { "datum added (agy mcp add)." } else { "datum taken out." }),
+                    Err(why) => outcome("Antigravity", false, why),
+                }
             }
         });
     }

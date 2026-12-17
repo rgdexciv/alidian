@@ -45,7 +45,7 @@ async fn run(command: Command) -> i32 {
             for o in install(&Env::here(exe), &only) {
                 println!("{}: {}", o.agent, o.said);
             }
-            println!("Then open Datum and switch on Allow agents in its Agents panel.");
+            println!("Then open Datum and press Let an AI agent work here (or switch on Allow agents in its Agents panel).");
             0
         }
         Command::Uninstall(only, _) => {
