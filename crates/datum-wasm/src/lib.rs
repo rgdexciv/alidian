@@ -610,6 +610,31 @@ impl Engine {
     }
 
     /// Put a message on the status line, for what only the page did.
+    /// One call from an agent (JSON), carried by the page from datum-mcp; the
+    /// engine's reply (JSON). The engine decides everything; the page only
+    /// carries out what the reply plans (a picture, an export, an opening).
+    pub fn agent(&mut self, request: &str) -> String {
+        let request: serde_json::Value = serde_json::from_str(request).unwrap_or(serde_json::Value::Null);
+        self.session.agent(&request).to_string()
+    }
+
+    /// How a step the page carried out ended.
+    pub fn agent_done(&mut self, step: f64, ok: bool, message: &str) {
+        if step.is_finite() && step >= 0.0 {
+            self.session.agent_done(step as u64, ok, message);
+        }
+    }
+
+    /// The agents datum-mcp says are connected; none when its socket closes.
+    pub fn agent_connected(&mut self, names: Vec<String>) {
+        self.session.agent_connected(names);
+    }
+
+    /// Whether the tab is hidden.
+    pub fn agent_page(&mut self, hidden: bool) {
+        self.session.agent_page(hidden);
+    }
+
     pub fn say(&mut self, text: &str) {
         self.session.say(text);
     }

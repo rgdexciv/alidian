@@ -1,0 +1,345 @@
+// Carries agents' calls between datum-mcp (a program on this computer) and
+// the engine. It decides nothing: the engine says whether agents are
+// allowed, on which port, what each call may do and what it plans; this
+// file only connects, hands calls over, and does the few things only a page
+// can (take a picture, run an export in a worker, hand bytes to the importer).
+
+import type { Engine } from "./load";
+import type { Bridge } from "./bridge";
+
+/** The version of the wire to datum-mcp (crates/datum-mcp/src/wire.rs). */
+const PROTOCOL = 1;
+const CHUNK = 1 << 20;
+
+interface Plan {
+  page?: "look" | "picture" | "report" | "export" | "open";
+  step?: number;
+  [key: string]: unknown;
+}
+
+interface Reply {
+  ok: boolean;
+  value?: Plan;
+  error?: string;
+  rev?: number;
+}
+
+interface Receiving {
+  sizes: number[];
+  names: string[];
+  parts: Uint8Array[];
+  got: number;
+  done: () => void;
+}
+
+function stage(): HTMLCanvasElement | null {
+  return document.querySelector<HTMLCanvasElement>('[data-testid="stage"]');
+}
+
+/** The canvas drawn once at `scale` times its size, copied before the browser clears it. */
+function capture(engine: Engine, scale: number): HTMLCanvasElement | null {
+  const canvas = stage();
+  if (!canvas) return null;
+  const dpr = window.devicePixelRatio || 1;
+  engine.resize(canvas.clientWidth, canvas.clientHeight, dpr * scale);
+  engine.frame(performance.now());
+  const copy = document.createElement("canvas");
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  copy.getContext("2d")?.drawImage(canvas, 0, 0);
+  if (scale !== 1) {
+    engine.resize(canvas.clientWidth, canvas.clientHeight, dpr);
+    engine.frame(performance.now());
+  }
+  return copy;
+}
+
+function png(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? blob.arrayBuffer().then((b) => resolve(new Uint8Array(b)), reject) : reject(new Error("The picture could not be made."))), "image/png"),
+  );
+}
+
+/** One view of the picture, at most `width` wide, with the engine's marks and edge coordinates painted on. */
+function look(engine: Engine, plan: Plan): HTMLCanvasElement | null {
+  const full = capture(engine, 1);
+  if (!full) return null;
+  const rect = (plan.rect as number[] | null) ?? [0, 0, full.width, full.height];
+  const [x, y, w, h] = rect.map((n) => Math.max(0, Math.round(n)));
+  const scale = Math.min(1, Number(plan.width ?? 1600) / Math.max(1, w));
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, Math.round(w * scale));
+  out.height = Math.max(1, Math.round(h * scale));
+  const g = out.getContext("2d");
+  if (!g) return out;
+  g.drawImage(full, x, y, w, h, 0, 0, out.width, out.height);
+  g.font = "bold 12px system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  for (const m of (plan.marks as Array<{ n: number; at: [number, number] }>) ?? []) {
+    const [cx, cy] = [m.at[0] * out.width, m.at[1] * out.height];
+    g.beginPath();
+    g.arc(cx, cy, 10, 0, Math.PI * 2);
+    g.fillStyle = "#ffd23f";
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = "#111111";
+    g.stroke();
+    g.fillStyle = "#111111";
+    g.fillText(String(m.n), cx, cy + 0.5);
+  }
+  g.font = "11px system-ui, sans-serif";
+  for (const t of (plan.ticks as Array<{ edge: string; at: number; text: string }>) ?? []) {
+    g.fillStyle = "#ffffff";
+    g.strokeStyle = "#000000";
+    g.lineWidth = 3;
+    if (t.edge === "bottom") {
+      const tx = t.at * out.width;
+      g.textBaseline = "bottom";
+      g.strokeText(t.text, tx, out.height - 2);
+      g.fillText(t.text, tx, out.height - 2);
+    } else {
+      const ty = t.at * out.height;
+      g.textAlign = "left";
+      g.textBaseline = "middle";
+      g.strokeText(t.text, 3, ty);
+      g.fillText(t.text, 3, ty);
+      g.textAlign = "center";
+    }
+  }
+  return out;
+}
+
+/**
+ * Connect to datum-mcp while the engine allows agents, and carry calls.
+ * `pulse` steps the engine once (draw, load parts, start analyses); it is
+ * run on datum-mcp's ticks while the tab is hidden. Returns a function that
+ * lets everything go.
+ */
+export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, version: string): () => void {
+  let socket: WebSocket | null = null;
+  let port = 0;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  const receiving = new Map<number, Receiving>();
+
+  const settings = (): { allow: boolean; port: number } => {
+    try {
+      const t = JSON.parse(engine.snapshot("agents"));
+      return { allow: Boolean(t.allow), port: Number(t.port) || 47130 };
+    } catch {
+      return { allow: false, port: 47130 };
+    }
+  };
+
+  const send = (v: unknown) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(v));
+  };
+
+  const sendBytes = async (id: number, bytes: Uint8Array) => {
+    for (let at = 0, seq = 0; at < bytes.length; at += CHUNK, seq++) {
+      const piece = bytes.subarray(at, Math.min(bytes.length, at + CHUNK));
+      const frame = new Uint8Array(8 + piece.length);
+      const view = new DataView(frame.buffer);
+      view.setUint32(0, id, true);
+      view.setUint32(4, seq, true);
+      frame.set(piece, 8);
+      socket?.send(frame);
+      // Let the socket drain before the next megabyte.
+      while (socket && socket.bufferedAmount > 8 * CHUNK) await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
+  const finish = (id: number, reply: Reply, step: number | undefined, ok: boolean, said: string) => {
+    send({ id, reply });
+    if (step !== undefined) engine.agent_done(step, ok, said);
+  };
+
+  const failed = (id: number, step: number | undefined, why: unknown) => {
+    const error = why instanceof Error ? why.message : String(why);
+    finish(id, { ok: false, error }, step, false, error);
+  };
+
+  /** Hand files that arrived to the importer, or the engine, as the plan says. */
+  const openArrived = async (id: number, reply: Reply, files: File[], names: string[]) => {
+    const plan = reply.value ?? {};
+    const step = plan.step;
+    const kind = String(plan.as ?? "cloud");
+    const statusMessage = () => {
+      try {
+        return String(JSON.parse(engine.snapshot("status")).message ?? "");
+      } catch {
+        return "";
+      }
+    };
+    let ok = true;
+    if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh));
+    else if (kind === "orthophoto") bridge.openMany(files, true);
+    else if (kind === "folder") bridge.openFolder(files, names);
+    else if (kind === "project") ok = engine.project_open(await files[0].text());
+    else if (kind === "labels") ok = engine.labels_open(await files[0].text());
+    else if (kind === "packages") engine.merge_packages(JSON.stringify(await Promise.all(files.map((f) => f.text()))));
+    else if (kind === "controls") engine.run("georef.paste", JSON.stringify({ text: await files[0].text() }));
+    if (ok) finish(id, reply, step, true, `Opened ${files.length} file${files.length === 1 ? "" : "s"} as ${kind}.`);
+    else failed(id, step, statusMessage() || `The ${kind} could not be opened.`);
+  };
+
+  const call = async (message: { id: number; agent: string; tool: string; args: unknown }) => {
+    const { id } = message;
+    let reply: Reply;
+    try {
+      reply = JSON.parse(engine.agent(JSON.stringify({ tool: message.tool, args: message.args, agent: message.agent })));
+    } catch (why) {
+      failed(id, undefined, why);
+      return;
+    }
+    const plan = reply.ok ? reply.value : undefined;
+    const step = plan?.step;
+    try {
+      switch (plan?.page) {
+        case "look": {
+          const picture = look(engine, plan);
+          if (!picture) throw new Error("The view could not be read.");
+          await sendBytes(id, await png(picture));
+          finish(id, reply, step, true, `Looked at view ${String(plan.view ?? 0)}.`);
+          return;
+        }
+        case "picture": {
+          const picture = capture(engine, Number(plan.scale ?? 1));
+          if (!picture) throw new Error("The view could not be read.");
+          await sendBytes(id, await png(picture));
+          finish(id, reply, step, true, `Saved ${String(plan.name)}.`);
+          return;
+        }
+        case "report": {
+          const now = new Date();
+          const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+          const picture = capture(engine, 1)?.toDataURL("image/png");
+          await sendBytes(id, new TextEncoder().encode(engine.report_html(day, picture)));
+          finish(id, reply, step, true, `Saved ${String(plan.name)}.`);
+          return;
+        }
+        case "export": {
+          const bytes = await bridge.exportBytes(Number(plan.scene), String(plan.name), String(plan.format));
+          await sendBytes(id, bytes);
+          finish(id, reply, step, true, `Exported ${String(plan.name)}.`);
+          return;
+        }
+        case "open": {
+          // Each file keeps the time it last changed, so a large cloud's kept
+          // index is used again when the same file is opened again.
+          const listed = ((message.args as { files?: Array<{ name: string; size: number; modified?: number }> })?.files ?? []).map((f) => ({
+            name: String(f.name),
+            size: Number(f.size) || 0,
+            modified: Number(f.modified) || Date.now(),
+          }));
+          const total = listed.reduce((sum, f) => sum + f.size, 0);
+          const arrived = () => {
+            const entry = receiving.get(id);
+            receiving.delete(id);
+            const all = new Blob((entry?.parts ?? []) as BlobPart[]);
+            let at = 0;
+            const files = listed.map((f) => {
+              const part = all.slice(at, at + f.size);
+              at += f.size;
+              return new File([part], f.name.split("/").pop() || f.name, { lastModified: f.modified });
+            });
+            void openArrived(id, reply, files, listed.map((f) => f.name)).catch((why) => failed(id, step, why));
+          };
+          receiving.set(id, { sizes: listed.map((f) => f.size), names: listed.map((f) => f.name), parts: [], got: 0, done: arrived });
+          send({ id, send: true });
+          if (total === 0) arrived();
+          return;
+        }
+        default:
+          send({ id, reply });
+      }
+    } catch (why) {
+      failed(id, step, why);
+    }
+  };
+
+  const onBytes = (data: ArrayBuffer) => {
+    if (data.byteLength < 8) return;
+    const view = new DataView(data);
+    const id = view.getUint32(0, true);
+    const seq = view.getUint32(4, true);
+    const entry = receiving.get(id);
+    if (!entry) return;
+    entry.parts.push(new Uint8Array(data, 8));
+    entry.got += data.byteLength - 8;
+    send({ id, got: seq });
+    if (entry.got >= entry.sizes.reduce((sum, n) => sum + n, 0)) entry.done();
+  };
+
+  const hidden = () => document.visibilityState === "hidden";
+  const onVisibility = () => {
+    engine.agent_page(hidden());
+    send({ hidden: hidden() });
+  };
+
+  const connect = () => {
+    retry = null;
+    const want = settings();
+    if (disposed || !want.allow || socket) return;
+    port = want.port;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`ws://127.0.0.1:${port}/page`);
+    } catch {
+      retry = setTimeout(connect, 2000);
+      return;
+    }
+    ws.binaryType = "arraybuffer";
+    socket = ws;
+    ws.onopen = () => {
+      send({ hello: { version, protocol: PROTOCOL } });
+      onVisibility();
+    };
+    ws.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof event.data !== "string") return onBytes(event.data);
+      let m: Record<string, unknown>;
+      try {
+        m = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (Array.isArray(m.agents)) engine.agent_connected(m.agents.map(String));
+      else if (m.tick) pulse();
+      else if (typeof m.busy === "string") engine.say(m.busy);
+      else if (typeof m.id === "number" && m.cancel) receiving.delete(m.id);
+      else if (typeof m.id === "number" && typeof m.tool === "string") void call(m as { id: number; agent: string; tool: string; args: unknown });
+    };
+    ws.onclose = () => {
+      if (socket === ws) socket = null;
+      receiving.clear();
+      try {
+        engine.agent_connected([]);
+      } catch {
+        // The engine has gone with its page.
+      }
+      if (!disposed && settings().allow) retry ??= setTimeout(connect, 2000);
+    };
+  };
+
+  // Follow the switch and the port: connect, or let go.
+  const watch = setInterval(() => {
+    const want = settings();
+    if (socket && (!want.allow || want.port !== port)) {
+      socket.close();
+      socket = null;
+    }
+    if (!socket && want.allow && !retry) connect();
+  }, 1000);
+  document.addEventListener("visibilitychange", onVisibility);
+  connect();
+
+  return () => {
+    disposed = true;
+    clearInterval(watch);
+    if (retry) clearTimeout(retry);
+    document.removeEventListener("visibilitychange", onVisibility);
+    socket?.close();
+    socket = null;
+  };
+}

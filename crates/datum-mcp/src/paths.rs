@@ -3,7 +3,7 @@
 //! devices are refused everywhere; a file being saved never takes a name
 //! already there.
 
-use crate::config::Config;
+use crate::config::{canonical, Config};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -64,40 +64,37 @@ impl Folders {
         format!("\"{asked}\" is outside the folders agents may use: {}.", list.join(", "))
     }
 
-    /// Where an asked path leads by its text, from the default folder when relative.
+    /// Where an asked path leads, from the default folder when relative: its
+    /// `..` worked out, then the nearest folder of it that is there made
+    /// canonical (links followed, the true case), which must be inside.
     fn place(&self, asked: &str) -> Result<PathBuf, String> {
         if let Some(why) = bad_name(asked) {
             return Err(why);
         }
         let given = Path::new(asked);
-        let full = if given.is_absolute() { given.to_path_buf() } else { self.home.join(given) };
-        let full = lexical(&full);
-        if !self.inside(&full) {
+        let full = lexical(&if given.is_absolute() { given.to_path_buf() } else { self.home.join(given) });
+        let mut there = full.as_path();
+        while !there.exists() {
+            there = there.parent().ok_or_else(|| self.outside(asked))?;
+        }
+        let real = canonical(there).map_err(|_| self.outside(asked))?;
+        if !self.inside(&real) {
             return Err(self.outside(asked));
         }
-        Ok(full)
+        let rest = full.strip_prefix(there).map_err(|_| self.outside(asked))?;
+        Ok(if rest.as_os_str().is_empty() { real } else { real.join(rest) })
     }
 
     /// Whether a place to write is inside the allowed folders, links followed
     /// as far as they exist; nothing is made.
     pub fn check(&self, asked: &str) -> Result<(), String> {
-        let place = self.place(asked)?;
-        let mut there = place.as_path();
-        while !there.exists() {
-            there = there.parent().ok_or_else(|| self.outside(asked))?;
-        }
-        let real = fs::canonicalize(there).map_err(|_| self.outside(asked))?;
-        if self.inside(&real) {
-            Ok(())
-        } else {
-            Err(self.outside(asked))
-        }
+        self.place(asked).map(|_| ())
     }
 
     /// A file or folder that is there, to read.
     pub fn existing(&self, asked: &str) -> Result<PathBuf, String> {
         let place = self.place(asked)?;
-        let real = fs::canonicalize(&place).map_err(|_| format!("\"{asked}\" was not found in the folders agents may use."))?;
+        let real = canonical(&place).map_err(|_| format!("\"{asked}\" was not found in the folders agents may use."))?;
         if !self.inside(&real) {
             return Err(self.outside(asked));
         }
@@ -128,12 +125,12 @@ impl Folders {
         while !there.exists() {
             there = there.parent().ok_or_else(|| self.outside(asked))?;
         }
-        let real = fs::canonicalize(there).map_err(|_| self.outside(asked))?;
+        let real = canonical(there).map_err(|_| self.outside(asked))?;
         if !self.inside(&real) {
             return Err(self.outside(asked));
         }
         fs::create_dir_all(&parent).map_err(|e| format!("The folder {} could not be made: {e}.", parent.display()))?;
-        let real_parent = fs::canonicalize(&parent).map_err(|_| self.outside(asked))?;
+        let real_parent = canonical(&parent).map_err(|_| self.outside(asked))?;
         if !self.inside(&real_parent) {
             return Err(self.outside(asked));
         }

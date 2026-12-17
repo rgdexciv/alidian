@@ -5,7 +5,7 @@
 import init, { Importer, Sequencer, image_size } from "@/wasm/pkg/datum_wasm.js";
 
 export type ToWorker =
-  | { type: "open"; file: File; largeAbove: number; columns?: string[] }
+  | { type: "open"; file: File; largeAbove: number; columns?: string[]; fresh?: boolean }
   | { type: "folder"; files: File[]; paths: string[] }
   | { type: "frame"; index: number }
   | { type: "frame-node"; index: number; id: number }
@@ -43,10 +43,12 @@ type SyncOpen = { createSyncAccessHandle(options: { mode: string }): Promise<Fil
  * visit opens at once. Rust decides whether the kept index can be used; this
  * only fetches the storage files it asks for.
  */
-async function indexLarge(importer: Importer, progress: (value: number) => void): Promise<Uint8Array> {
+async function indexLarge(importer: Importer, progress: (value: number) => void, fresh = false): Promise<Uint8Array> {
   const root = await navigator.storage.getDirectory();
   await sweep(root);
   const name = importer.cache_name();
+  // Asked to read the file again: the kept index (maybe of a changed cloud) goes.
+  if (fresh) await root.removeEntry(`${name}.datum`).catch(() => {});
   // Several workers may read one kept index; only the one that builds it writes.
   const open = async (file: string) => (await root.getFileHandle(file, { create: true }) as unknown as SyncOpen).createSyncAccessHandle({ mode: "readwrite-unsafe" });
   const kept = importer.open_cached(await open(`${name}.datum`));
@@ -142,7 +144,7 @@ scope.onmessage = async (event: MessageEvent<ToWorker>) => {
     if (message.type === "open") {
       importer = new Importer(message.file);
       const progress = (value: number) => send({ type: "progress", value });
-      const tree = importer.prepare(message.largeAbove, message.columns) ? await indexLarge(importer, progress) : importer.run(progress);
+      const tree = importer.prepare(message.largeAbove, message.columns) ? await indexLarge(importer, progress, message.fresh) : importer.run(progress);
       send({ type: "ready", tree, points: importer.points(), warnings: importer.warnings(), format: importer.format(), note: importer.note(), layout: importer.layout() ?? "" }, [tree.buffer]);
     } else if (message.type === "folder") {
       sequencer = new Sequencer(message.files, message.paths);

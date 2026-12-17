@@ -47,6 +47,24 @@ pub struct Config {
     pub warnings: Vec<String>,
 }
 
+/// A path as Windows writes it to people: without the `\\?\` prefix that
+/// its canonical form carries (`\\?\UNC\` becomes `\\`).
+pub fn strip_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// A path made canonical (links followed, the true case), written plainly.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let real = fs::canonicalize(path)?;
+    Ok(if cfg!(windows) { PathBuf::from(strip_verbatim(&real.to_string_lossy())) } else { real })
+}
+
 /// The default folder: `DATUM_HOME` when set, else `Datum` in the home folder.
 pub fn default_home() -> PathBuf {
     if let Some(home) = std::env::var_os("DATUM_HOME").filter(|v| !v.is_empty()) {
@@ -117,10 +135,10 @@ impl Config {
             let text = serde_json::to_string_pretty(&saved).map_err(|e| e.to_string())?;
             fs::write(&file, text).map_err(|e| format!("{} could not be written: {e}.", file.display()))?;
         }
-        let canonical_home = fs::canonicalize(&home).map_err(|e| format!("The folder {} could not be read: {e}.", home.display()))?;
+        let canonical_home = canonical(&home).map_err(|e| format!("The folder {} could not be read: {e}.", home.display()))?;
         let mut folders = vec![canonical_home.clone()];
         for f in saved.folders.iter().chain(extra.iter()) {
-            match fs::canonicalize(f) {
+            match canonical(f) {
                 Ok(c) if c.is_dir() => {
                     if !folders.contains(&c) {
                         folders.push(c);

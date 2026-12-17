@@ -184,15 +184,22 @@ impl DatumTools {
             let how = format!("{} Files go in, and come from: {}.", crate::wire::NO_PAGE, folders.join(", "));
             return Ok(vec![Content::Text(pretty(&json!({ "connected": false, "how": how, "folders": folders })))]);
         }
-        let mut state = self.engine(ctx, "state", json!({})).await?;
+        // Status always answers: a tab that refuses (agents switched off a
+        // moment ago, or stopped) is said, not raised as an error.
+        let mut state = match self.engine(ctx, "state", json!({})).await {
+            Ok(state) => state,
+            Err(why) => return Ok(vec![Content::Text(pretty(&json!({ "connected": true, "ready": false, "how": why, "folders": folders, "page": self.link.page() })))]),
+        };
         state["connected"] = json!(true);
+        state["ready"] = json!(true);
         state["folders"] = json!(folders);
         state["page"] = json!(self.link.page());
         Ok(vec![Content::Text(pretty(&state))])
     }
 
-    /// The files an opening hands over: (path, size, name in the folder).
-    fn gather(&self, asked: &[String]) -> Result<Vec<(PathBuf, u64, String)>, String> {
+    /// The files an opening hands over: (path, size, name in the folder,
+    /// when it last changed in milliseconds since 1970, 0 when unknown).
+    fn gather(&self, asked: &[String]) -> Result<Vec<(PathBuf, u64, String, u64)>, String> {
         let mut out = Vec::new();
         for a in asked {
             let path = self.folders.existing(a)?;
@@ -210,8 +217,8 @@ impl DatumTools {
                         } else if kind.is_dir() {
                             stack.push((e.path(), name));
                         } else if kind.is_file() {
-                            let size = e.metadata().map_or(0, |m| m.len());
-                            out.push((e.path(), size, name));
+                            let meta = e.metadata().ok();
+                            out.push((e.path(), meta.as_ref().map_or(0, |m| m.len()), name, meta.as_ref().map_or(0, changed_ms)));
                         }
                         if out.len() > MOST_FILES {
                             return Err(format!("{a} holds more than {MOST_FILES} files: open a smaller folder."));
@@ -219,9 +226,9 @@ impl DatumTools {
                     }
                 }
             } else {
-                let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+                let meta = std::fs::metadata(&path).ok();
                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                out.push((path, size, name));
+                out.push((path, meta.as_ref().map_or(0, |m| m.len()), name, meta.as_ref().map_or(0, changed_ms)));
             }
         }
         if out.is_empty() {
@@ -240,7 +247,7 @@ impl DatumTools {
         }
         let files = self.gather(&asked)?;
         self.checkpoint_first(ctx, "before opening").await?;
-        let listed: Vec<Value> = files.iter().map(|(_, size, name)| json!({ "name": name, "size": size })).collect();
+        let listed: Vec<Value> = files.iter().map(|(_, size, name, modified)| json!({ "name": name, "size": size, "modified": modified })).collect();
         let mut engine_args = json!({ "files": listed });
         if let Some(kind) = args.get("as") {
             engine_args["as"] = kind.clone();
@@ -248,7 +255,7 @@ impl DatumTools {
         if let Some(fresh) = args.get("fresh") {
             engine_args["fresh"] = fresh.clone();
         }
-        let sends = files.iter().map(|(p, size, _)| (p.clone(), *size)).collect();
+        let sends = files.iter().map(|(p, size, _, _)| (p.clone(), *size)).collect();
         let (plan, _) = self.engine_with(ctx, "open", engine_args, sends).await?;
         Ok(format!("Opening {} file{} as {}. Call datum_wait until it is read.", files.len(), if files.len() == 1 { "" } else { "s" }, plan.get("as").and_then(Value::as_str).unwrap_or("a cloud")))
     }
@@ -576,6 +583,11 @@ impl DatumTools {
             _ => Err(format!("There is no tool \"{name}\".")),
         }
     }
+}
+
+/// When a file last changed, in milliseconds since 1970 (0 when unknown).
+fn changed_ms(meta: &std::fs::Metadata) -> u64 {
+    meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Write a new file, failing rather than replacing one that appeared meanwhile.

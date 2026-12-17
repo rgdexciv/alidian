@@ -33,11 +33,13 @@ export class Bridge {
   private recordingShown = false;
   private frames = new Map<number, number>();
   /** Files waiting their turn: a few are read at a time, so memory is not all taken at once. */
-  private queue: Array<{ file: File; job?: number; columns?: string[] }> = [];
+  private queue: Array<{ file: File; job?: number; columns?: string[]; fresh?: boolean }> = [];
   /** Each job's file, so a text file can be read again with other columns. */
   private files = new Map<number, File>();
   /** Orthophoto files picked, by name: the engine names the one a job needs. */
   private images = new Map<string, File>();
+  /** Exports an agent asked for: their bytes go to it, not to a download. */
+  private deliveries = new Map<number, { done: (bytes: Uint8Array, note: string) => void; fail: (why: string) => void }>();
   private disposed = false;
 
   constructor(private engine: Engine) {}
@@ -47,10 +49,10 @@ export class Bridge {
    * file, or anything picked as one) colours the open cloud; the rest open
    * as clouds or projects.
    */
-  openMany(files: File[], orthophoto = false) {
+  openMany(files: File[], orthophoto = false, fresh = false) {
     const ortho = orthophoto || files.some((file) => WORLD.test(file.name)) ? files.filter((file) => ORTHO.test(file.name)) : [];
     if (ortho.length) void this.orthophoto(ortho);
-    for (const file of files) if (!ortho.includes(file)) this.open(file);
+    for (const file of files) if (!ortho.includes(file)) this.open(file, undefined, undefined, fresh);
   }
 
   /** Hand an orthophoto's files to the engine: names, and the text of the small ones. */
@@ -60,7 +62,7 @@ export class Bridge {
     this.engine.run("analysis.colour", JSON.stringify({ files: listed }));
   }
 
-  open(file: File, job?: number, columns?: string[]) {
+  open(file: File, job?: number, columns?: string[], fresh = false) {
     // A project file holds drawings and measurements, not points.
     if (job === undefined && /\.datum$/i.test(file.name)) {
       file.text().then(
@@ -72,21 +74,21 @@ export class Bridge {
       return;
     }
     if (this.reading.size >= 2) {
-      this.queue.push({ file, job, columns });
+      this.queue.push({ file, job, columns, fresh });
       return;
     }
-    this.read(file, job, columns);
+    this.read(file, job, columns, fresh);
   }
 
   /** Start the next file waiting, if there is room. */
   private next() {
     while (this.reading.size < 2 && this.queue.length > 0) {
       const next = this.queue.shift()!;
-      this.read(next.file, next.job, next.columns);
+      this.read(next.file, next.job, next.columns, next.fresh);
     }
   }
 
-  private read(file: File, again?: number, columns?: string[]) {
+  private read(file: File, again?: number, columns?: string[], fresh = false) {
     const engine = this.engine;
     const job = again ?? engine.job_begin(file.name);
     this.files.set(job, file);
@@ -135,12 +137,16 @@ export class Bridge {
           engine.job_progress(message.job, message.value);
           break;
         case "exported": {
-          const base = file.name.replace(/\.[^.]+$/, "");
-          save(new Blob([message.bytes as BlobPart]), `${base}-export.${message.format}`);
+          const delivery = this.deliveries.get(message.job);
+          this.deliveries.delete(message.job);
+          if (delivery) delivery.done(message.bytes, message.note);
+          else save(new Blob([message.bytes as BlobPart]), `${file.name.replace(/\.[^.]+$/, "")}-export.${message.format}`);
           engine.job_done(message.job, message.note);
           break;
         }
         case "export-error":
+          this.deliveries.get(message.job)?.fail(message.message);
+          this.deliveries.delete(message.job);
           engine.job_fail(message.job, message.message);
           break;
         case "analysed":
@@ -169,7 +175,7 @@ export class Bridge {
       }
       stop("Reading stopped unexpectedly. The file may be too large for this device's memory.");
     };
-    worker.postMessage({ type: "open", file, largeAbove: engine.large_above(), columns } satisfies ToWorker);
+    worker.postMessage({ type: "open", file, largeAbove: engine.large_above(), columns, fresh } satisfies ToWorker);
   }
 
   /** Open a recording folder (KITTI, nuScenes): `paths` are the files' places in it. */
@@ -242,16 +248,26 @@ export class Bridge {
   }
 
   /** Write a scene's points, with the clips that are on, as a file of the given kind. */
-  export(scene: number, name: string, format: string) {
+  export(scene: number, name: string, format: string): number | null {
     const worker = this.workers.get(scene);
     const job = this.engine.job_begin(`${name} as ${format.toUpperCase()}`);
     if (!worker) {
       this.engine.job_fail(job, "That scene is no longer open.");
-      return;
+      return null;
     }
     // Painted classes go with the points, by each point's place in its file.
     const painted = this.engine.painted_codes(scene, format);
     worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json(), painted } satisfies ToWorker, [painted.buffer]);
+    return job;
+  }
+
+  /** An export whose bytes come back here (for an agent), not as a download. */
+  exportBytes(scene: number, name: string, format: string): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
+      const job = this.export(scene, name, format);
+      if (job === null) reject(new Error("That cloud is no longer open."));
+      else this.deliveries.set(job, { done: (bytes) => resolve(bytes), fail: (why) => reject(new Error(why)) });
+    });
   }
 
   /** Ask the workers for the nodes the engine wants. Call once per frame. */

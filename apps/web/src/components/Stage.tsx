@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { startAgent } from "@/engine/agent";
 import { Bridge } from "@/engine/bridge";
 import { Engine, loadEngine } from "@/engine/load";
 import { attach, detach, sync } from "@/engine/store";
@@ -150,6 +151,15 @@ export function Stage() {
           raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
+        // Agents, when the engine allows them. While the tab is hidden the
+        // browser stops animation frames; datum-mcp's ticks step the engine then.
+        undo.push(startAgent(made, bridge, () => {
+          if (dead) return;
+          sync(made);
+          made.frame(performance.now());
+          bridge.pump();
+          sync(made);
+        }, Engine.version()));
       })
       .catch((reason: unknown) => {
         if (!dead) setError(reason instanceof Error ? reason.message : String(reason));

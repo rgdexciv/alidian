@@ -5,6 +5,25 @@ export class Engine {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Put a message on the status line, for what only the page did.
+     * One call from an agent (JSON), carried by the page from datum-mcp; the
+     * engine's reply (JSON). The engine decides everything; the page only
+     * carries out what the reply plans (a picture, an export, an opening).
+     */
+    agent(request: string): string;
+    /**
+     * The agents datum-mcp says are connected; none when its socket closes.
+     */
+    agent_connected(names: string[]): void;
+    /**
+     * How a step the page carried out ended.
+     */
+    agent_done(step: number, ok: boolean, message: string): void;
+    /**
+     * Whether the tab is hidden.
+     */
+    agent_page(hidden: boolean): void;
+    /**
      * An analysis came back from its worker, with the cloud's index when a
      * move built it again; a reply that cannot be read is said.
      */
@@ -203,9 +222,6 @@ export class Engine {
      * Run a command by name with JSON arguments. Returns its result as JSON.
      */
     run(id: string, args: string): string;
-    /**
-     * Put a message on the status line, for what only the page did.
-     */
     say(text: string): void;
     scene_close(id: number): void;
     /**
@@ -396,6 +412,10 @@ export interface InitOutput {
     readonly __wbg_engine_free: (a: number, b: number) => void;
     readonly __wbg_importer_free: (a: number, b: number) => void;
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
+    readonly engine_agent: (a: number, b: number, c: number) => [number, number];
+    readonly engine_agent_connected: (a: number, b: number, c: number) => void;
+    readonly engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly engine_agent_page: (a: number, b: number) => void;
     readonly engine_analysis_done: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly engine_analysis_failed: (a: number, b: number, c: number, d: number) => void;
     readonly engine_analysis_image: (a: number, b: number) => [number, number];
@@ -496,8 +516,8 @@ export interface InitOutput {
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __externref_table_dealloc: (a: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

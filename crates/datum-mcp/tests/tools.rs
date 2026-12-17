@@ -36,6 +36,8 @@ struct Engine {
     recipe_polls: u32,
     opened: Vec<(String, Vec<u8>)>,
     clouds: Vec<String>,
+    /// The tab's refusal of every call, as when the user switched agents off.
+    refuse: Option<String>,
 }
 
 /// A pretend tab: answers every call as the engine would.
@@ -79,7 +81,9 @@ async fn pretend(port: u16, engine: Arc<Mutex<Engine>>) {
         engine.lock().unwrap().seen.push((tool.clone(), args.clone()));
         let rev = engine.lock().unwrap().rev;
         let ok = |value: Value, rev: u64| json!({ "id": id, "reply": { "ok": true, "value": value, "rev": rev } });
+        let refusal = engine.lock().unwrap().refuse.clone();
         let reply = match tool.as_str() {
+            _ if refusal.is_some() => json!({ "id": id, "reply": { "ok": false, "error": refusal, "rev": rev } }),
             "state" => {
                 let mut e = engine.lock().unwrap();
                 let busy = e.busy > 0;
@@ -196,6 +200,20 @@ async fn status_without_a_tab_says_how_to_connect() {
 }
 
 #[tokio::test]
+async fn status_answers_even_when_the_tab_refuses() {
+    let s = setup("refuses", 48219).await;
+    s.engine.lock().unwrap().refuse = Some("Agents are not allowed in this Datum tab: the user can switch on Allow agents in the Agents panel.".into());
+    let said = call(&s.tools, "datum_status", json!({})).await.expect("status always answers");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["connected"], true);
+    assert_eq!(v["ready"], false);
+    assert!(v["how"].as_str().unwrap().contains("Allow agents"), "{said}");
+    assert!(v["folders"].is_array());
+    // Other tools still say the refusal as an error.
+    assert!(call(&s.tools, "datum_read", json!({ "topic": "scene" })).await.unwrap_err().contains("not allowed"));
+}
+
+#[tokio::test]
 async fn every_tool_has_a_schema_that_refuses_unknown_arguments() {
     let s = setup("schema", 48202).await;
     let list = s.tools.list();
@@ -239,6 +257,11 @@ async fn open_reads_inside_the_folder_and_sends_the_bytes() {
     let said = call(&s.tools, "datum_open", json!({ "path": "site.las" })).await.unwrap();
     assert!(said.contains("datum_wait"), "{said}");
     assert_eq!(s.engine.lock().unwrap().opened, vec![("site.las".to_string(), b"LASF-the-cloud".to_vec())]);
+    // Each file goes with the time it was last changed, so the tab can keep
+    // a large cloud's index between openings of the same file.
+    let listed = s.engine.lock().unwrap().seen.iter().rev().find(|(t, _)| t == "open").map(|(_, a)| a["files"][0].clone()).unwrap();
+    let changed = std::fs::metadata(s.config.home.join("site.las")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    assert_eq!(listed["modified"].as_u64(), Some(changed), "{listed}");
     // A folder sends its files with their places in it.
     let drive = s.config.home.join("drive");
     std::fs::create_dir_all(drive.join("velodyne")).unwrap();

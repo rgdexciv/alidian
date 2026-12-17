@@ -12,6 +12,57 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
+     * Put a message on the status line, for what only the page did.
+     * One call from an agent (JSON), carried by the page from datum-mcp; the
+     * engine's reply (JSON). The engine decides everything; the page only
+     * carries out what the reply plans (a picture, an export, an opening).
+     * @param {string} request
+     * @returns {string}
+     */
+    agent(request) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const ptr0 = passStringToWasm0(request, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.engine_agent(this.__wbg_ptr, ptr0, len0);
+            deferred2_0 = ret[0];
+            deferred2_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * The agents datum-mcp says are connected; none when its socket closes.
+     * @param {string[]} names
+     */
+    agent_connected(names) {
+        const ptr0 = passArrayJsValueToWasm0(names, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_agent_connected(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * How a step the page carried out ended.
+     * @param {number} step
+     * @param {boolean} ok
+     * @param {string} message
+     */
+    agent_done(step, ok, message) {
+        const val2 = +step;
+        const val3 = +ok;
+        const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_agent_done(this.__wbg_ptr, val2, val3, ptr0, len0);
+    }
+    /**
+     * Whether the tab is hidden.
+     * @param {boolean} hidden
+     */
+    agent_page(hidden) {
+        wasm.engine_agent_page(this.__wbg_ptr, hidden);
+    }
+    /**
      * An analysis came back from its worker, with the cloud's index when a
      * move built it again; a reply that cannot be read is said.
      * @param {number} job
@@ -739,7 +790,6 @@ export class Engine {
         }
     }
     /**
-     * Put a message on the status line, for what only the page did.
      * @param {string} text
      */
     say(text) {

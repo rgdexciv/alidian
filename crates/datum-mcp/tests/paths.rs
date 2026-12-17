@@ -143,3 +143,29 @@ fn listing_is_capped_and_sorted() {
     assert!(sub["entries"].as_array().unwrap().is_empty());
     assert!(folders.list(Some(".."), 10).is_err());
 }
+
+#[test]
+fn windows_verbatim_paths_are_written_plainly() {
+    use datum_mcp::config::strip_verbatim;
+    assert_eq!(strip_verbatim(r"\\?\C:\Users\me\Datum"), r"C:\Users\me\Datum");
+    assert_eq!(strip_verbatim(r"\\?\UNC\server\share\Datum"), r"\\server\share\Datum");
+    assert_eq!(strip_verbatim(r"C:\Users\me\Datum"), r"C:\Users\me\Datum");
+    assert_eq!(strip_verbatim("/home/me/Datum"), "/home/me/Datum");
+}
+
+#[test]
+fn a_path_given_in_another_case_or_through_a_parent_still_finds_its_place() {
+    let home = scratch("case").join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    fs::create_dir_all(home.join("Scans")).unwrap();
+    fs::write(home.join("Scans").join("site.las"), b"LASF").unwrap();
+    let folders = Folders::new(&config);
+    // Through a sub-folder and back: still inside.
+    assert!(folders.existing("Scans/../Scans/site.las").is_ok());
+    assert!(folders.new_file("Scans/../out/a.csv", "x").is_ok());
+    // On a file system that ignores case, the other case is the same place.
+    let upper = home.join("SCANS").join("SITE.LAS");
+    if upper.exists() {
+        assert!(folders.existing(&upper.to_string_lossy()).is_ok());
+    }
+}

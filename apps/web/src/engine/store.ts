@@ -41,7 +41,7 @@ interface Store {
   /** Open files; `orthophoto` when they were picked as an orthophoto. */
   openFiles: (files: File[], orthophoto?: boolean) => void;
   /** Write a scene's points to a file of the given kind. */
-  exportScene: (scene: number, name: string, format: string) => void;
+  exportScene: (scene: number, name: string, format: string) => unknown;
   /** Hand a recording folder to its reader: each file with its place in the folder. */
   openFolder: (files: File[], paths: string[]) => void;
 }
