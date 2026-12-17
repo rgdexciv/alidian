@@ -54,6 +54,8 @@ pub struct Settings {
     pub draw: crate::draw::DrawSettings,
     /// Who works here: the hat and the typed name.
     pub person: crate::workflow::Person,
+    /// Whether agents may drive this tab, how much, and the port they come in on.
+    pub agents: crate::agent::AgentSettings,
 }
 
 impl Default for Settings {
@@ -76,6 +78,7 @@ impl Default for Settings {
             keymap: Keymap::default(),
             draw: crate::draw::DrawSettings::default(),
             person: crate::workflow::Person::default(),
+            agents: crate::agent::AgentSettings::default(),
         }
     }
 }
@@ -164,6 +167,7 @@ impl Settings {
             keymap: self.keymap.sanitized(),
             draw: self.draw.sanitized(),
             person: crate::workflow::Person { name: crate::workflow::Person::clean_name(&self.person.name).unwrap_or_default(), role: self.person.role },
+            agents: self.agents.sanitized(),
         }
     }
 }

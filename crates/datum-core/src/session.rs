@@ -180,6 +180,8 @@ pub struct Session {
     pub(crate) georef: crate::analysis::georef::Controls,
     /// The Survey panel's choices and settings.
     pub(crate) survey: crate::analysis::panels::Survey,
+    /// Agents: what the user allows, Stop, who is connected, their steps.
+    pub(crate) agents: crate::agent::Agents,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
     /// The last scene stamp given.
@@ -266,6 +268,7 @@ impl Session {
             analyses: crate::analysis::session::Analyses::default(),
             georef: crate::analysis::georef::Controls::default(),
             survey: crate::analysis::panels::Survey::default(),
+            agents: crate::agent::Agents { settings: defaults.agents.clone(), ..Default::default() },
             uploads: Vec::new(),
             evictions: Vec::new(),
             stamped: 0,
@@ -497,6 +500,7 @@ impl Session {
             keymap: self.keymap.clone(),
             draw: self.drawing.settings,
             person: self.work.person.clone(),
+            agents: self.agents.settings.clone(),
         }
     }
 
@@ -522,7 +526,8 @@ impl Session {
         self.docks = settings.docks;
         self.drawing.settings = settings.draw;
         self.work.person = settings.person;
-        self.touch_all(&["commands", "view", "settings", "look", "measure", "layout", "draw"]);
+        self.agents.settings = settings.agents;
+        self.touch_all(&["commands", "view", "settings", "look", "measure", "layout", "draw", "agents"]);
         if self.palette.open {
             self.touch("palette");
         }

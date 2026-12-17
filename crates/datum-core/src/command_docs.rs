@@ -328,6 +328,8 @@ static TABLE: &[Doc] = &[
     d("keys.profile_use", &[r("name", T, "A saved profile's name.")], r#"{"name": "Mine"}"#),
     d("keys.profile_delete", &[r("name", T, "A saved profile's name.")], r#"{"name": "Mine"}"#),
     d("keys.filter", &[o("text", T, "What the Keys panel is narrowed to.")], r#"{"text": "zoom"}"#),
+    d("agents.allow", &[o("on", Bool, "Allow agents (true) or not (false); left out, it flips."), o("port", W, "The local port the server listens on for this tab, 1024 to 65535; left out, as it is.")], r#"{"on": true}"#),
+    d("agents.level", &[r("level", T, "look (read and look only), work (everything but what removes or replaces) or full (everything).")], r#"{"level": "work"}"#),
     d("keys.capture", &[r("id", T, "The command that gets the next key pressed.")], r#"{"id": "view.fit"}"#),
 ];
 

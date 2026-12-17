@@ -1,0 +1,562 @@
+//! Agents: AI programs that drive Datum through `datum-mcp`. They reach the
+//! engine through one entry, `Session::agent`, which refuses everything until
+//! the user allows agents, holds each call to the level the user chose and to
+//! the command's own documentation, stops at the user's Stop, and lists every
+//! step for the user to see. The level is enforced here, in the engine, so a
+//! changed or foreign server cannot get past it.
+
+use crate::command_docs::{self, Effect};
+use crate::keymap;
+use crate::nav::{Button, PointerEvent, PointerKind};
+use crate::session::Session;
+use crate::ui::TOPICS;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+
+/// The local port the page connects to unless the user picks another.
+pub const DEFAULT_PORT: u16 = 47130;
+/// Steps kept for the Agents panel.
+pub const STEPS_KEPT: usize = 200;
+/// The largest arguments an agent may send, as JSON.
+pub const MOST_ARGS_BYTES: usize = 8 << 20;
+/// How deeply an agent's arguments may nest.
+pub const MOST_DEPTH: usize = 64;
+/// The tools of the engine, as an agent names them.
+pub const TOOLS: [&str; 6] = ["state", "commands", "read", "run", "pointer", "key"];
+
+const NOT_ALLOWED: &str = "Agents are not allowed in this Datum tab: the user can switch on Allow agents in the Agents panel.";
+const STOPPED: &str = "Stopped by the user in the Agents panel: nothing more is done until they press Resume.";
+
+/// How much agents may do: the user's choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// Read, query, look and move the view; change nothing.
+    Look,
+    /// Everything but what removes, replaces or resets.
+    #[default]
+    Work,
+    /// Everything the user can do.
+    Full,
+}
+
+impl Level {
+    pub const ALL: [Level; 3] = [Level::Look, Level::Work, Level::Full];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Level::Look => "look",
+            Level::Work => "work",
+            Level::Full => "full",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Level::Look => "Look only",
+            Level::Work => "Work",
+            Level::Full => "Full control",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Level> {
+        Level::ALL.into_iter().find(|l| l.id() == id)
+    }
+
+    pub fn allows(self, effect: Effect) -> bool {
+        match (self, effect) {
+            (_, Effect::View) | (Level::Full, _) => true,
+            (Level::Work, Effect::Edit) => true,
+            _ => false,
+        }
+    }
+}
+
+/// What the user set for agents, kept with the settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSettings {
+    pub allow: bool,
+    pub level: Level,
+    pub port: u16,
+}
+
+impl Default for AgentSettings {
+    fn default() -> AgentSettings {
+        AgentSettings { allow: false, level: Level::Work, port: DEFAULT_PORT }
+    }
+}
+
+impl AgentSettings {
+    pub fn sanitized(self) -> AgentSettings {
+        AgentSettings { port: if self.port >= 1024 { self.port } else { DEFAULT_PORT }, ..self }
+    }
+}
+
+/// One thing an agent did, for the Agents panel.
+#[derive(Clone, Debug, Serialize)]
+pub struct StepRow {
+    pub id: u64,
+    pub at: u64,
+    pub agent: String,
+    pub tool: String,
+    pub what: String,
+    /// `None` while the page is still carrying it out.
+    pub ok: Option<bool>,
+    pub answer: String,
+}
+
+/// Agents in the session: the settings, Stop, who is connected, the steps.
+#[derive(Clone, Debug, Default)]
+pub struct Agents {
+    pub settings: AgentSettings,
+    pub stopped: bool,
+    pub steps: VecDeque<StepRow>,
+    pub(crate) next_step: u64,
+    pub connected: Vec<String>,
+    /// The page says its tab is hidden.
+    pub hidden: bool,
+    /// The agent whose call is being carried out.
+    pub(crate) current: Option<String>,
+}
+
+/// How deeply a value nests, counted without recursion.
+fn depth(v: &Value) -> usize {
+    let mut most = 0;
+    let mut stack = vec![(v, 1usize)];
+    while let Some((v, d)) = stack.pop() {
+        most = most.max(d);
+        if d > MOST_DEPTH {
+            break;
+        }
+        match v {
+            Value::Array(list) => stack.extend(list.iter().map(|x| (x, d + 1))),
+            Value::Object(map) => stack.extend(map.values().map(|x| (x, d + 1))),
+            _ => {}
+        }
+    }
+    most
+}
+
+/// A name an agent gives itself, as kept: trimmed, single spaces, 40 characters at most.
+fn clean_name(name: &str) -> String {
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+    if name.is_empty() {
+        "An agent".to_string()
+    } else {
+        name
+    }
+}
+
+fn refusal(id: &str, level: Level, effect: Effect) -> String {
+    let (does, needs) = match effect {
+        Effect::View => ("changes the view", "Look only"),
+        Effect::Edit => ("changes the project", "Work"),
+        Effect::Destroy => ("removes, replaces or resets something", "Full control"),
+    };
+    format!("\"{id}\" {does}, which {} does not allow. The user can give agents {needs} in the Agents panel.", level.title())
+}
+
+/// A place on the canvas an agent names: screen pixels, or a world place seen in a view.
+struct Place {
+    x: f32,
+    y: f32,
+    said: String,
+}
+
+impl Session {
+    /// One call from an agent: `{"tool", "args", "agent"}`. The reply is
+    /// `{"ok": true, "value"}` or `{"ok": false, "error"}`, always with `rev`,
+    /// which changes when the project or the clips change.
+    pub fn agent(&mut self, request: &Value) -> Value {
+        let reply = self.agent_inner(request);
+        self.agents.current = None;
+        let rev = self.project_rev();
+        match reply {
+            Ok(value) => json!({ "ok": true, "value": value, "rev": rev }),
+            Err(error) => json!({ "ok": false, "error": error, "rev": rev }),
+        }
+    }
+
+    fn agent_inner(&mut self, request: &Value) -> Result<Value, String> {
+        let list = TOOLS.join(", ");
+        let req = request.as_object().ok_or_else(|| format!("A call is an object naming its \"tool\" ({list}) with its \"args\"."))?;
+        let tool = req.get("tool").and_then(Value::as_str).ok_or_else(|| format!("A call names its \"tool\": {list}."))?;
+        if !self.agents.settings.allow {
+            return Err(NOT_ALLOWED.into());
+        }
+        if !TOOLS.contains(&tool) {
+            return Err(format!("There is no tool \"{tool}\": the tools are {list}."));
+        }
+        let agent = clean_name(req.get("agent").and_then(Value::as_str).unwrap_or(""));
+        let args = req.get("args").cloned().unwrap_or(Value::Null);
+        if !(args.is_null() || args.is_object()) {
+            return Err("A call's \"args\" are an object of names and values.".into());
+        }
+        if depth(&args) > MOST_DEPTH {
+            return Err(format!("The arguments are nested too deep: at most {MOST_DEPTH} levels."));
+        }
+        if serde_json::to_string(&args).map_or(true, |t| t.len() > MOST_ARGS_BYTES) {
+            return Err(format!("The arguments are too large: at most {} MB.", MOST_ARGS_BYTES >> 20));
+        }
+        if self.agents.stopped && tool != "state" {
+            return Err(STOPPED.into());
+        }
+        self.agents.current = Some(agent.clone());
+        let quiet = matches!(tool, "state" | "commands" | "read");
+        let before = self.message.clone();
+        let (result, what) = match tool {
+            "state" => (Ok(self.agent_state()), String::new()),
+            "commands" => (Ok(self.agent_commands(&args)), String::new()),
+            "read" => (self.agent_read(&args), String::new()),
+            "run" => {
+                let id = args.get("id").and_then(Value::as_str).unwrap_or("");
+                (self.agent_run(&args), format!("run {id}"))
+            }
+            "pointer" => self.agent_pointer(&args),
+            _ => self.agent_key(&args),
+        };
+        if !quiet {
+            let said = if self.message != before { self.message.clone() } else { String::new() };
+            let answer = match &result {
+                Ok(_) if said.is_empty() => "Done.".to_string(),
+                Ok(_) => said,
+                Err(why) => why.clone(),
+            };
+            let step = self.agent_step(&agent, tool, &what);
+            self.agent_done(step, result.is_ok(), &answer);
+        }
+        result
+    }
+
+    /// The agent whose call is being carried out, for the processing log.
+    pub fn agent_name(&self) -> Option<&str> {
+        self.agents.current.as_deref()
+    }
+
+    /// Start a step in the list; the page finishes the ones it carries out.
+    pub fn agent_step(&mut self, agent: &str, tool: &str, what: &str) -> u64 {
+        self.agents.next_step += 1;
+        let row = StepRow { id: self.agents.next_step, at: self.wall_ms(), agent: clean_name(agent), tool: tool.to_string(), what: what.chars().take(300).collect(), ok: None, answer: String::new() };
+        self.agents.steps.push_back(row);
+        while self.agents.steps.len() > STEPS_KEPT {
+            self.agents.steps.pop_front();
+        }
+        self.touch("agents");
+        self.agents.next_step
+    }
+
+    /// How a step ended.
+    pub fn agent_done(&mut self, step: u64, ok: bool, message: &str) {
+        if let Some(row) = self.agents.steps.iter_mut().find(|r| r.id == step) {
+            row.ok = Some(ok);
+            row.answer = message.chars().take(500).collect();
+            self.touch("agents");
+        }
+    }
+
+    /// The agents the server says are connected; none when the link closes.
+    pub fn agent_connected(&mut self, names: Vec<String>) {
+        self.agents.connected = names.into_iter().take(16).map(|n| clean_name(&n)).collect();
+        self.touch("agents");
+    }
+
+    /// The page says whether its tab is hidden.
+    pub fn agent_page(&mut self, hidden: bool) {
+        self.agents.hidden = hidden;
+        self.touch("agents");
+    }
+
+    /// A number that changes whenever the project or the clips change.
+    pub fn project_rev(&self) -> u64 {
+        ["draw", "measure", "labels", "work", "analysis", "clip"].iter().fold(0xcbf2_9ce4_8422_2325u64, |h, t| (h ^ u64::from(self.revision(t))).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    fn agent_state(&self) -> Value {
+        let scene: Value = serde_json::from_str(&self.snapshot("scene")).unwrap_or(Value::Null);
+        let jobs: Value = serde_json::from_str(&self.snapshot("jobs")).unwrap_or(Value::Null);
+        let analyses: Vec<Value> = self.analyses.running_list().into_iter().map(|(job, title, progress)| json!({ "job": job, "title": title, "progress": progress })).collect();
+        let reading = jobs.as_array().is_some_and(|list| list.iter().any(|j| j["state"] == "reading"));
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "level": self.agents.settings.level.id(),
+            "stopped": self.agents.stopped,
+            "hidden": self.agents.hidden,
+            "clouds": scene["scenes"],
+            "jobs": jobs,
+            "analyses": analyses,
+            "loading": self.loading(),
+            "busy": reading || !analyses.is_empty() || self.loading() > 0,
+            "message": self.message,
+        })
+    }
+
+    fn agent_commands(&self, args: &Value) -> Value {
+        let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+        let most = args.get("most").and_then(Value::as_u64).unwrap_or(50).clamp(1, 300) as usize;
+        command_docs::commands_json(text("search"), text("group"), most)
+    }
+
+    fn agent_read(&self, args: &Value) -> Result<Value, String> {
+        let topic = args.get("topic").and_then(Value::as_str).unwrap_or("");
+        if !TOPICS.contains(&topic) {
+            return Err(format!("There is no topic \"{topic}\": the topics are {}.", TOPICS.join(", ")));
+        }
+        let value: Value = serde_json::from_str(&self.snapshot(topic)).unwrap_or(Value::Null);
+        match (topic, args.get("panel").and_then(Value::as_str)) {
+            ("panels", Some(panel)) => {
+                let list = value.as_array().cloned().unwrap_or_default();
+                list.iter().find(|p| p["id"] == panel).cloned().ok_or_else(|| {
+                    let ids: Vec<&str> = list.iter().filter_map(|p| p["id"].as_str()).collect();
+                    format!("There is no panel \"{panel}\": the panels are {}.", ids.join(", "))
+                })
+            }
+            _ => Ok(value),
+        }
+    }
+
+    fn agent_run(&mut self, args: &Value) -> Result<Value, String> {
+        let id = args.get("id").and_then(Value::as_str).ok_or("This needs the \"id\" of the command to run; the commands tool lists them.")?;
+        if id.starts_with("agents.") {
+            return Err("An agent cannot change what agents may do: only the user can, in the Agents panel.".into());
+        }
+        if id == "palette.run" {
+            return Err("Agents run commands directly: run the command itself, not the command list's choice.".into());
+        }
+        let given = args.get("args").cloned().unwrap_or(Value::Null);
+        command_docs::check(id, &given)?;
+        let (level, effect) = (self.agents.settings.level, command_docs::effect(id));
+        if !level.allows(effect) {
+            return Err(refusal(id, level, effect));
+        }
+        let before = self.message.clone();
+        let value = self.run(id, &given)?;
+        let said = if self.message != before { self.message.clone() } else { String::new() };
+        Ok(json!({ "value": value, "said": said }))
+    }
+
+    /// Where an agent's place is on the canvas, in view `view`.
+    fn agent_place(&self, at: Option<&Value>, view: usize) -> Result<Place, String> {
+        let at = at.filter(|v| v.is_object()).ok_or("A place is {\"x\", \"y\"} in screen pixels, or {\"world\": [x, y, z]}.")?;
+        let port = self.viewports().get(view).ok_or_else(|| format!("There is no view {view}."))?;
+        let rect = port.rect;
+        if let Some(world) = at.get("world") {
+            let w = crate::tool::world_point(Some(world), "world")?;
+            // The main view follows the camera as it is now; the side views as last drawn.
+            let camera = if view == 0 { &self.camera } else { &port.camera };
+            let seen = camera.project(self.to_local(w), rect[2] / rect[3].max(1.0)).filter(|(u, v)| (0.0..=1.0).contains(u) && (0.0..=1.0).contains(v));
+            let (u, v) = seen.ok_or_else(|| format!("That place is not in view {view}: frame it first with view.frame, or give screen pixels."))?;
+            return Ok(Place { x: rect[0] + u * rect[2], y: rect[1] + v * rect[3], said: format!("{:.2}, {:.2}, {:.2}", w[0], w[1], w[2]) });
+        }
+        let (x, y) = (at.get("x").and_then(Value::as_f64), at.get("y").and_then(Value::as_f64));
+        match (x, y) {
+            (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Ok(Place { x: x as f32, y: y as f32, said: format!("{x:.0}, {y:.0} px") }),
+            _ => Err("A place is {\"x\", \"y\"} in screen pixels, or {\"world\": [x, y, z]}.".into()),
+        }
+    }
+
+    fn agent_pointer(&mut self, args: &Value) -> (Result<Value, String>, String) {
+        let action = args.get("action").and_then(Value::as_str).unwrap_or("").to_string();
+        let what = format!("{action} the pointer");
+        let level = self.agents.settings.level;
+        if level == crate::agent::Level::Look {
+            return (Err(format!("Clicking can change the project, which {} does not allow. The user can give agents Work in the Agents panel.", level.title())), what);
+        }
+        if !["click", "double", "drag", "down", "move", "up"].contains(&action.as_str()) {
+            return (Err("A pointer action is click, double, drag, down, move or up.".into()), what);
+        }
+        let (w, h) = self.canvas;
+        if w > 0.0 && h > 0.0 {
+            self.update(w / h, h);
+        }
+        let view = args.get("view").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let from = match self.agent_place(args.get("at"), view) {
+            Ok(p) => p,
+            Err(why) => return (Err(why), what),
+        };
+        let to = if action == "drag" {
+            match self.agent_place(args.get("to"), view) {
+                Ok(p) => Some(p),
+                Err(why) => return (Err(format!("A drag needs where it ends, \"to\". {why}")), what),
+            }
+        } else {
+            None
+        };
+        let button = match args.get("button").and_then(Value::as_str).unwrap_or("left") {
+            "left" => Button::Left,
+            "right" => Button::Right,
+            "middle" => Button::Middle,
+            _ => return (Err("A button is left, right or middle.".into()), what),
+        };
+        let mut mods = 0u8;
+        for m in args.get("mods").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            mods |= match m {
+                "ctrl" => keymap::CTRL,
+                "alt" => keymap::ALT,
+                "shift" => keymap::SHIFT,
+                "meta" => keymap::META,
+                _ => return (Err("A modifier is ctrl, alt, shift or meta.".into()), what),
+            };
+        }
+        let press = |s: &mut Session, kind: PointerKind, x: f32, y: f32| s.pointer(PointerEvent { kind, x, y, button, mods });
+        match action.as_str() {
+            "click" => {
+                press(self, PointerKind::Down, from.x, from.y);
+                press(self, PointerKind::Up, from.x, from.y);
+            }
+            "double" => {
+                for _ in 0..2 {
+                    press(self, PointerKind::Down, from.x, from.y);
+                    press(self, PointerKind::Up, from.x, from.y);
+                }
+            }
+            "down" => press(self, PointerKind::Down, from.x, from.y),
+            "move" => press(self, PointerKind::Move, from.x, from.y),
+            "up" => press(self, PointerKind::Up, from.x, from.y),
+            _ => {
+                let Some(to) = &to else {
+                    return (Err("A drag needs where it ends, \"to\".".into()), what);
+                };
+                press(self, PointerKind::Down, from.x, from.y);
+                for k in 1..=8 {
+                    let t = k as f32 / 8.0;
+                    press(self, PointerKind::Move, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+                }
+                press(self, PointerKind::Up, to.x, to.y);
+            }
+        }
+        let what = match &to {
+            Some(to) => format!("drag from {} to {}", from.said, to.said),
+            None => format!("{action} at {}", from.said),
+        };
+        (Ok(json!({ "x": from.x, "y": from.y })), what)
+    }
+
+    fn agent_key(&mut self, args: &Value) -> (Result<Value, String>, String) {
+        let given = args.get("chord").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let what = format!("press {given}");
+        let bad = || format!("\"{given}\" is not a key chord: give one such as F, Ctrl+Z or Shift+Delete.");
+        let (body, key) = match given.strip_suffix("++") {
+            Some(rest) => (rest.to_string(), "+".to_string()),
+            None => match given.rsplit_once('+') {
+                Some((mods, key)) => (mods.to_string(), key.to_string()),
+                None => (String::new(), given.clone()),
+            },
+        };
+        let mut mods = 0u8;
+        for m in body.split('+').map(str::trim).filter(|m| !m.is_empty()) {
+            mods |= match m.to_lowercase().as_str() {
+                "ctrl" | "control" => keymap::CTRL,
+                "alt" | "option" => keymap::ALT,
+                "shift" => keymap::SHIFT,
+                "meta" | "cmd" | "command" => keymap::META,
+                _ => return (Err(bad()), what),
+            };
+        }
+        let mut chars = key.chars();
+        let (key, code) = match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii_alphabetic() => (c.to_ascii_lowercase().to_string(), format!("Key{}", c.to_ascii_uppercase())),
+            (Some(c), None) if c.is_ascii_digit() => (c.to_string(), format!("Digit{c}")),
+            _ if key.eq_ignore_ascii_case("space") => (" ".to_string(), "Space".to_string()),
+            _ => (key.clone(), key.clone()),
+        };
+        let Some(chord) = keymap::chord(&key, &code, mods).filter(|_| !key.is_empty()) else {
+            return (Err(bad()), what);
+        };
+        let what = format!("press {chord}");
+        let level = self.agents.settings.level;
+        if self.palette.open && chord != "Escape" {
+            return (Err("The command list is open: close it with Escape, or run the command itself.".into()), what);
+        }
+        if self.capturing.is_some() && level != Level::Full {
+            return (Err(format!("The Keys panel is waiting for a key to bind, which {} does not allow.", level.title())), what);
+        }
+        let resolved = self.keymap.resolve(&chord);
+        let in_hand = self.tool.is_some() || self.drawing.tool.is_some();
+        let effect = match resolved {
+            Some(id) if id.starts_with("agents.") || id == "palette.run" => return (Err("That key runs something only the user may do.".into()), what),
+            Some(id) => command_docs::effect(id),
+            None if in_hand && ["Enter", "Backspace", "Delete"].contains(&chord.as_str()) => Effect::Edit,
+            None => Effect::View,
+        };
+        if !level.allows(effect) || (level == Level::Look && in_hand && chord != "Escape") {
+            return (Err(refusal(resolved.unwrap_or(chord.as_str()), level, effect.max_with_tool(in_hand))), what);
+        }
+        let used = self.key(&key, &code, mods, false);
+        (Ok(json!({ "chord": chord, "used": used, "command": resolved })), what)
+    }
+
+    /// The agents' own commands, which only the user runs.
+    pub(crate) fn agents_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
+        let result = match id {
+            "agents.allow" => (|| {
+                let port = match args.get("port") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(v.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p >= 1024).ok_or("A port is a whole number from 1024 to 65535.")?),
+                };
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(if port.is_some() { self.agents.settings.allow } else { !self.agents.settings.allow });
+                self.agents.settings.allow = on;
+                if let Some(port) = port {
+                    self.agents.settings.port = port;
+                }
+                if !on {
+                    self.agents.connected.clear();
+                }
+                self.say(if on { "Agents are allowed in this tab." } else { "Agents are switched off." });
+                Ok(())
+            })(),
+            "agents.level" => (|| {
+                let level = args.get("level").and_then(Value::as_str).and_then(Level::parse).ok_or("A level is look, work or full.")?;
+                self.agents.settings.level = level;
+                self.say(&format!("Agents may now: {}.", level.title()));
+                Ok(())
+            })(),
+            "agents.stop" => {
+                self.agents.stopped = true;
+                self.say("Agents stopped: they can only read their state until you press Resume.");
+                Ok(())
+            }
+            "agents.resume" => {
+                self.agents.stopped = false;
+                self.say("Agents may carry on.");
+                Ok(())
+            }
+            "agents.clear" => {
+                self.agents.steps.clear();
+                Ok(())
+            }
+            _ => return None,
+        };
+        if result.is_ok() {
+            self.touch_all(&["agents", "settings"]);
+        }
+        Some(result)
+    }
+
+    pub(crate) fn agents_snapshot(&self) -> Value {
+        let a = &self.agents;
+        json!({
+            "allow": a.settings.allow,
+            "level": a.settings.level.id(),
+            "levels": Level::ALL.map(|l| json!({ "id": l.id(), "title": l.title() })),
+            "port": a.settings.port,
+            "stopped": a.stopped,
+            "hidden": a.hidden,
+            "connected": a.connected,
+            "steps": a.steps.iter().rev().collect::<Vec<_>>(),
+            "last": a.steps.back().map(|r| format!("{}: {}", r.agent, r.what)),
+        })
+    }
+}
+
+impl Effect {
+    /// What a key needs when a tool is in hand: what the tool makes.
+    fn max_with_tool(self, in_hand: bool) -> Effect {
+        if in_hand && self == Effect::View {
+            Effect::Edit
+        } else {
+            self
+        }
+    }
+}
