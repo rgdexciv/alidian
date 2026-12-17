@@ -2,14 +2,34 @@
 
 use super::session::{corners, sides};
 use super::tools::ToolKind;
-use super::{geom, Object, Shape};
-use crate::panel::{button, group, labelled, row, run, text, toggle, unless, with, Widget};
+use super::{geom, Object, ObjectId, Shape};
+use crate::panel::{button, group, heading, labelled, row, run, text, toggle, unless, with, Widget};
 use crate::session::Session;
 use glam::{DVec2, DVec3};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
-/// At most this many objects or steps are listed by name.
+/// At most this many steps are listed by name.
 const LISTED: usize = 200;
+/// An open group of the Draw list shows this many objects at first, and
+/// "Show more" adds as many.
+const ROWS: usize = 50;
+/// A drawing of at most this many objects starts with every group open.
+const OPEN_UP_TO: usize = 20;
+
+/// What the Draw panel's list of drawn objects shows. It is the person's
+/// view of the list, never part of the project. A group goes by its label's
+/// id, and by "" when its objects have no label.
+#[derive(Debug, Default)]
+pub struct Listing {
+    /// The groups the person opened or closed.
+    folds: BTreeMap<String, bool>,
+    /// How many objects an open group lists, once more were asked for.
+    rows: BTreeMap<String, usize>,
+    /// The one selected object its group was closed over: that group stays
+    /// closed until something else is selected.
+    closed_over: Option<ObjectId>,
+}
 /// A Z strip draws at most this many points, and marks every corner up to `MARKED`.
 const PLOTTED: usize = 1000;
 const MARKED: usize = 50;
@@ -41,6 +61,123 @@ impl Session {
             Shape::Cuboid { size, .. } => rows.push(["Footprint".into(), self.units.area(size[0] * size[1])]),
         }
         rows
+    }
+
+    /// The group a drawn object is listed in: its label's id, or "" when it
+    /// has no label or its label is no longer in the list.
+    fn list_key<'a>(&'a self, o: &'a Object) -> &'a str {
+        o.label.as_deref().filter(|id| self.labels.taxonomy.find(id).is_some()).unwrap_or("")
+    }
+
+    /// The selected object, when exactly one is.
+    fn one_selected(&self) -> Option<&Object> {
+        let mut ids = self.drawing.selected.iter();
+        match (ids.next(), ids.next()) {
+            (Some(id), None) => self.drawing.objects.get(id),
+            _ => None,
+        }
+    }
+
+    /// Whether a group of the list is shown open. The one selected object
+    /// opens its group, unless the group was closed over it; else it is as
+    /// the person left it; untouched, a small drawing is open and a large
+    /// one closed.
+    fn list_open(&self, key: &str) -> bool {
+        let d = &self.drawing;
+        let revealed = self.one_selected().is_some_and(|o| self.list_key(o) == key && d.listing.closed_over.as_ref() != Some(&o.id));
+        revealed || d.listing.folds.get(key).copied().unwrap_or(d.objects.len() <= OPEN_UP_TO)
+    }
+
+    /// The group a list command names: a label's id, or "" with none named.
+    fn list_group(&self, args: &Value) -> Result<String, String> {
+        match args.get("label").and_then(Value::as_str).map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) if self.labels.taxonomy.find(id).is_some() => Ok(id.to_string()),
+            Some(_) => Err("There is no such label.".into()),
+            None => Ok(String::new()),
+        }
+    }
+
+    /// Open or close a group of the list; with neither said, flip what is shown.
+    pub(crate) fn list_fold(&mut self, args: &Value) -> Result<(), String> {
+        let key = self.list_group(args)?;
+        let open = args.get("open").and_then(Value::as_bool).unwrap_or(!self.list_open(&key));
+        // The one selected object, when this is its group.
+        let held = self.one_selected().filter(|o| self.list_key(o) == key).map(|o| o.id.clone());
+        let listing = &mut self.drawing.listing;
+        if open {
+            if held.is_some() {
+                listing.closed_over = None;
+            }
+        } else {
+            // Closed, a group goes back to its first rows; closed over the
+            // selection, it stays closed while that object is the one selected.
+            listing.rows.remove(&key);
+            if held.is_some() {
+                listing.closed_over = held;
+            }
+        }
+        listing.folds.insert(key, open);
+        Ok(())
+    }
+
+    /// List the next rows of a group, never more than it holds.
+    pub(crate) fn list_more(&mut self, args: &Value) -> Result<(), String> {
+        let key = self.list_group(args)?;
+        let count = self.drawing.objects.iter().filter(|o| self.list_key(o) == key).count();
+        let rows = self.drawing.listing.rows.get(&key).copied().unwrap_or(ROWS);
+        self.drawing.listing.rows.insert(key, (rows + ROWS).min(count.max(ROWS)));
+        Ok(())
+    }
+
+    /// Forget the object a group was closed over once it is no longer the
+    /// one selected, so selecting it afresh opens its group again.
+    pub(crate) fn list_tidy(&mut self) {
+        let d = &mut self.drawing;
+        if d.listing.closed_over.as_ref().is_some_and(|id| d.selected.len() != 1 || !d.selected.contains(id)) {
+            d.listing.closed_over = None;
+        }
+    }
+
+    /// The drawn objects: a fold for each label that has objects, in the
+    /// label list's order, then one for the objects with no label. Only an
+    /// open fold sends its rows, so the panel stays light however much is drawn.
+    fn drawn_list(&self) -> Vec<Widget> {
+        let d = &self.drawing;
+        if d.objects.is_empty() {
+            return Vec::new();
+        }
+        let mut groups: BTreeMap<&str, Vec<&Object>> = BTreeMap::new();
+        for o in d.objects.iter() {
+            groups.entry(self.list_key(o)).or_default().push(o);
+        }
+        let one = self.one_selected().map(|o| &o.id);
+        let row = |o: &Object| Widget::Button { label: o.name.clone(), title: format!("Select {}", o.name), pressed: Some(d.selected.contains(&o.id)), disabled: false, primary: false, run: run("draw.select", json!({ "id": o.id.0 })) };
+        let mut out = vec![heading(&format!("Drawn ({})", d.objects.len()))];
+        let labels = self.labels.taxonomy.classes.iter().map(|c| (c.id.as_str(), c.name.as_str(), Some(c.color)));
+        for (key, title, rgb) in labels.chain([("", "No label", None)]) {
+            let Some(mine) = groups.get(key) else {
+                continue;
+            };
+            let selected = mine.iter().filter(|o| d.selected.contains(&o.id)).count();
+            let open = self.list_open(key);
+            let mut items = Vec::new();
+            if open {
+                let shown = d.listing.rows.get(key).copied().unwrap_or(ROWS).min(mine.len());
+                items.extend(mine[..shown].iter().map(|o| row(o)));
+                // The one selected object is in sight even beyond the rows shown.
+                if let Some(o) = mine[shown..].iter().find(|o| Some(&o.id) == one) {
+                    items.push(row(o));
+                }
+                let left = mine.len() - shown;
+                if left > 0 {
+                    let next = left.min(ROWS);
+                    items.push(button(&format!("Show {next} more"), &format!("List the next {next} of {title}: {shown} of {} are listed", mine.len()), run("draw.list_more", json!({ "label": key }))));
+                }
+            }
+            let note = if selected > 0 { format!("{selected} selected") } else { String::new() };
+            out.push(Widget::Fold { label: title.to_string(), count: mine.len(), note, open, rgb, run: run("draw.list_fold", json!({ "label": key })), items });
+        }
+        out
     }
 
     pub(crate) fn draw_panel(&self) -> Vec<Widget> {
@@ -114,18 +251,7 @@ impl Session {
             out.push(group("Heights", items));
         }
 
-        if !d.objects.is_empty() {
-            let mut items: Vec<Widget> = d
-                .objects
-                .iter()
-                .take(LISTED)
-                .map(|o| Widget::Button { label: o.name.clone(), title: format!("Select {}", o.name), pressed: Some(d.selected.contains(&o.id)), disabled: false, primary: false, run: run("draw.select", json!({ "id": o.id.0 })) })
-                .collect();
-            if d.objects.len() > LISTED {
-                items.push(text(format!("and {} more", d.objects.len() - LISTED), "dim"));
-            }
-            out.push(group(format!("Drawn ({})", d.objects.len()), items));
-        }
+        out.extend(self.drawn_list());
         out
     }
 

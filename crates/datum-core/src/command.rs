@@ -107,6 +107,8 @@ static COMMANDS: &[Spec] = &[
     spec("draw.delete", "Delete the selection", "Draw", &["Delete"], true),
     spec("draw.select", "Select a drawn object", "Draw", &[], false),
     spec("draw.select_none", "Select nothing", "Draw", &[], true),
+    spec("draw.list_fold", "Open or close a group in the list of drawn objects", "Draw", &[], false),
+    spec("draw.list_more", "List more of a group of drawn objects", "Draw", &[], false),
     spec("draw.select_all", "Select every drawn object", "Draw", &["Ctrl+A"], true),
     spec("draw.clear", "Start a new drawing", "Draw", &[], true),
     spec("draw.rename", "Rename a drawn object", "Draw", &[], false),
@@ -361,6 +363,7 @@ impl Session {
         self.agents.run_depth -= 1;
         if self.agents.run_depth == 0 {
             self.agents.outer = None;
+            self.list_tidy();
             if result.is_ok() && crate::agent::process::logged(id) {
                 let said = if self.message != before { self.message.clone() } else { String::new() };
                 self.note_step(id, args, &said);

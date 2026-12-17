@@ -127,6 +127,8 @@ pub struct Drawing {
     pub(crate) earlier: Vec<String>,
     /// The project as it was before one was opened, for undoing the open.
     pub(crate) before_open: Option<String>,
+    /// What the Draw panel's list shows: which groups are open, how many rows.
+    pub(crate) listing: super::panels::Listing,
 }
 
 impl Default for Drawing {
@@ -147,6 +149,7 @@ impl Default for Drawing {
             extra: serde_json::Map::new(),
             before_open: None,
             earlier: Vec::new(),
+            listing: super::panels::Listing::default(),
         }
     }
 }

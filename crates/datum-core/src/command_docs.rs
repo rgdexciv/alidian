@@ -162,6 +162,12 @@ static TABLE: &[Doc] = &[
     d("draw.select", &[r("id", T, "The id of a drawn object, from the draw topic."), o("add", Bool, "Add to the selection instead of replacing it.")], r#"{"id": "obj-line"}"#),
     d("draw.rename", &[r("id", T, "The id of a drawn object."), o("name", T, "Its new name.")], r#"{"id": "obj-line", "name": "Kerb"}"#),
     d(
+        "draw.list_fold",
+        &[o("label", T, "The group of the Draw panel's list, by its label's id from the labels topic; left out, the objects with no label."), o("open", Bool, "Open (true) or closed (false); left out, it flips.")],
+        r#"{"label": "car", "open": true}"#,
+    ),
+    d("draw.list_more", &[o("label", T, "The group of the Draw panel's list, by its label's id from the labels topic; left out, the objects with no label.")], r#"{"label": "car"}"#),
+    d(
         "draw.update",
         &[
             r("id", T, "The id of a drawn box."),
@@ -413,6 +419,8 @@ pub fn effect(id: &str) -> Effect {
         "draw.select",
         "draw.select_all",
         "draw.select_none",
+        "draw.list_fold",
+        "draw.list_more",
         "draw.offset_distance",
         "draw.tolerance",
         "label.pick",

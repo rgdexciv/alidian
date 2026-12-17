@@ -220,6 +220,12 @@ impl Session {
     }
 
     pub fn pointer(&mut self, ev: PointerEvent) {
+        self.pointer_event(ev);
+        // A click may have moved the selection: the Draw list follows it.
+        self.list_tidy();
+    }
+
+    fn pointer_event(&mut self, ev: PointerEvent) {
         self.someone_works();
         if !(ev.x.is_finite() && ev.y.is_finite()) {
             return;

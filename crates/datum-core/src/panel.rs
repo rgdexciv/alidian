@@ -75,6 +75,19 @@ pub enum Widget {
     Progress { label: String, value: f64 },
     /// A boxed group with a title, such as one measurement.
     Card { title: String, testid: &'static str, state: String, items: Vec<Widget> },
+    /// A titled list that opens and closes: `run` flips it. `count` is how
+    /// many things it holds, listed or not; `note` says more beside the
+    /// title; `rgb` is a dot of colour before it. A closed fold has no items.
+    Fold {
+        label: String,
+        count: usize,
+        note: String,
+        open: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rgb: Option<[u8; 3]>,
+        run: Run,
+        items: Vec<Widget>,
+    },
     /// Something only the page can do: "open" a file, save a "picture" or
     /// "picture2" (double size), save the "csv" of measurements, or "export"
     /// a scene (`args` then holds scene, name and format).
@@ -716,6 +729,15 @@ impl Session {
                 self.keys_filter = args.get("text").and_then(Value::as_str).unwrap_or("").chars().take(80).collect();
                 self.panels_rev = self.panels_rev.wrapping_add(1);
                 Ok(())
+            }
+            // What the lists show is the person's view, not the project:
+            // only the panels change.
+            "draw.list_fold" | "draw.list_more" => {
+                let done = if id == "draw.list_fold" { self.list_fold(args) } else { self.list_more(args) };
+                if done.is_ok() {
+                    self.panels_rev = self.panels_rev.wrapping_add(1);
+                }
+                done
             }
             "keys.capture" => match args.get("id").and_then(Value::as_str).and_then(command::find) {
                 Some(spec) => {
