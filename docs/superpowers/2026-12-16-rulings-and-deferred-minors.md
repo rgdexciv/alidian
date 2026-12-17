@@ -513,3 +513,52 @@ From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`
 - two tabs connecting in the same instant can both win the page slot.
 - progress can go down across a call's phases.
 - agent.ts holds the .datum rule and some user-facing sentences (against "no rule in agent.ts").
+
+## MCP deferred minors fixed (2026-12-17)
+
+All 22 deferred minors of the MCP block were fixed the same day, each with a
+test that failed first (ledger `.superpowers/minors-2026-12-17/progress.md`).
+
+| # | Minor | Fixed in |
+|---|---|---|
+| 1 | `.incoming` never swept | d7becb1 (swept at hub start, files older than an hour), ca57eed (a failed save leaves no bytes) |
+| 2 | a page-made file could replace one that appeared | ca57eed (`move_new`: the name is taken first) |
+| 3 | recipe file and picture read without a limit | ca57eed (1 MB, 256 MB, checked before reading) |
+| 4 | recipes without a size cap | c62fedc (64 KB each, 1 MB together) |
+| 5 | busy message every 2 s for ever | edff7a0 (said once, shown in the panel, retries back off) |
+| 6 | a tab takeover is silent | aa15873, edff7a0 (the tab names its page load; the next call is refused once, saying so) |
+| 7 | two first runs make two secrets | 951bb6a (the settings file is made whole in one step) |
+| 8 | mapped network drive unusable | ca57eed (allowed folders are taken and shown by the name given) |
+| 9 | setup commands and recording discard at Look | c62fedc (settings and recording are Work; the user's recording or run, Full) |
+| 10 | guide said Look changes nothing | edff7a0 |
+| 11 | restore dropped log entries of point changes that stay | edff7a0 |
+| 12 | control points logged under the user's name | edff7a0 (`agent_run_as`) |
+| 13 | Agents panel gaps | edff7a0 (Port field, "connects", local network note, web agents, Save as file) |
+| 14 | install: sorted keys, unreadable Codex config, moved program | bf98e9f |
+| 15 | HTTP client hanging up did not cancel | 187036a |
+| 16 | checkpoint id clash; list read every file whole | 951bb6a (made new; a head line) |
+| 17 | section row count could wrap on wasm32 | c62fedc |
+| 18 | a cancelled open stayed at "…" | edff7a0 |
+| 19 | a file changing size misaligned an open | d7becb1 |
+| 20 | two tabs at once could both win | d7becb1 |
+| 21 | progress could go down | d7becb1 |
+| 22 | agent.ts held a rule and sentences | edff7a0 |
+
+### Rulings made while fixing them
+
+1. Look may still save files (always new names, never over one); the guide was corrected rather than the level narrowed — cost if wrong: a Look agent can add files to your folders.
+2. After a takeover the agent's first call is refused once, not only warned — cost: one extra call.
+3. A call that sends files reports sending as the first half of its progress and the page's work as the second — cost: the bar's halves are not in proportion to time.
+4. `.incoming` files older than one hour are swept when a hub starts — cost: a transfer stalled over an hour loses its file.
+5. Caps: a recipe 64 KB, the recipes kept 1 MB, a recipe file read 1 MB, a picture 256 MB — cost: a larger one is refused.
+6. units.set, import.large_above, view.budget, layout.save and recipe.record need Work; discarding the user's recording or ending the user's recipe run needs Full control; those settings stay out of the processing log — cost: a Look agent cannot change them.
+7. A restore keeps the log entries since the checkpoint for seg.paint, analysis.apply, analysis.undo, and analysis.run of the kinds whose results stay — cost: a point change made by another command would not be listed.
+8. Order-keeping JSON for install is written in the crate, not serde_json's preserve_order (which would change the engine's JSON order through feature unification) — none.
+9. WSL debug builds keep line tables only (the build cache filled C: twice more) — cost: debuggers see less.
+10. Two timing-bound hub tests were made robust to a loaded machine — none.
+11. The folder the user gave for `DATUM_HOME` is an alias too — none.
+
+### Incidents
+
+- Commit 187036a went in while a timing-bound hub test failed (flaky, unrelated to its change); the test was fixed in 802471e.
+- C: filled again (0 bytes free, WSL would not start): the debug build cache (20 GB) and Remote Desktop client trace logs in Temp were deleted, the WSL disk trimmed; C: had 15.5 GB free after.
