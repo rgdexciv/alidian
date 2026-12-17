@@ -182,6 +182,20 @@ fn open_is_gated_by_level_and_names_the_kind() {
 }
 
 #[test]
+fn a_project_file_never_opens_under_another_kind() {
+    // The page opens any .datum file as a project, which replaces the
+    // project: so it opens only as a project, at Full control.
+    let mut s = allowed("work");
+    for kind in ["cloud", "orthophoto", "labels", "controls", "packages"] {
+        let why = refused(call(&mut s, "open", json!({ "files": [{ "name": "a.las", "size": 1 }, { "name": "Job.DATUM", "size": 10 }], "as": kind })));
+        assert!(why.contains("project"), "{kind}: {why}");
+    }
+    let mut full = allowed("full");
+    assert!(refused(call(&mut full, "open", json!({ "files": [{ "name": "job.datum", "size": 10 }], "as": "cloud" }))).contains("project"));
+    assert_eq!(ok(call(&mut full, "open", json!({ "files": [{ "name": "job.datum", "size": 10 }], "as": "project" })))["as"], "project");
+}
+
+#[test]
 fn a_checkpoint_round_trips_measurements_and_clips() {
     let mut s = allowed("full");
     things(&mut s);

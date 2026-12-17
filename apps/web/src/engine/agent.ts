@@ -172,6 +172,12 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
         return "";
       }
     };
+    // A .datum file opens as a project only (the engine refuses it under any
+    // other kind too): the importer would otherwise open it as one.
+    if (kind !== "project" && kind !== "folder" && files.some((f) => /\.datum$/i.test(f.name))) {
+      failed(id, step, "A .datum file is a project: open it as a project.");
+      return;
+    }
     let ok = true;
     if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh));
     else if (kind === "orthophoto") bridge.openMany(files, true);

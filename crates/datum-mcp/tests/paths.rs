@@ -169,3 +169,43 @@ fn a_path_given_in_another_case_or_through_a_parent_still_finds_its_place() {
         assert!(folders.existing(&upper.to_string_lossy()).is_ok());
     }
 }
+
+#[test]
+fn network_paths_are_refused_before_anything_is_touched() {
+    let home = scratch("unc").join("Datum");
+    let config = Config::load(Some(home), &[]).unwrap();
+    let folders = Folders::new(&config);
+    for asked in [r"\\203.0.113.9\share\site.las", "//203.0.113.9/share/site.las", r"\\203.0.113.9\share\new\", r"\\?\UNC\203.0.113.9\share\a.las"] {
+        let why = folders.existing(asked).unwrap_err();
+        assert!(why.contains("network") || why.contains("device"), "{asked}: {why}");
+        assert!(folders.new_file(asked, "a.las").is_err(), "{asked}");
+        assert!(folders.check(asked).is_err(), "{asked}");
+    }
+}
+
+#[test]
+fn a_path_outside_is_refused_by_its_text_first() {
+    let home = scratch("lexical").join("Datum");
+    let config = Config::load(Some(home.clone()), &[]).unwrap();
+    let folders = Folders::new(&config);
+    // A folder beside the home that does not exist: refused as outside, not "not found".
+    let beside = home.parent().unwrap().join("Elsewhere").join("x.las");
+    assert!(folders.existing(&beside.to_string_lossy()).unwrap_err().contains("outside"));
+    assert!(folders.new_file(&beside.to_string_lossy(), "x.las").unwrap_err().contains("outside"));
+    assert!(!home.parent().unwrap().join("Elsewhere").exists(), "nothing made outside");
+    // Inside written in another case (Windows): still inside.
+    if cfg!(windows) {
+        let upper = PathBuf::from(home.to_string_lossy().to_uppercase()).join("new.csv");
+        assert!(folders.new_file(&upper.to_string_lossy(), "new.csv").is_ok());
+    }
+    // A link outside that leads inside is still a path outside by its text:
+    // nothing outside is followed before the text is found inside.
+    #[cfg(unix)]
+    {
+        let link = home.parent().unwrap().join("door");
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        fs::write(home.join("site.las"), b"LASF").unwrap();
+        assert!(folders.existing(&link.join("site.las").to_string_lossy()).unwrap_err().contains("outside"));
+        assert!(folders.new_file(&link.join("b.csv").to_string_lossy(), "b.csv").unwrap_err().contains("outside"));
+    }
+}

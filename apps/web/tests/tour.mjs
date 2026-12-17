@@ -232,6 +232,14 @@ async function tour(browser, theme) {
   await run(page, "view.top");
   await settle(page);
   await shoot(page, theme, "19-tracking");
+
+  // Agents: the Agents panel with agents allowed, its level and its steps.
+  await run(page, "agents.allow", { on: true });
+  await run(page, "agents.level", { level: "work" });
+  await run(page, "layout.show_agents");
+  await settle(page);
+  await shoot(page, theme, "20-agents");
+  await run(page, "agents.allow", { on: false });
   await page.close();
 }
 

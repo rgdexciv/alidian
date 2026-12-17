@@ -37,6 +37,12 @@ fn bad_name(asked: &str) -> Option<String> {
     if asked.starts_with("\\\\?\\") || asked.starts_with("\\\\.\\") || asked.starts_with("//?/") || asked.starts_with("//./") {
         return Some(format!("\"{asked}\" names a device path, which agents may not use."));
     }
+    // A network place (\\host\share, //host/share, or the two slashes mixed):
+    // refused before anything is looked up, so no connection is ever made to
+    // it (on Windows, one would hand the host the user's sign-in hash).
+    if asked.starts_with("\\\\") || asked.starts_with("//") || asked.starts_with("\\/") || asked.starts_with("/\\") {
+        return Some(format!("\"{asked}\" names a network place, which agents may not use: copy the files into the Datum folder."));
+    }
     for part in asked.split(['/', '\\']) {
         let stem = part.split('.').next().unwrap_or("").trim().to_lowercase();
         if DEVICES.contains(&stem.as_str()) {
@@ -59,6 +65,19 @@ impl Folders {
         self.roots.iter().any(|r| p.starts_with(r))
     }
 
+    /// Whether a path is inside by its text alone (ignoring case on Windows,
+    /// whose file names ignore it), checked before the file system is asked
+    /// anything about it.
+    fn inside_text(&self, p: &Path) -> bool {
+        if cfg!(windows) {
+            let low = |q: &Path| PathBuf::from(q.to_string_lossy().to_lowercase());
+            let p = low(p);
+            self.roots.iter().any(|r| p.starts_with(low(r)))
+        } else {
+            self.inside(p)
+        }
+    }
+
     fn outside(&self, asked: &str) -> String {
         let list: Vec<String> = self.roots.iter().map(|r| r.display().to_string()).collect();
         format!("\"{asked}\" is outside the folders agents may use: {}.", list.join(", "))
@@ -73,6 +92,10 @@ impl Folders {
         }
         let given = Path::new(asked);
         let full = lexical(&if given.is_absolute() { given.to_path_buf() } else { self.home.join(given) });
+        // Inside by its text first: nothing outside is looked up or followed.
+        if !self.inside_text(&full) {
+            return Err(self.outside(asked));
+        }
         let mut there = full.as_path();
         while !there.exists() {
             there = there.parent().ok_or_else(|| self.outside(asked))?;

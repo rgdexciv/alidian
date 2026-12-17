@@ -263,6 +263,11 @@ impl Session {
             None if names.len() == 1 && ext(&names[0]) == "datum" => "project".into(),
             None => "cloud".into(),
         };
+        // The page opens any .datum file as a project, which replaces the
+        // project: so one opens only as a project, at Full control.
+        if kind != "project" && kind != "folder" && names.iter().any(|n| ext(n) == "datum") {
+            return (Err("A .datum file is a project: open it with \"as\": \"project\", which needs Full control.".into()), what);
+        }
         let effect = match kind.as_str() {
             "project" | "labels" => Effect::Destroy,
             _ => Effect::Edit,

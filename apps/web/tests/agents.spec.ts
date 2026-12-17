@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { lasPoints } from "./files";
+import { lasHills, lasPoints } from "./files";
 import { ready, run, topic } from "./helpers";
 
 // The whole road an agent takes: the real datum-mcp program, started here
@@ -122,6 +122,58 @@ function yard(): Buffer {
 let home = "";
 let child: ChildProcess | null = null;
 
+/** The program started over a folder holding `files`, the tab allowing agents at full level, connected. */
+async function begin(page: Page, files: Record<string, Buffer>): Promise<Client> {
+  home = mkdtempSync(join(tmpdir(), "datum-journey-"));
+  for (const [name, bytes] of Object.entries(files)) writeFileSync(join(home, name), bytes);
+  const started = await launch(home);
+  child = started.child;
+  const agent = new Client(started.url);
+  await agent.start();
+  await ready(page);
+  await run(page, "view.motion", { on: false });
+  await run(page, "agents.allow", { on: true, port: PORT });
+  await run(page, "agents.level", { level: "full" });
+  await expect.poll(async () => JSON.parse(await agent.ok("datum_status")).connected, { timeout: 20_000 }).toBe(true);
+  return agent;
+}
+
+/** How many pixels in the square of `half` around (x, y), as fractions of the picture, differ between two PNGs. */
+function differ(page: Page, a: Buffer, b: Buffer, x: number, y: number, half: number): Promise<number> {
+  return page.evaluate(
+    async ([one, two, u, v, h]) => {
+      const read = async (data: string) => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+        g.drawImage(bitmap, 0, 0);
+        return g.getImageData(0, 0, bitmap.width, bitmap.height);
+      };
+      const [p, q] = [await read(one as string), await read(two as string)];
+      const cx = Math.round((u as number) * p.width);
+      const cy = Math.round((v as number) * p.height);
+      let count = 0;
+      for (let j = Math.max(0, cy - (h as number)); j <= Math.min(p.height - 1, cy + (h as number)); j++)
+        for (let i = Math.max(0, cx - (h as number)); i <= Math.min(p.width - 1, cx + (h as number)); i++) {
+          const k = (j * p.width + i) * 4;
+          if (Math.abs(p.data[k] - q.data[k]) + Math.abs(p.data[k + 1] - q.data[k + 1]) + Math.abs(p.data[k + 2] - q.data[k + 2]) > 60) count++;
+        }
+      return count;
+    },
+    [a.toString("base64"), b.toString("base64"), x, y, half] as const,
+  );
+}
+
+/** The open cloud's points by class, from every point. */
+async function classes(agent: Client): Promise<Record<string, number>> {
+  return JSON.parse(await agent.ok("datum_query", { ask: { query: "classes" } })).classes;
+}
+
+/** Close every open cloud. */
+async function closeAll(page: Page, agent: Client) {
+  for (const scene of (await topic<{ scenes: Array<{ id: number }> }>(page, "scene")).scenes) await agent.ok("datum_run", { id: "scene.close", args: { id: scene.id } });
+  await expect.poll(async () => (await topic<{ scenes: unknown[] }>(page, "scene")).scenes.length).toBe(0);
+}
+
 test.afterEach(() => {
   child?.kill();
   child = null;
@@ -212,4 +264,101 @@ test("an agent drives the tab through datum-mcp, and the user keeps control", as
   const off = await agent.tool("datum_run", { id: "view.top" });
   expect(off.error).toBe(true);
   expect(off.text).toContain("Allow agents");
+});
+
+test("work goes on while the tab is hidden", async ({ page }) => {
+  const agent = await begin(page, { "yard.las": yard() });
+  // Hidden: the browser stops animation frames, so only datum-mcp's ticks step the engine.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    window.requestAnimationFrame = () => 0;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => JSON.parse(await agent.ok("datum_status")).page?.hidden).toBe(true);
+  await agent.ok("datum_open", { path: "yard.las" });
+  await agent.ok("datum_wait", { seconds: 60 });
+  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
+  await agent.ok("datum_wait", { seconds: 60 });
+  expect(await agent.ok("datum_read", { topic: "analysis" })).toContain("Points by class");
+  expect(await classes(agent)).toEqual({ "2 Ground": 1500, "6 Building": 500 });
+});
+
+test("marks are painted on the picture and edge ticks from above", async ({ page }) => {
+  const agent = await begin(page, { "yard.las": yard() });
+  await agent.ok("datum_open", { path: "yard.las" });
+  await agent.ok("datum_wait", { seconds: 60 });
+  // Straight down, without perspective: the view edge coordinates are read from.
+  await agent.ok("datum_run", { id: "nav.topdown" });
+  await agent.ok("datum_run", { id: "view.fit" });
+  await agent.ok("datum_run", { id: "measure.add", args: { kind: "distance", points: [[1_005, 2_005, 100.1], [1_030, 2_025, 100.6]] } });
+  const plain = await agent.tool("datum_look", { width: 800 });
+  const marked = await agent.tool("datum_look", { marks: true, width: 800 });
+  expect(plain.text).toBe("No marks.");
+  const at = marked.text.match(/at ([\d.]+), ([\d.]+) of the picture/);
+  expect(at, marked.text).toBeTruthy();
+  const [u, v] = [Number(at![1]), Number(at![2])];
+  expect(await differ(page, plain.images[0], marked.images[0], u, v, 8)).toBeGreaterThan(40);
+  // Away from the mark the two pictures are the same.
+  expect(await differ(page, plain.images[0], marked.images[0], u > 0.5 ? 0.1 : 0.9, v > 0.5 ? 0.1 : 0.9, 8)).toBe(0);
+
+  const grid = await agent.tool("datum_look", { grid: true, width: 800 });
+  const ticks = JSON.parse(grid.text.split("Edge coordinates: ")[1] ?? "[]") as Array<{ edge: string; at: number; text: string }>;
+  const bottom = ticks.find((t) => t.edge === "bottom" && t.at > 0.1 && t.at < 0.9);
+  expect(bottom, grid.text).toBeTruthy();
+  expect(ticks.some((t) => t.edge === "left")).toBe(true);
+  expect(await differ(page, plain.images[0], grid.images[0], bottom!.at, 0.985, 6)).toBeGreaterThan(5);
+});
+
+test("a large cloud changed by an analysis opens from its source with fresh", async ({ page }) => {
+  const agent = await begin(page, { "hills.las": lasHills(30_000) });
+  await agent.ok("datum_run", { id: "import.large_above", args: { points: 10_000 } });
+  const job = page.getByTestId("job").filter({ has: page.getByText("hills.las", { exact: true }) });
+  await agent.ok("datum_open", { path: "hills.las" });
+  await agent.ok("datum_wait", { seconds: 90 });
+  await expect(job).toContainText("indexed in parts");
+  const fromFile = await classes(agent);
+  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "classify" } } });
+  await agent.ok("datum_wait", { seconds: 90 });
+  const classified = await classes(agent);
+  expect(classified).not.toEqual(fromFile);
+
+  // Opened again, the same file is the kept index, changed by the analysis.
+  await closeAll(page, agent);
+  await agent.ok("datum_open", { path: "hills.las" });
+  await agent.ok("datum_wait", { seconds: 90 });
+  await expect(job).toContainText("opened at once");
+  expect(await classes(agent)).toEqual(classified);
+
+  // Fresh reads the file again: its own classes.
+  await closeAll(page, agent);
+  await agent.ok("datum_open", { path: "hills.las", fresh: true });
+  await agent.ok("datum_wait", { seconds: 90 });
+  await expect(job).toContainText("indexed in parts");
+  await expect(job).not.toContainText("opened at once");
+  expect(await classes(agent)).toEqual(fromFile);
+});
+
+test("a recorded recipe replays over two files and saves each file's results", async ({ page }) => {
+  const agent = await begin(page, { "yard.las": yard(), "a.las": yard(), "b.las": yard() });
+  await agent.ok("datum_open", { path: "yard.las" });
+  await agent.ok("datum_wait", { seconds: 60 });
+  await agent.ok("datum_recipe", { action: "record" });
+  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
+  await agent.ok("datum_wait", { seconds: 60 });
+  await agent.ok("datum_recipe", { action: "keep", name: "Count classes" });
+  expect(JSON.parse(await agent.ok("datum_recipe", { action: "show", name: "Count classes" })).steps).toHaveLength(1);
+  await closeAll(page, agent);
+
+  const said = await agent.ok("datum_recipe", { action: "run", name: "Count classes", files: ["a.las", "b.las"], save: ["cloud:las", "report"] });
+  expect(said, said).not.toContain("failed");
+  for (const stem of ["a", "b"]) {
+    const made = readdirSync(join(home, "out", stem));
+    const las = made.find((n) => n.endsWith(".las"));
+    expect(las, made.join(", ")).toBeTruthy();
+    expect(lasCount(readFileSync(join(home, "out", stem, las!)))).toBe(2000);
+    expect(made.some((n) => n.endsWith(".html")), made.join(", ")).toBe(true);
+  }
+  // Each file's summary is a result of its own.
+  const results = JSON.parse(await agent.ok("datum_read", { topic: "analysis" })).results as Array<{ cloud: string }>;
+  expect(results.map((r) => r.cloud)).toEqual(expect.arrayContaining(["a.las", "b.las"]));
 });
