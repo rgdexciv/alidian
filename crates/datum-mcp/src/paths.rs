@@ -78,6 +78,22 @@ impl Folders {
         Ok(full)
     }
 
+    /// Whether a place to write is inside the allowed folders, links followed
+    /// as far as they exist; nothing is made.
+    pub fn check(&self, asked: &str) -> Result<(), String> {
+        let place = self.place(asked)?;
+        let mut there = place.as_path();
+        while !there.exists() {
+            there = there.parent().ok_or_else(|| self.outside(asked))?;
+        }
+        let real = fs::canonicalize(there).map_err(|_| self.outside(asked))?;
+        if self.inside(&real) {
+            Ok(())
+        } else {
+            Err(self.outside(asked))
+        }
+    }
+
     /// A file or folder that is there, to read.
     pub fn existing(&self, asked: &str) -> Result<PathBuf, String> {
         let place = self.place(asked)?;
@@ -96,7 +112,10 @@ impl Folders {
             return Err(why);
         }
         let mut target = if asked.trim().is_empty() { self.home.join(fallback) } else { self.place(asked)? };
-        if target.is_dir() {
+        // A folder: one there, one named with a slash at the end, or a new
+        // name without an extension (Datum's files all have one).
+        let new_folder = !target.exists() && (asked.ends_with(['/', '\\']) || target.extension().is_none()) && !asked.trim().is_empty();
+        if target.is_dir() || new_folder {
             target = target.join(fallback);
         }
         let name = target.file_name().map(|n| n.to_string_lossy().to_string()).ok_or_else(|| format!("\"{asked}\" names no file."))?;

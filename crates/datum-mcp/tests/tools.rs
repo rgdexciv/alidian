@@ -1,0 +1,410 @@
+//! The fourteen tools agents use, against a pretend Datum tab that answers
+//! as the engine does: status, commands, run (a checkpoint first when the
+//! project changed), read, files, open (bytes sent), save (written, never
+//! over a file), look (a picture and its marks), pointer, key, wait (with
+//! progress, ended by Stop), query, recipes (over files), checkpoints.
+
+use datum_mcp::checkpoint::Store;
+use datum_mcp::config::Config;
+use datum_mcp::hub::Link;
+use datum_mcp::mcp::{Content, Ctx, Tools};
+use datum_mcp::tools::DatumTools;
+use datum_mcp::wire::{frame, unframe, Cancel, PROTOCOL};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message;
+
+fn config(name: &str, port: u16) -> Arc<Config> {
+    let dir = std::env::temp_dir().join(format!("datum-mcp-tools-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut c = Config::load(Some(dir), &[]).unwrap();
+    c.port = port;
+    Arc::new(c)
+}
+
+/// What the pretend engine remembers.
+#[derive(Default)]
+struct Engine {
+    rev: u64,
+    seen: Vec<(String, Value)>,
+    /// Polls of state still to answer busy.
+    busy: u32,
+    stopped: bool,
+    recipe_polls: u32,
+    opened: Vec<(String, Vec<u8>)>,
+    clouds: Vec<String>,
+}
+
+/// A pretend tab: answers every call as the engine would.
+async fn pretend(port: u16, engine: Arc<Mutex<Engine>>) {
+    let mut req = format!("ws://127.0.0.1:{port}/page").into_client_request().unwrap();
+    req.headers_mut().insert("origin", "http://localhost:5190".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    ws.send(Message::Text(json!({ "hello": { "version": "0.1.0", "protocol": PROTOCOL } }).to_string().into())).await.unwrap();
+    let mut receiving: Option<(u64, Vec<(String, u64)>, Vec<u8>)> = None;
+    while let Some(Ok(m)) = ws.next().await {
+        let call: Value = match m {
+            Message::Text(t) => serde_json::from_str(t.as_str()).unwrap(),
+            Message::Binary(b) => {
+                let (id, seq, bytes) = unframe(&b).unwrap();
+                if let Some((rid, files, got)) = receiving.as_mut() {
+                    got.extend_from_slice(bytes);
+                    ws.send(Message::Text(json!({ "id": id, "got": seq }).to_string().into())).await.unwrap();
+                    let want: u64 = files.iter().map(|f| f.1).sum();
+                    if got.len() as u64 == want {
+                        let mut at = 0usize;
+                        for (name, size) in files.iter() {
+                            engine.lock().unwrap().opened.push((name.clone(), got[at..at + *size as usize].to_vec()));
+                            engine.lock().unwrap().clouds.push(name.clone());
+                            at += *size as usize;
+                        }
+                        let reply = json!({ "id": *rid, "reply": { "ok": true, "value": { "page": "open", "as": "cloud" }, "rev": 1 } });
+                        receiving = None;
+                        ws.send(Message::Text(reply.to_string().into())).await.unwrap();
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(id) = call.get("id").and_then(Value::as_u64) else { continue };
+        if call.get("cancel").is_some() {
+            continue;
+        }
+        let tool = call["tool"].as_str().unwrap().to_string();
+        let args = call["args"].clone();
+        engine.lock().unwrap().seen.push((tool.clone(), args.clone()));
+        let rev = engine.lock().unwrap().rev;
+        let ok = |value: Value, rev: u64| json!({ "id": id, "reply": { "ok": true, "value": value, "rev": rev } });
+        let reply = match tool.as_str() {
+            "state" => {
+                let mut e = engine.lock().unwrap();
+                let busy = e.busy > 0;
+                e.busy = e.busy.saturating_sub(1);
+                let recipe = if e.recipe_polls > 0 {
+                    e.recipe_polls -= 1;
+                    json!({ "name": "Topo survey", "step": 2, "of": 4, "waiting": true, "done": false })
+                } else {
+                    json!({ "name": "Topo survey", "done": true, "failed_at": null, "cancelled": false })
+                };
+                let clouds: Vec<Value> = e.clouds.iter().enumerate().map(|(i, n)| json!({ "id": i, "name": n })).collect();
+                ok(json!({ "version": "0.1.0", "level": "full", "stopped": e.stopped, "busy": busy, "analyses": if busy { json!([{ "job": 1, "title": "Classify", "progress": 0.4 }]) } else { json!([]) }, "jobs": [], "clouds": clouds, "recipe": recipe, "hidden": false }), rev)
+            }
+            "checkpoint" => ok(json!({ "project": format!("{{\"datum\":\"project\",\"rev\":{rev}}}"), "clips": "[]" }), rev),
+            "run" => {
+                let id_run = args["id"].as_str().unwrap_or("").to_string();
+                if id_run == "query.ask" {
+                    ok(json!({ "value": { "query": 7 }, "said": "" }), rev)
+                } else if id_run.starts_with("view.") {
+                    ok(json!({ "value": null, "said": "" }), rev)
+                } else {
+                    engine.lock().unwrap().rev += 1;
+                    ok(json!({ "value": null, "said": format!("Ran {id_run}.") }), rev + 1)
+                }
+            }
+            "answer" => ok(json!({ "done": true, "answer": { "count": 566 } }), rev),
+            "read" => ok(json!({ "topic": args["topic"] }), rev),
+            "commands" => ok(json!({ "total": 1, "commands": [{ "id": "analysis.dtm" }] }), rev),
+            "recipes" => ok(json!({ "recipes": [{ "name": "Topo survey", "builtin": true, "steps": [] }, { "name": "Mine", "builtin": false, "about": "", "note": "", "steps": [{ "run": "analysis.dtm", "args": { "cell": 1 } }] }] }), rev),
+            "save" => match args["what"].as_str() {
+                Some("measurements") => ok(json!({ "step": 3, "file": { "name": "datum-measurements.csv", "text": "name,value\nDistance 1,5.000 m\n" } }), rev),
+                Some("label-files") => ok(json!({ "step": 3, "file": { "name": "datum-classes-labels.zip", "base64": "UEsDBA==" } }), rev),
+                Some("picture") | Some("cloud") | Some("report") => {
+                    ws.send(Message::Binary(frame(id as u32, 0, b"BYTES-OF-THE-PAGE").into())).await.unwrap();
+                    let name = if args["what"] == "cloud" { "yard-export.las" } else { "datum-view.png" };
+                    ok(json!({ "page": args["what"], "name": name, "step": 4 }), rev)
+                }
+                _ => json!({ "id": id, "reply": { "ok": false, "error": "What to save is one of: measurements, ...", "rev": rev } }),
+            },
+            "look" => {
+                ws.send(Message::Binary(frame(id as u32, 0, b"\x89PNG-picture").into())).await.unwrap();
+                ok(json!({ "page": "look", "marks": [{ "n": 1, "what": "box", "id": "obj-1", "name": "Car 1", "label": "car", "world": [1, 2, 3], "at": [0.5, 0.5] }], "ticks": [] }), rev)
+            }
+            "open" => {
+                let files: Vec<(String, u64)> = args["files"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap().to_string(), f["size"].as_u64().unwrap())).collect();
+                let empty = files.iter().all(|f| f.1 == 0);
+                receiving = Some((id, files.clone(), Vec::new()));
+                ws.send(Message::Text(json!({ "id": id, "send": true }).to_string().into())).await.unwrap();
+                if empty {
+                    for (name, _) in &files {
+                        engine.lock().unwrap().clouds.push(name.clone());
+                    }
+                    receiving = None;
+                    ok(json!({ "page": "open", "as": "cloud" }), rev)
+                } else {
+                    continue;
+                }
+            }
+            "restore" => ok(json!({ "restored": true, "kept": [], "note": "Point changes stay." }), rev),
+            "pointer" | "key" => {
+                engine.lock().unwrap().rev += 1;
+                ok(json!({ "x": 1 }), rev + 1)
+            }
+            _ => json!({ "id": id, "reply": { "ok": false, "error": format!("There is no tool {tool}."), "rev": rev } }),
+        };
+        ws.send(Message::Text(reply.to_string().into())).await.unwrap();
+    }
+}
+
+struct Setup {
+    tools: DatumTools,
+    engine: Arc<Mutex<Engine>>,
+    config: Arc<Config>,
+}
+
+async fn setup(name: &str, port: u16) -> Setup {
+    let config = config(name, port);
+    let link = Link::start(config.clone(), "Claude Code".into()).await;
+    let engine: Arc<Mutex<Engine>> = Arc::default();
+    tokio::spawn(pretend(port, engine.clone()));
+    for _ in 0..100 {
+        if link.page().is_some_and(|p| p.protocol == PROTOCOL) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Setup { tools: DatumTools::new(link, config.clone()), engine, config }
+}
+
+fn ctx() -> Ctx {
+    Ctx { client: "Claude Code".into(), progress: Arc::new(|_, _| {}), cancel: Cancel::new() }
+}
+
+async fn call(t: &DatumTools, name: &str, args: Value) -> Result<String, String> {
+    let content = t.call(name, args, ctx()).await?;
+    Ok(content.iter().map(|c| match c {
+        Content::Text(t) => t.clone(),
+        Content::Image { png } => format!("[image {} bytes]", png.len()),
+    }).collect::<Vec<_>>().join("\n"))
+}
+
+fn tools_seen(engine: &Arc<Mutex<Engine>>) -> Vec<String> {
+    engine.lock().unwrap().seen.iter().map(|(t, a)| if t == "run" { format!("run {}", a["id"].as_str().unwrap_or("")) } else { t.clone() }).collect()
+}
+
+#[tokio::test]
+async fn status_without_a_tab_says_how_to_connect() {
+    let config = config("notab", 48201);
+    let link = Link::start(config.clone(), "Claude Code".into()).await;
+    let tools = DatumTools::new(link, config);
+    let said = call(&tools, "datum_status", json!({})).await.unwrap();
+    assert!(said.contains("No Datum tab is connected") && said.contains("Allow agents"), "{said}");
+    assert!(said.contains("Datum"), "and names the folder");
+}
+
+#[tokio::test]
+async fn every_tool_has_a_schema_that_refuses_unknown_arguments() {
+    let s = setup("schema", 48202).await;
+    let list = s.tools.list();
+    let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 14, "{names:?}");
+    for t in list.as_array().unwrap() {
+        assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+        assert_eq!(t["inputSchema"]["additionalProperties"], false, "{}", t["name"]);
+        assert!(t["description"].as_str().unwrap().len() > 20);
+        let why = call(&s.tools, t["name"].as_str().unwrap(), json!({ "nonsense": 1 })).await.unwrap_err();
+        assert!(why.contains("nonsense"), "{}: {why}", t["name"]);
+    }
+    assert!(call(&s.tools, "datum_fly", json!({})).await.unwrap_err().contains("datum_status"));
+    assert!(s.tools.instructions().contains("datum_wait"));
+    assert_eq!(s.tools.prompts().as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn run_takes_a_checkpoint_first_when_the_project_changed() {
+    let s = setup("checkpoint", 48203).await;
+    let said = call(&s.tools, "datum_run", json!({ "id": "measure.add", "args": { "kind": "point", "points": [[1, 2, 3]] } })).await.unwrap();
+    assert!(said.contains("Ran measure.add"), "{said}");
+    assert_eq!(tools_seen(&s.engine), ["checkpoint", "run measure.add"], "a checkpoint before the first change");
+    call(&s.tools, "datum_run", json!({ "id": "analysis.dtm" })).await.unwrap();
+    assert_eq!(tools_seen(&s.engine)[2..], ["checkpoint", "run analysis.dtm"], "the project changed since: another");
+    // Nothing changed since the last: no new checkpoint.
+    call(&s.tools, "datum_run", json!({ "id": "view.top" })).await.unwrap();
+    call(&s.tools, "datum_run", json!({ "id": "view.iso" })).await.unwrap();
+    let seen = tools_seen(&s.engine);
+    assert_eq!(seen.iter().filter(|t| *t == "checkpoint").count(), 3, "{seen:?}");
+    let listed = call(&s.tools, "datum_checkpoint", json!({ "action": "list" })).await.unwrap();
+    let list: Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(list["checkpoints"].as_array().unwrap().len(), 3);
+    assert!(s.config.home.join("checkpoints").is_dir());
+}
+
+#[tokio::test]
+async fn open_reads_inside_the_folder_and_sends_the_bytes() {
+    let s = setup("open", 48204).await;
+    std::fs::write(s.config.home.join("site.las"), b"LASF-the-cloud").unwrap();
+    let said = call(&s.tools, "datum_open", json!({ "path": "site.las" })).await.unwrap();
+    assert!(said.contains("datum_wait"), "{said}");
+    assert_eq!(s.engine.lock().unwrap().opened, vec![("site.las".to_string(), b"LASF-the-cloud".to_vec())]);
+    // A folder sends its files with their places in it.
+    let drive = s.config.home.join("drive");
+    std::fs::create_dir_all(drive.join("velodyne")).unwrap();
+    std::fs::write(drive.join("velodyne").join("0001.bin"), b"points").unwrap();
+    std::fs::write(drive.join("calib.txt"), b"calib").unwrap();
+    call(&s.tools, "datum_open", json!({ "path": "drive" })).await.unwrap();
+    let names: Vec<String> = s.engine.lock().unwrap().opened.iter().map(|(n, _)| n.clone()).collect();
+    assert!(names.contains(&"drive/velodyne/0001.bin".to_string()) && names.contains(&"drive/calib.txt".to_string()), "{names:?}");
+    // Outside the folders: refused before anything is sent.
+    let before = s.engine.lock().unwrap().seen.len();
+    assert!(call(&s.tools, "datum_open", json!({ "path": "/etc/passwd" })).await.unwrap_err().contains("outside"));
+    assert_eq!(s.engine.lock().unwrap().seen.len(), before);
+}
+
+#[tokio::test]
+async fn save_writes_what_the_engine_made_and_never_overwrites() {
+    let s = setup("save", 48205).await;
+    let said = call(&s.tools, "datum_save", json!({ "what": "measurements" })).await.unwrap();
+    let path = s.config.home.join("datum-measurements.csv");
+    assert!(said.contains(&path.display().to_string()), "{said}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "name,value\nDistance 1,5.000 m\n");
+    call(&s.tools, "datum_save", json!({ "what": "measurements" })).await.unwrap();
+    assert!(s.config.home.join("datum-measurements (2).csv").is_file(), "the first is kept");
+    call(&s.tools, "datum_save", json!({ "what": "measurements", "path": "out/m.csv" })).await.unwrap();
+    assert!(s.config.home.join("out").join("m.csv").is_file());
+    call(&s.tools, "datum_save", json!({ "what": "label-files", "kind": "classes" })).await.unwrap();
+    assert_eq!(std::fs::read(s.config.home.join("datum-classes-labels.zip")).unwrap(), b"PK\x03\x04");
+    assert!(call(&s.tools, "datum_save", json!({ "what": "measurements", "path": "../escape.csv" })).await.unwrap_err().contains("outside"));
+    assert!(call(&s.tools, "datum_save", json!({ "what": "sculpture" })).await.unwrap_err().contains("measurements"));
+}
+
+#[tokio::test]
+async fn save_takes_bytes_the_page_made() {
+    let s = setup("pagesave", 48206).await;
+    call(&s.tools, "datum_save", json!({ "what": "cloud", "format": "las", "path": "exports" })).await.unwrap();
+    assert_eq!(std::fs::read(s.config.home.join("exports").join("yard-export.las")).unwrap(), b"BYTES-OF-THE-PAGE");
+    let incoming = s.config.home.join(".incoming");
+    let left = std::fs::read_dir(&incoming).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(left, 0, "nothing is left in the incoming folder");
+}
+
+#[tokio::test]
+async fn look_returns_a_picture_and_the_marks() {
+    let s = setup("look", 48207).await;
+    let content = s.tools.call("datum_look", json!({ "marks": true }), ctx()).await.unwrap();
+    let png = content.iter().find_map(|c| match c {
+        Content::Image { png } => Some(png.clone()),
+        _ => None,
+    });
+    assert_eq!(png.unwrap(), b"\x89PNG-picture");
+    let text: String = content.iter().filter_map(|c| match c {
+        Content::Text(t) => Some(t.clone()),
+        _ => None,
+    }).collect();
+    assert!(text.contains("1: box Car 1 (car)"), "{text}");
+}
+
+#[tokio::test]
+async fn pointer_and_key_take_a_checkpoint_first() {
+    let s = setup("pointer", 48208).await;
+    call(&s.tools, "datum_pointer", json!({ "action": "click", "at": { "world": [1, 2, 3] } })).await.unwrap();
+    call(&s.tools, "datum_key", json!({ "chord": "Ctrl+Z" })).await.unwrap();
+    assert_eq!(tools_seen(&s.engine), ["checkpoint", "pointer", "checkpoint", "key"]);
+}
+
+#[tokio::test]
+async fn wait_reports_progress_and_ends_when_idle() {
+    let s = setup("wait", 48209).await;
+    s.engine.lock().unwrap().busy = 3;
+    let seen: Arc<Mutex<Vec<(f64, String)>>> = Arc::default();
+    let progress = {
+        let seen = seen.clone();
+        Arc::new(move |v: f64, n: &str| seen.lock().unwrap().push((v, n.to_string())))
+    };
+    let said = s.tools.call("datum_wait", json!({}), Ctx { client: "A".into(), progress, cancel: Cancel::new() }).await.unwrap();
+    assert!(matches!(&said[0], Content::Text(t) if t.contains("Nothing is running")));
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen.iter().any(|(v, n)| (*v - 0.4).abs() < 1e-9 && n.contains("Classify 40%")), "{seen:?}");
+}
+
+#[tokio::test]
+async fn wait_times_out_saying_how_far_and_ends_at_stop() {
+    let s = setup("waitout", 48210).await;
+    s.engine.lock().unwrap().busy = 1000;
+    let why = call(&s.tools, "datum_wait", json!({ "seconds": 1 })).await.unwrap_err();
+    assert!(why.contains("Classify 40%") && why.contains("still"), "{why}");
+    s.engine.lock().unwrap().stopped = true;
+    let why = call(&s.tools, "datum_wait", json!({ "seconds": 5 })).await.unwrap_err();
+    assert!(why.contains("Stopped"), "{why}");
+}
+
+#[tokio::test]
+async fn query_asks_then_waits_for_the_answer() {
+    let s = setup("query", 48211).await;
+    let said = call(&s.tools, "datum_query", json!({ "ask": { "query": "classes" } })).await.unwrap();
+    assert!(said.contains("566"), "{said}");
+    assert_eq!(tools_seen(&s.engine), ["run query.ask", "answer"], "a query takes no checkpoint");
+}
+
+#[tokio::test]
+async fn a_recipe_runs_and_waits_for_its_end() {
+    let s = setup("recipe", 48212).await;
+    s.engine.lock().unwrap().recipe_polls = 2;
+    let said = call(&s.tools, "datum_recipe", json!({ "action": "run", "name": "Topo survey" })).await.unwrap();
+    assert!(said.contains("Topo survey") && said.contains("done"), "{said}");
+    assert!(tools_seen(&s.engine).contains(&"run recipe.run".to_string()));
+}
+
+#[tokio::test]
+async fn a_recipe_runs_over_files_saving_each_ones_results() {
+    let s = setup("recipefiles", 48213).await;
+    std::fs::write(s.config.home.join("a.las"), b"A").unwrap();
+    std::fs::write(s.config.home.join("b.las"), b"B").unwrap();
+    let said = call(&s.tools, "datum_recipe", json!({ "action": "run", "name": "Topo survey", "files": ["a.las", "b.las"], "save": ["measurements"] })).await.unwrap();
+    assert!(said.contains("a.las") && said.contains("b.las"), "{said}");
+    assert!(s.config.home.join("out").join("a").join("datum-measurements.csv").is_file());
+    assert!(s.config.home.join("out").join("b").join("datum-measurements.csv").is_file());
+    let seen = tools_seen(&s.engine);
+    assert_eq!(seen.iter().filter(|t| *t == "open").count(), 2);
+    assert_eq!(seen.iter().filter(|t| *t == "run scene.close").count(), 2, "each file is closed after: {seen:?}");
+}
+
+#[tokio::test]
+async fn recipes_are_mirrored_to_files() {
+    let s = setup("mirror", 48214).await;
+    call(&s.tools, "datum_recipe", json!({ "action": "list" })).await.unwrap();
+    let file = s.config.home.join("recipes").join("Mine.json");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["steps"][0]["run"], "analysis.dtm");
+    assert!(!s.config.home.join("recipes").join("Topo survey.json").exists(), "built-in ones are not");
+    // A recipe file can be brought in.
+    std::fs::write(s.config.home.join("recipes").join("Other.json"), json!({ "name": "Other", "steps": [{ "run": "view.top" }] }).to_string()).unwrap();
+    call(&s.tools, "datum_recipe", json!({ "action": "save", "path": "recipes/Other.json" })).await.unwrap();
+    let last = s.engine.lock().unwrap().seen.last().cloned().unwrap();
+    assert_eq!(last.1["id"], "recipe.save");
+    assert_eq!(last.1["args"]["recipe"]["name"], "Other");
+}
+
+#[tokio::test]
+async fn checkpoints_are_listed_and_restored() {
+    let s = setup("restore", 48215).await;
+    call(&s.tools, "datum_checkpoint", json!({ "action": "save" })).await.unwrap();
+    let list: Value = serde_json::from_str(&call(&s.tools, "datum_checkpoint", json!({ "action": "list" })).await.unwrap()).unwrap();
+    let id = list["checkpoints"][0]["id"].as_str().unwrap().to_string();
+    let said = call(&s.tools, "datum_checkpoint", json!({ "action": "restore", "id": id })).await.unwrap();
+    assert!(said.contains("restored"), "{said}");
+    let last = s.engine.lock().unwrap().seen.last().cloned().unwrap();
+    assert_eq!(last.0, "restore");
+    assert!(last.1["project"].as_str().unwrap().contains("\"datum\""));
+    assert!(call(&s.tools, "datum_checkpoint", json!({ "action": "restore", "id": "../../etc" })).await.is_err());
+}
+
+#[test]
+fn the_store_keeps_the_newest_100_and_skips_the_same() {
+    let dir = std::env::temp_dir().join(format!("datum-mcp-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::new(dir.clone());
+    assert!(store.save("first", "{\"a\":1}", "[]").unwrap().is_some());
+    assert!(store.save("same", "{\"a\":1}", "[]").unwrap().is_none(), "the same content is skipped");
+    for i in 0..105 {
+        store.save("n", &format!("{{\"a\":{i}}}"), "[]").unwrap();
+    }
+    let list = store.list();
+    assert_eq!(list.len(), 100);
+    let newest = &list[0];
+    let (project, clips) = store.read(newest["id"].as_str().unwrap()).unwrap();
+    assert_eq!(project, "{\"a\":104}");
+    assert_eq!(clips, "[]");
+}
