@@ -266,7 +266,7 @@ impl Session {
 
     /// The open scenes' box in world coordinates, or a small box around what
     /// the camera looks at when nothing is open.
-    fn world_bounds(&self) -> ([f64; 3], [f64; 3]) {
+    pub(crate) fn world_bounds(&self) -> ([f64; 3], [f64; 3]) {
         let o = self.origin();
         match self.scene_bounds() {
             Some((min, max)) => ([0, 1, 2].map(|k| o[k] + f64::from(min[k])), [0, 1, 2].map(|k| o[k] + f64::from(max[k]))),

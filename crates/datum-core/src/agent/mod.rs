@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 
 pub mod process;
+pub mod page;
 pub mod recipe;
 
 /// The local port the page connects to unless the user picks another.
@@ -26,7 +27,7 @@ pub const MOST_ARGS_BYTES: usize = 8 << 20;
 /// How deeply an agent's arguments may nest.
 pub const MOST_DEPTH: usize = 64;
 /// The tools of the engine, as an agent names them.
-pub const TOOLS: [&str; 8] = ["state", "commands", "read", "run", "pointer", "key", "answer", "recipes"];
+pub const TOOLS: [&str; 13] = ["state", "commands", "read", "run", "pointer", "key", "answer", "recipes", "look", "save", "open", "checkpoint", "restore"];
 
 const NOT_ALLOWED: &str = "Agents are not allowed in this Datum tab: the user can switch on Allow agents in the Agents panel.";
 const STOPPED: &str = "Stopped by the user in the Agents panel: nothing more is done until they press Resume.";
@@ -229,7 +230,7 @@ impl Session {
             return Err(STOPPED.into());
         }
         self.agents.current = Some(agent.clone());
-        let quiet = matches!(tool, "state" | "commands" | "read" | "answer" | "recipes");
+        let quiet = matches!(tool, "state" | "commands" | "read" | "answer" | "recipes" | "checkpoint");
         let before = self.message.clone();
         let (result, what) = match tool {
             "state" => (Ok(self.agent_state()), String::new()),
@@ -245,9 +246,16 @@ impl Session {
                 (self.agent_run(&args), format!("run {id}"))
             }
             "pointer" => self.agent_pointer(&args),
+            "look" => self.agent_look(&args, &agent),
+            "save" => self.agent_save(&args, &agent),
+            "open" => self.agent_open(&args, &agent),
+            "checkpoint" => (Ok(self.agent_checkpoint()), String::new()),
+            "restore" => self.agent_restore(&args),
             _ => self.agent_key(&args),
         };
-        if !quiet {
+        // Look, save and open list their own step when they start.
+        let listed = matches!(tool, "look" | "save" | "open") && result.is_ok();
+        if !quiet && !listed {
             let said = if self.message != before { self.message.clone() } else { String::new() };
             let answer = match &result {
                 Ok(_) if said.is_empty() => "Done.".to_string(),
