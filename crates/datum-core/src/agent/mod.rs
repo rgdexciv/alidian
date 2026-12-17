@@ -25,7 +25,7 @@ pub const MOST_ARGS_BYTES: usize = 8 << 20;
 /// How deeply an agent's arguments may nest.
 pub const MOST_DEPTH: usize = 64;
 /// The tools of the engine, as an agent names them.
-pub const TOOLS: [&str; 6] = ["state", "commands", "read", "run", "pointer", "key"];
+pub const TOOLS: [&str; 7] = ["state", "commands", "read", "run", "pointer", "key", "answer"];
 
 const NOT_ALLOWED: &str = "Agents are not allowed in this Datum tab: the user can switch on Allow agents in the Agents panel.";
 const STOPPED: &str = "Stopped by the user in the Agents panel: nothing more is done until they press Resume.";
@@ -214,12 +214,16 @@ impl Session {
             return Err(STOPPED.into());
         }
         self.agents.current = Some(agent.clone());
-        let quiet = matches!(tool, "state" | "commands" | "read");
+        let quiet = matches!(tool, "state" | "commands" | "read" | "answer");
         let before = self.message.clone();
         let (result, what) = match tool {
             "state" => (Ok(self.agent_state()), String::new()),
             "commands" => (Ok(self.agent_commands(&args)), String::new()),
             "read" => (self.agent_read(&args), String::new()),
+            "answer" => {
+                let n = args.get("query").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+                (n.ok_or_else(|| "This needs the \"query\" number query.ask gave.".to_string()).and_then(|n| self.query_state(n)), String::new())
+            }
             "run" => {
                 let id = args.get("id").and_then(Value::as_str).unwrap_or("");
                 (self.agent_run(&args), format!("run {id}"))

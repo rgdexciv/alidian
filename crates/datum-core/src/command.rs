@@ -307,6 +307,7 @@ static COMMANDS: &[Spec] = &[
     spec("keys.capture", "Give a command the next key pressed", "Keys", &[], false),
     spec("keys.capture_stop", "Stop waiting for a key", "Keys", &[], false),
     spec("settings.reset", "Reset all settings", "App", &[], false),
+    spec("query.ask", "Ask the cloud a question, answered with numbers", "Query", &[], false),
     spec("agents.allow", "Allow agents to drive this tab, or not", "Agents", &[], true),
     spec("agents.level", "Choose how much agents may do", "Agents", &[], false),
     spec("agents.stop", "Stop every agent", "Agents", &[], true),
@@ -564,6 +565,10 @@ impl Session {
                 let points = crate::tool::world_points(args.get("points"), "points", crate::tool::MOST_MEASURE_POINTS)?;
                 let id = self.measure_add(kind, points, args.get("name").and_then(Value::as_str))?;
                 return Ok(serde_json::json!({ "id": id }));
+            }
+            "query.ask" => {
+                let n = self.query_ask(args)?;
+                return Ok(serde_json::json!({ "query": n }));
             }
             "draw.add" => {
                 let id = self.draw_add(args)?;

@@ -328,6 +328,14 @@ static TABLE: &[Doc] = &[
     d("keys.profile_use", &[r("name", T, "A saved profile's name.")], r#"{"name": "Mine"}"#),
     d("keys.profile_delete", &[r("name", T, "A saved profile's name.")], r#"{"name": "Mine"}"#),
     d("keys.filter", &[o("text", T, "What the Keys panel is narrowed to.")], r#"{"text": "zoom"}"#),
+    d(
+        "query.ask",
+        &[
+            r("ask", Any, "The question: {\"query\": \"height\", \"at\": [x, y], \"radius\"?}, {\"query\": \"region\", \"min\": [x, y], \"max\": [x, y] | \"polygon\": [[x, y], ...], \"z\"?: [low, high]}, {\"query\": \"section\", \"line\": [[x, y], ...], \"width\"?, \"step\"?}, {\"query\": \"nearest\", \"to\": [x, y, z]}, {\"query\": \"classes\"}, or {\"query\": \"sample\", (a place), \"count\"?}."),
+            o("scene", W, SCENE),
+        ],
+        r#"{"ask": {"query": "classes"}}"#,
+    ),
     d("agents.allow", &[o("on", Bool, "Allow agents (true) or not (false); left out, it flips."), o("port", W, "The local port the server listens on for this tab, 1024 to 65535; left out, as it is.")], r#"{"on": true}"#),
     d("agents.level", &[r("level", T, "look (read and look only), work (everything but what removes or replaces) or full (everything).")], r#"{"level": "work"}"#),
     d("keys.capture", &[r("id", T, "The command that gets the next key pressed.")], r#"{"id": "view.fit"}"#),
@@ -414,7 +422,7 @@ pub fn effect(id: &str) -> Effect {
     let starts = |heads: &[&str]| heads.iter().any(|head| id.starts_with(head));
     if ends(&[".delete", ".clear", ".remove", ".reset", "_delete", ".reject_all"]) || DESTROYS.contains(&id) || id == "agents.level" || id == "agents.allow" {
         Effect::Destroy
-    } else if VIEWS.contains(&id) || starts(&["view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume") {
+    } else if VIEWS.contains(&id) || starts(&["query.", "view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume") {
         Effect::View
     } else {
         Effect::Edit

@@ -373,6 +373,8 @@ pub enum Job {
         #[serde(default = "three_tenths")]
         tolerance: f64,
     },
+    /// A question asked of the cloud: answered with numbers, kept by no result.
+    Query { ask: query::Ask },
 }
 
 fn ten() -> f64 {
@@ -445,6 +447,7 @@ impl Job {
             Job::Occupancy { .. } => "Occupancy",
             Job::Compare { .. } => "Comparison",
             Job::ChangeDetect { .. } => "Change detection",
+            Job::Query { .. } => "Query",
         }
     }
 
@@ -580,6 +583,9 @@ pub struct Outcome {
     /// A comparison's points unchanged, changed, not covered, and its clusters.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<[u64; 4]>,
+    /// A query's answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<serde_json::Value>,
     /// New classes, by part. Applied by the worker, not sent.
     #[serde(skip)]
     pub changes: ClassChanges,
@@ -646,6 +652,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Progress { zones, tolerance, surface, label } => track::progress(cloud, zones, *tolerance, surface.as_ref(), label, progress),
         Job::Occupancy { voxel } => track::occupancy(cloud, *voxel, progress).map(|o| Outcome { message: format!("{} voxels filled.", o.filled.len()), occupancy: Some(o), ..Outcome::default() }),
         Job::Compare { name, other_name, found, other, own } => track::compare(cloud, name, other_name, found, other.as_ref(), *own, progress),
+        Job::Query { ask } => query::answer(ask, cloud, progress).map(|answer| Outcome { message: "Answered.".into(), answer: Some(answer), ..Outcome::default() }),
         Job::Sections { .. } | Job::Volume { .. } | Job::Stockpiles | Job::CutFill | Job::Slope | Job::Drainage { .. } | Job::Flood { .. } | Job::Change | Job::Pavement { .. } | Job::Curbs { .. } | Job::ChangeDetect { .. } => Err("This is worked out from a grid, in the engine.".into()),
     }
 }
@@ -682,6 +689,7 @@ pub mod extraction;
 pub mod inspect;
 pub mod inspection;
 pub mod pavement;
+pub mod query;
 pub mod track;
 pub mod tracking;
 pub mod register;

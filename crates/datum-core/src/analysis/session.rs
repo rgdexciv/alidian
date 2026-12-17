@@ -194,6 +194,8 @@ pub(crate) enum Follow {
     ChangeA { a: u32, b: u32, tolerance: f64, stamps: [u64; 2] },
     /// Step two: the later scan against it (its additions, and its occupancy).
     ChangeB { a: u32, b: u32, tolerance: f64, stamps: [u64; 2], earlier: Box<super::track::Occupancy> },
+    /// A query: its answer is kept for the agent that asked.
+    Query,
     /// Step three: the earlier scan against the later's (its removals).
     ChangeC { a: u32, b: u32, tolerance: f64, stamps: [u64; 2], earlier: Box<super::track::Occupancy>, later: Box<super::track::Occupancy>, added: Box<(Vec<super::inspect::FoundBox>, [u64; 4])> },
 }
@@ -224,6 +226,8 @@ pub struct Analyses {
     /// The change detection the Change colour mode shows, and a count of its changes.
     pub(crate) change: Option<u32>,
     pub(crate) change_rev: u32,
+    /// The newest queries' answers, by query number.
+    pub(crate) answers: std::collections::VecDeque<(u32, Result<Value, String>)>,
 }
 
 impl Analyses {
@@ -306,6 +310,31 @@ impl Session {
         let who = self.process_who();
         self.agents.queued_by.insert(number, who);
         Ok(number)
+    }
+
+    /// Ask a cloud a question: queued for its worker; the number comes back.
+    pub(crate) fn query_ask(&mut self, args: &Value) -> Result<u32, String> {
+        let given = args.get("ask").cloned().ok_or("This needs the \"ask\": a question such as {\"query\": \"classes\"}.")?;
+        let ask: super::query::Ask = serde_json::from_value(given).map_err(|e| format!("The question could not be read: {e}."))?;
+        super::query::check(&ask)?;
+        let scene = self.analysis_scene(args)?;
+        let n = self.analysis_queue(scene, Job::Query { ask })?;
+        self.analyses.follow.insert(n, Follow::Query);
+        Ok(n)
+    }
+
+    /// Where a query stands: running (how far), answered, or failed.
+    pub(crate) fn query_state(&self, n: u32) -> Result<Value, String> {
+        if let Some((_, answer)) = self.analyses.answers.iter().find(|(k, _)| *k == n) {
+            return Ok(match answer {
+                Ok(answer) => json!({ "done": true, "answer": answer }),
+                Err(why) => json!({ "done": true, "error": why }),
+            });
+        }
+        if self.analyses.running.contains_key(&n) {
+            return Ok(json!({ "done": false, "progress": self.analyses.progress.get(&n).copied().unwrap_or(0.0) }));
+        }
+        Err(format!("There is no query {n}: answers are kept for the newest {} queries.", super::query::KEPT_ANSWERS))
     }
 
     pub(crate) fn analysis_command(&mut self, id: &str, args: &Value) -> Option<Result<(), String>> {
@@ -470,6 +499,21 @@ impl Session {
         let (scene, spec) = self.analyses.running.remove(&job).ok_or("That analysis is not running.")?;
         self.analyses.progress.remove(&job);
         let follow = self.analyses.follow.remove(&job);
+        // A query's answer goes to the agent that asked, not to Results.
+        if let Some(Follow::Query) = follow {
+            let answer = match (failure, outcome.and_then(|o| o.answer)) {
+                (Some(why), _) => Err(why.to_string()),
+                (None, Some(answer)) => Ok(answer),
+                (None, None) => Err("The query gave no answer.".to_string()),
+            };
+            let kept = &mut self.analyses.answers;
+            kept.push_back((job, answer));
+            while kept.len() > super::query::KEPT_ANSWERS {
+                kept.pop_front();
+            }
+            let _ = (scene, spec);
+            return Ok(());
+        }
         let cloud = self.scene(scene).map(|s| s.name.clone()).unwrap_or_else(|| "a closed cloud".into());
         let outcome = outcome.unwrap_or_default();
         let mut failure = failure.map(str::to_string);
