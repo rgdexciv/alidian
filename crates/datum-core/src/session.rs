@@ -379,6 +379,7 @@ impl Session {
     /// per frame, before drawing. The canvas is `aspect` times `viewport_h`
     /// pixels wide and `viewport_h` tall.
     pub fn update(&mut self, aspect: f32, viewport_h: f32) {
+        self.recipe_tick();
         self.frame += 1;
         self.draw.clear();
         self.candidates.clear();

@@ -349,6 +349,10 @@ static TABLE: &[Doc] = &[
         ],
         r#"{"ask": {"query": "classes"}}"#,
     ),
+    d("recipe.run", &[r("name", T, "The recipe's name, from the agents topic's recipes."), o("values", Any, "Values the recipe needs, such as {\"level\": 100}."), o("scene", W, "The cloud it works on; left out, the first cloud open.")], r#"{"name": "Topo survey"}"#),
+    d("recipe.record_stop", &[r("name", T, "The name to keep the recipe under."), o("about", T, "What it does, in a sentence.")], r#"{"name": "My terrain"}"#),
+    d("recipe.save", &[r("recipe", Any, "{\"name\", \"about\"?, \"steps\": [{\"run\": command id, \"args\"?: {...}}]}; \"$last:Title\" names a result made earlier in the run, \"$value:name\" a value given to recipe.run.")], r#"{"recipe": {"name": "Mine", "steps": [{"run": "analysis.dtm", "args": {"cell": 1}}]}}"#),
+    d("recipe.delete", &[r("name", T, "The name of a recipe kept by the user.")], r#"{"name": "Mine"}"#),
     d("agents.allow", &[o("on", Bool, "Allow agents (true) or not (false); left out, it flips."), o("port", W, "The local port the server listens on for this tab, 1024 to 65535; left out, as it is.")], r#"{"on": true}"#),
     d("agents.level", &[r("level", T, "look (read and look only), work (everything but what removes or replaces) or full (everything).")], r#"{"level": "work"}"#),
     d("keys.capture", &[r("id", T, "The command that gets the next key pressed.")], r#"{"id": "view.fit"}"#),
@@ -384,8 +388,11 @@ pub fn known(id: &str, name: &str) -> bool {
 
 /// What a command does to the project.
 pub fn effect(id: &str) -> Effect {
-    const DESTROYS: [&str; 10] = ["scene.close", "job.dismiss", "frame.close", "who.set", "keys.bind", "keys.unbind", "keys.capture", "keys.profile_save", "keys.profile_use", "recipe.cancel"];
-    const VIEWS: [&str; 44] = [
+    const DESTROYS: &[&str] = &["scene.close", "job.dismiss", "frame.close", "who.set", "keys.bind", "keys.unbind", "keys.capture", "keys.profile_save", "keys.profile_use"];
+    const VIEWS: &[&str] = &[
+        "recipe.cancel",
+        "recipe.record",
+        "recipe.record_cancel",
         "tool.select",
         "measure.distance",
         "measure.path",

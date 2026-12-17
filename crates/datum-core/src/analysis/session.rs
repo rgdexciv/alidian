@@ -215,7 +215,7 @@ pub struct Analyses {
     pub(crate) follow: BTreeMap<u32, Follow>,
     pub results: Vec<AnalysisResult>,
     /// The last result's number: numbers are never used twice, even after a removal.
-    last_result: u32,
+    pub(crate) last_result: u32,
     /// Results whose grids could not be made again this visit: not tried again.
     refill_failed: std::collections::BTreeSet<u32>,
     /// The grid shown in the view as a surface: its result and its place in it.

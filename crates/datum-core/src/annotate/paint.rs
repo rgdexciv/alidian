@@ -176,6 +176,7 @@ impl Session {
         let Some(stroke) = self.labels.stroke.take() else {
             return;
         };
+        self.record_stroke();
         let label = self.labels.picked.get(&Geometry::Points).cloned();
         let name = match label.as_deref().and_then(|id| self.labels.taxonomy.find(id)) {
             Some(c) => format!("Paint {}", c.name),

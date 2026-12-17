@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 
 pub mod process;
+pub mod recipe;
 
 /// The local port the page connects to unless the user picks another.
 pub const DEFAULT_PORT: u16 = 47130;
@@ -25,7 +26,7 @@ pub const MOST_ARGS_BYTES: usize = 8 << 20;
 /// How deeply an agent's arguments may nest.
 pub const MOST_DEPTH: usize = 64;
 /// The tools of the engine, as an agent names them.
-pub const TOOLS: [&str; 7] = ["state", "commands", "read", "run", "pointer", "key", "answer"];
+pub const TOOLS: [&str; 8] = ["state", "commands", "read", "run", "pointer", "key", "answer", "recipes"];
 
 const NOT_ALLOWED: &str = "Agents are not allowed in this Datum tab: the user can switch on Allow agents in the Agents panel.";
 const STOPPED: &str = "Stopped by the user in the Agents panel: nothing more is done until they press Resume.";
@@ -82,17 +83,27 @@ pub struct AgentSettings {
     pub allow: bool,
     pub level: Level,
     pub port: u16,
+    /// Recipes the user kept, besides the built-in ones.
+    pub recipes: Vec<recipe::Recipe>,
 }
 
 impl Default for AgentSettings {
     fn default() -> AgentSettings {
-        AgentSettings { allow: false, level: Level::Work, port: DEFAULT_PORT }
+        AgentSettings { allow: false, level: Level::Work, port: DEFAULT_PORT, recipes: Vec::new() }
     }
 }
 
 impl AgentSettings {
     pub fn sanitized(self) -> AgentSettings {
-        AgentSettings { port: if self.port >= 1024 { self.port } else { DEFAULT_PORT }, ..self }
+        // Recipes that break the rules, or take a built-in name or one kept already, are left out.
+        let mut recipes: Vec<recipe::Recipe> = Vec::new();
+        for r in self.recipes {
+            let taken = recipe::builtin().iter().chain(recipes.iter()).any(|k| k.name.eq_ignore_ascii_case(&r.name));
+            if !taken && recipe::validate(&r).is_ok() && recipes.len() < recipe::MOST_KEPT {
+                recipes.push(r);
+            }
+        }
+        AgentSettings { port: if self.port >= 1024 { self.port } else { DEFAULT_PORT }, recipes, ..self }
     }
 }
 
@@ -129,6 +140,10 @@ pub struct Agents {
     /// Who asked for each analysis still running, and whose result is coming in.
     pub(crate) queued_by: BTreeMap<u32, (String, bool)>,
     pub(crate) acting: Option<(String, bool)>,
+    /// The recipe running, how the last one ended, and what is being recorded.
+    pub(crate) recipe_run: Option<recipe::Running>,
+    pub(crate) recipe_done: Option<Value>,
+    pub(crate) recording: Option<recipe::Recording>,
 }
 
 /// How deeply a value nests, counted without recursion.
@@ -214,12 +229,13 @@ impl Session {
             return Err(STOPPED.into());
         }
         self.agents.current = Some(agent.clone());
-        let quiet = matches!(tool, "state" | "commands" | "read" | "answer");
+        let quiet = matches!(tool, "state" | "commands" | "read" | "answer" | "recipes");
         let before = self.message.clone();
         let (result, what) = match tool {
             "state" => (Ok(self.agent_state()), String::new()),
             "commands" => (Ok(self.agent_commands(&args)), String::new()),
             "read" => (self.agent_read(&args), String::new()),
+            "recipes" => (Ok(json!({ "recipes": self.recipes_json(), "running": self.recipe_state(), "recording": self.recording_state() })), String::new()),
             "answer" => {
                 let n = args.get("query").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
                 (n.ok_or_else(|| "This needs the \"query\" number query.ask gave.".to_string()).and_then(|n| self.query_state(n)), String::new())
@@ -303,6 +319,7 @@ impl Session {
             "loading": self.loading(),
             "busy": reading || !analyses.is_empty() || self.loading() > 0,
             "message": self.message,
+            "recipe": self.recipe_state(),
         })
     }
 
@@ -528,6 +545,12 @@ impl Session {
             })(),
             "agents.stop" => {
                 self.agents.stopped = true;
+                // A recipe an agent started ends with them.
+                if self.agents.recipe_run.as_ref().is_some_and(|r| r.level.is_some()) {
+                    if let Some(run) = self.agents.recipe_run.take() {
+                        self.agents.recipe_done = Some(json!({ "name": run.recipe.name, "done": true, "failed_at": Value::Null, "why": Value::Null, "cancelled": true, "of": run.recipe.steps.len() }));
+                    }
+                }
                 self.say("Agents stopped: they can only read their state until you press Resume.");
                 Ok(())
             }
@@ -560,6 +583,9 @@ impl Session {
             "connected": a.connected,
             "steps": a.steps.iter().rev().collect::<Vec<_>>(),
             "last": a.steps.back().map(|r| format!("{}: {}", r.agent, r.what)),
+            "recipes": self.recipes_json(),
+            "recipe": self.recipe_state(),
+            "recording": self.recording_state(),
         })
     }
 }

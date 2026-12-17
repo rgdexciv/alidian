@@ -22,7 +22,7 @@ pub(crate) const SELF_LOGGED: [&str; 5] = ["measure.add", "measure.finish", "dra
 /// Whether a command that ran is written in the log: it changed the project,
 /// not only the view or the user's own setup (keys, agents, ramps, name).
 pub(crate) fn logged(id: &str) -> bool {
-    let setup = ["keys.", "agents.", "ramp."].iter().any(|head| id.starts_with(head)) || matches!(id, "who.set" | "settings.reset");
+    let setup = ["keys.", "agents.", "ramp."].iter().any(|head| id.starts_with(head)) || (id.starts_with("recipe.") && id != "recipe.run") || matches!(id, "who.set" | "settings.reset");
     !setup && !SELF_LOGGED.contains(&id) && crate::command_docs::effect(id) != crate::command_docs::Effect::View
 }
 
@@ -76,6 +76,7 @@ impl Session {
 
     /// Add a step to the log.
     pub(crate) fn note_step(&mut self, command: &str, args: &Value, answer: &str) {
+        self.record_step(command, args);
         let (who, agent) = self.process_who();
         let args = if args.is_null() { String::new() } else { cut(&args.to_string(), ARGS_KEPT) };
         let entry = ProcessEntry { at: self.wall_ms(), who, agent, command: cut(command, 80), args, answer: cut(answer, ANSWER_KEPT) };

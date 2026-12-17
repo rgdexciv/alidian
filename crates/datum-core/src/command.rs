@@ -308,6 +308,13 @@ static COMMANDS: &[Spec] = &[
     spec("keys.capture", "Give a command the next key pressed", "Keys", &[], false),
     spec("keys.capture_stop", "Stop waiting for a key", "Keys", &[], false),
     spec("settings.reset", "Reset all settings", "App", &[], false),
+    spec("recipe.run", "Run a recipe on the cloud being worked on", "Recipes", &[], false),
+    spec("recipe.cancel", "Cancel the recipe running", "Recipes", &[], true),
+    spec("recipe.record", "Record a recipe from what you do", "Recipes", &[], true),
+    spec("recipe.record_stop", "Stop recording and keep the recipe", "Recipes", &[], false),
+    spec("recipe.record_cancel", "Stop recording and keep nothing", "Recipes", &[], true),
+    spec("recipe.save", "Keep a recipe", "Recipes", &[], false),
+    spec("recipe.delete", "Delete a recipe", "Recipes", &[], false),
     spec("query.ask", "Ask the cloud a question, answered with numbers", "Query", &[], false),
     spec("agents.allow", "Allow agents to drive this tab, or not", "Agents", &[], true),
     spec("agents.level", "Choose how much agents may do", "Agents", &[], false),
@@ -704,7 +711,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.recipe_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },
