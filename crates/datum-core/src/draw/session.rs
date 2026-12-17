@@ -697,7 +697,12 @@ impl Session {
             ToolKind::Spline => "Draw curve",
             _ => "Draw line",
         };
+        let logged = self.logs_itself().then(|| json!({ "shape": object.shape, "name": object.name, "label": object.label }));
+        let name = object.name.clone();
         self.step(step, vec![(id.clone(), Some(object))])?;
+        if let Some(args) = logged {
+            self.note_step("draw.add", &args, &name);
+        }
         self.drawing.selected = [id.clone()].into();
         self.touch("draw");
         Ok(id)

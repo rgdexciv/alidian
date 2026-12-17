@@ -338,8 +338,28 @@ fn text<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
 
 impl Session {
     /// Run a command. Arguments are checked before anything changes, so a
-    /// refused command leaves the session as it was.
+    /// refused command leaves the session as it was. A command that changed
+    /// the project is written in the processing log, once however deeply it
+    /// runs other commands.
     pub fn run(&mut self, id: &str, args: &Value) -> Result<Value, String> {
+        if self.agents.run_depth == 0 {
+            self.agents.outer = find(id).map(|spec| spec.id);
+        }
+        self.agents.run_depth += 1;
+        let before = self.message.clone();
+        let result = self.run_command(id, args);
+        self.agents.run_depth -= 1;
+        if self.agents.run_depth == 0 {
+            self.agents.outer = None;
+            if result.is_ok() && crate::agent::process::logged(id) {
+                let said = if self.message != before { self.message.clone() } else { String::new() };
+                self.note_step(id, args, &said);
+            }
+        }
+        result
+    }
+
+    fn run_command(&mut self, id: &str, args: &Value) -> Result<Value, String> {
         self.someone_works();
         match id {
             "view.fit" => {

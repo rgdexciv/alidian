@@ -303,6 +303,7 @@ impl Session {
             }
             out.push_str("</section>");
         }
+        out.push_str(&self.process_html());
         out.push_str("</body></html>");
         out
     }

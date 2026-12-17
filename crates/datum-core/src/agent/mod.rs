@@ -12,7 +12,9 @@ use crate::session::Session;
 use crate::ui::TOPICS;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+
+pub mod process;
 
 /// The local port the page connects to unless the user picks another.
 pub const DEFAULT_PORT: u16 = 47130;
@@ -119,6 +121,14 @@ pub struct Agents {
     pub hidden: bool,
     /// The agent whose call is being carried out.
     pub(crate) current: Option<String>,
+    /// The processing log.
+    pub(crate) process: Vec<process::ProcessEntry>,
+    /// How many commands are running inside one another, and the outermost.
+    pub(crate) run_depth: u32,
+    pub(crate) outer: Option<&'static str>,
+    /// Who asked for each analysis still running, and whose result is coming in.
+    pub(crate) queued_by: BTreeMap<u32, (String, bool)>,
+    pub(crate) acting: Option<(String, bool)>,
 }
 
 /// How deeply a value nests, counted without recursion.

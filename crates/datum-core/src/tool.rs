@@ -130,6 +130,11 @@ impl Session {
             Some(given) => given.chars().take(80).collect(),
             None => format!("{} {nth}", kind.title()),
         };
+        if self.logs_itself() {
+            let label = self.units.label(&made);
+            let args = serde_json::json!({ "kind": kind.id(), "points": made.points, "name": made.name });
+            self.note_step("measure.add", &args, &format!("{}: {label}", made.name));
+        }
         self.measures.push(made);
         self.touch("measure");
         Ok(self.next_measure)

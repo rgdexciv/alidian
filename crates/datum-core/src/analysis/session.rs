@@ -303,6 +303,8 @@ impl Session {
         let number = a.next;
         a.queue.push((number, scene, spec));
         a.running.insert(number, (scene, job));
+        let who = self.process_who();
+        self.agents.queued_by.insert(number, who);
         Ok(number)
     }
 
@@ -450,7 +452,21 @@ impl Session {
         std::mem::take(&mut self.analyses.queue)
     }
 
+    /// An analysis ended: its result is made, and logged as the work of
+    /// whoever asked for it.
     fn analysis_result(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>, tree: Option<Octree>) -> Result<(), String> {
+        let last = self.analyses.last_result;
+        self.agents.acting = self.agents.queued_by.remove(&job);
+        let done = self.analysis_result_made(job, outcome, failure, tree);
+        let made: Vec<(String, Value, String)> = self.analyses.results.iter().filter(|r| r.id > last).map(|r| (format!("result: {}", r.title), json!({ "result": r.id, "cloud": r.cloud }), r.message.clone())).collect();
+        for (command, args, message) in made {
+            self.note_step(&command, &args, &message);
+        }
+        self.agents.acting = None;
+        done
+    }
+
+    fn analysis_result_made(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>, tree: Option<Octree>) -> Result<(), String> {
         let (scene, spec) = self.analyses.running.remove(&job).ok_or("That analysis is not running.")?;
         self.analyses.progress.remove(&job);
         let follow = self.analyses.follow.remove(&job);

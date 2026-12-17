@@ -14,7 +14,7 @@ const IDLE_MS: f64 = 120_000.0;
 const LOG_ROWS: usize = 50;
 
 /// A wall-clock time as "2026-12-14 10:42", in the page's time zone.
-fn clock_text(ms: u64, zone_minutes: i32) -> String {
+pub(crate) fn clock_text(ms: u64, zone_minutes: i32) -> String {
     let minutes = (ms / 60_000) as i64 + i64::from(zone_minutes);
     let (days, of_day) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
     // Days since 1970 to a calendar date (the proleptic Gregorian calendar).

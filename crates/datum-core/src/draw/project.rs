@@ -69,6 +69,9 @@ impl Session {
         if !self.analyses.results.is_empty() {
             out.insert("results".into(), self.results_json());
         }
+        if let Some(process) = self.process_json() {
+            out.insert("process".into(), process);
+        }
         let w = &self.work;
         out.insert("work".into(), json!({ "project": self.project_id(), "tasks": w.tasks, "comments": w.comments, "log": w.log }));
         if let Some(p) = &w.package {
@@ -172,6 +175,7 @@ impl Session {
             }
         };
         let results = crate::analysis::session::parse_results(file.remove("results"))?;
+        let process = Session::process_parse(file.remove("process"));
         let controls: Vec<crate::analysis::georef::Control> = match file.remove("georef") {
             None => Vec::new(),
             Some(v) => serde_json::from_value(v).map_err(|e| format!("The project's control points could not be read: {e}"))?,
@@ -232,6 +236,7 @@ impl Session {
         }
         self.georef.replace(controls);
         self.results_replace(results);
+        self.agents.process = process;
         let (project, tasks, comments, log) = work.unwrap_or_default();
         self.work.project = project;
         self.work.tasks = tasks;
