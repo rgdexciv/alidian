@@ -5,5 +5,7 @@
 
 pub mod config;
 pub mod hub;
+pub mod mcp;
 pub mod paths;
+pub mod stdio;
 pub mod wire;
