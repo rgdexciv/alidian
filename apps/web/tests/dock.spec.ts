@@ -174,3 +174,24 @@ test("the toolbar picks up tools, shows the one in hand, and names its keys", as
   expect(paths.length).toBeGreaterThanOrEqual(15);
   expect(paths.every((length) => length > 10)).toBe(true);
 });
+
+test("tab titles stay on one line: where they do not all fit they are cut short, with the whole name on hover", async ({ page }) => {
+  await open(page);
+  // Every panel as a tab of one stack: more titles than its width holds.
+  const layout = await topic<Layout>(page, "layout");
+  const all = stacks(layout.dock.root);
+  const home = all.find((s) => s.includes("look"))!;
+  for (const panel of all.flat().filter((p) => !home.includes(p))) await run(page, "layout.move", { panel, target: "look", side: "tab" });
+  const list = page.getByRole("tablist").filter({ has: page.getByTestId("tab-look") });
+  const tabs = list.getByRole("tab");
+  await expect.poll(() => tabs.count()).toBeGreaterThan(5);
+  await list.screenshot({ path: test.info().outputPath("tabs.png") });
+  // No title runs onto a second line, under the line that marks the tab in front.
+  const wrapped = await tabs.evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent));
+  expect(wrapped).toEqual([]);
+  // The tabs keep inside their strip, each still wide enough to press.
+  expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  const widths = await tabs.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(40);
+  for (const tab of await tabs.all()) await expect(tab).toHaveAttribute("title", (await tab.textContent())!);
+});

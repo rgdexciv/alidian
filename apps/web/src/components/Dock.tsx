@@ -124,7 +124,7 @@ function AddPanel({ into }: { into: string }) {
   const closed = (layout?.panels ?? []).filter((p) => !layout?.open.includes(p));
   if (closed.length === 0) return null;
   return (
-    <div ref={menu} className="relative ml-auto">
+    <div ref={menu} className="relative ml-auto shrink-0">
       <button type="button" aria-label="Open a closed panel here" aria-expanded={open} className={`grid h-6 w-6 place-items-center rounded text-[var(--ink-dim)] transition-colors hover:bg-[var(--hover)] hover:text-[var(--ink)] active:translate-y-px ${ring}`} onClick={() => setOpen(!open)}>
         <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
           <path d="M5 1v8M1 5h8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
@@ -183,13 +183,15 @@ function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
         {node.panels.map((panel) => {
           const on = panel === shown;
           return (
-            <div key={panel} className={`group relative flex h-full items-center ${on ? "after:absolute after:inset-x-2 after:bottom-[-1px] after:h-px after:bg-[var(--ink)]" : ""}`}>
+            // Tabs that do not all fit are cut short, the ones behind first; none runs onto a second line.
+            <div key={panel} className={`group relative flex h-full min-w-0 items-center ${on ? "shrink after:absolute after:inset-x-2 after:bottom-[-1px] after:h-px after:bg-[var(--ink)]" : "shrink-[100]"}`}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={on}
                 data-testid={`tab-${panel}`}
-                className={`h-6 touch-none select-none rounded px-2 text-[12px] font-medium tracking-[0.01em] transition-colors ${on ? "text-[var(--ink)]" : "text-[var(--ink-dim)] hover:text-[var(--ink)]"} hover:bg-[var(--hover)] ${ring}`}
+                title={title(panel)}
+                className={`h-6 min-w-10 touch-none select-none truncate rounded px-2 text-[12px] font-medium tracking-[0.01em] transition-colors ${on ? "text-[var(--ink)]" : "text-[var(--ink-dim)] hover:text-[var(--ink)]"} hover:bg-[var(--hover)] ${ring}`}
                 onPointerDown={drag(panel)}
                 onClick={() => run("layout.activate", { panel })}
               >
@@ -198,7 +200,7 @@ function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
               <button
                 type="button"
                 aria-label={`Close the ${title(panel)} panel`}
-                className={`grid h-5 w-5 place-items-center rounded text-[var(--ink-dim)] transition-opacity hover:bg-[var(--hover)] hover:text-[var(--ink)] focus-visible:opacity-100 ${on ? "opacity-60" : "opacity-0 group-hover:opacity-60"} ${ring}`}
+                className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--ink-dim)] transition-opacity hover:bg-[var(--hover)] hover:text-[var(--ink)] focus-visible:opacity-100 ${on ? "opacity-60" : "opacity-0 group-hover:opacity-60"} ${ring}`}
                 onClick={() => run("layout.close", { panel })}
               >
                 <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
