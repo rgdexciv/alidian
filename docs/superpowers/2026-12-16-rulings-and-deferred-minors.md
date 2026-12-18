@@ -562,3 +562,38 @@ test that failed first (ledger `.superpowers/minors-2026-12-17/progress.md`).
 
 - Commit 187036a went in while a timing-bound hub test failed (flaky, unrelated to its change); the test was fixed in 802471e.
 - C: filled again (0 bytes free, WSL would not start): the debug build cache (20 GB) and Remote Desktop client trace logs in Temp were deleted, the WSL disk trimmed; C: had 15.5 GB free after.
+
+## Draw list groups, the tab strip, and the name Alidian (2026-12-18)
+
+### Rulings (10)
+
+1. The list commands (`draw.list_fold`, `draw.list_more`, `validation.more`) run from the panel commands and bump only the panels' revision, not from the draw and label commands as the plan said — those touch the draw topic, which makes the page keep the whole project again on every click — cost: none found; the panels topic sums that revision.
+2. The Draw list forgets the object a group was closed over after every command, click and key — cost: one comparison per event.
+3. Playback gets no tidy of its own: playing stops at the end, so every way back to a hidden object's frame is a command or a click, and each tidies — cost if wrong: one extra click to open a group.
+4. Opening another project starts the list afresh (which groups were open, how far each was listed) — cost: none.
+5. One group of more than 20 objects starts closed, as the rule of 20 says — cost: one click more than before for a drawing of a single kind.
+6. The page test of the list selects with `draw.select`; the click in the view is pinned in the engine's tests instead — cost: a page-only fault in passing the click on would not be caught by the list's tests.
+7. Tabs keep their whole names and the strip scrolls by arrows; each close button stays on its own tab (not pinned), since the tab in front is always in sight — cost: none.
+8. Files saved under the name Datum still open: `"datum"` inside a project or label list, and the ending `.datum`; nothing is written under the old name again — cost: two extra look-ups.
+9. The index the browser keeps of a large cloud ends in the eight bytes `ALIDIAN1` (it was `DATUMLOG`): the footer's layout has eight bytes for it. Indexes kept under the old name are not read; they are swept — cost: a large cloud is read from its file once more.
+10. What the browser kept under the old names (settings, the kept project) is neither moved nor deleted; the site's new address is a new origin, where none of it could be reached anyway — cost: on localhost the layout and settings start from their defaults once.
+
+### Deferred minors (11)
+
+1. "Show N more" is announced by its hover text, which does not start with its visible words (voice control, look-up by name).
+2. Keyboard focus is lost after "Show N more" (the button's key changes).
+3. A group's rows go back to 50 only when it is closed by hand, not when a group opened by the selection closes by itself.
+4. The object a group was closed over is remembered per object, not per group (relabelled, its new group does not open for it).
+5. Validation's "Show more" count only grows, and carries over when another project is opened; the count shown stays honest.
+6. The rule of 20 is read live: the 21st object closes every untouched group, deleting one opens them again.
+7. The order test's ids sort the same way they were made.
+8. No tests for a group shrinking below its listed rows, undo and redo, `draw.list_fold` on a label with no objects, or Validation's button in the page.
+9. Per-object and per-group look-ups in the list are linear; slow only at about 500 labels and 10,000 objects.
+10. A long group title is cut short with no hover text.
+11. In the Draw list, a long object name wraps onto a second line inside its row and overlaps the next.
+
+### Incidents
+
+- C: filled to 0 bytes twice during engine test builds; WSL stopped and would not start until it was shut down and space came back. The room is taken while WSL runs under memory pressure and returns when it stops. The old debug build cache (10 GB) was deleted before the rename's builds.
+- The first tab fix cut titles to a letter or two ("Fil…", "M…"); it was replaced the same day by the scrolling strip.
+- The rename put seven letters where the LAS header had room for five: saving a cloud as LAS stopped. Four browser tests caught it before it was pushed.
