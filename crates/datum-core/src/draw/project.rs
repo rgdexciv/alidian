@@ -221,6 +221,9 @@ impl Session {
         d.selected.clear();
         d.vertices.clear();
         d.draft.clear();
+        // Which groups of the list were open, and how far each was listed,
+        // belonged to the drawing this one replaces.
+        d.listing = Default::default();
         d.extra = file;
         d.earlier = earlier;
         self.measures.clear();

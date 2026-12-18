@@ -146,6 +146,13 @@ impl Session {
     /// Returns true when the key was used, so the browser should not also
     /// act on it.
     pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
+        let handled = self.key_event(key, code, mods, typing);
+        // A key may have let go of the selection: the Draw list follows it.
+        self.list_tidy();
+        handled
+    }
+
+    fn key_event(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
         self.someone_works();
         let Some(chord) = keymap::chord(key, code, mods) else {
             return false;

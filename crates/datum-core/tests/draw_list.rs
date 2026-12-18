@@ -157,12 +157,16 @@ fn show_more_never_passes_the_groups_count() {
         s.run("draw.list_more", &json!({ "label": "car" })).unwrap();
     }
     assert_eq!(rows(&fold(&s, "Car")).len(), 60);
-    // The same list, now far longer: what was asked for was sixty, not three hundred.
-    s.project_load(&json!({ "datum": "project", "version": 1, "objects": many("car", "Car", 200) }).to_string(), false).unwrap();
-    s.run("draw.list_fold", &json!({ "label": "car", "open": true })).unwrap();
+    // Ten of them copied, the group is longer: what was asked for was sixty, not three hundred.
+    select(&mut s, "car-000", false);
+    for i in 1..10 {
+        select(&mut s, &format!("car-{i:03}"), true);
+    }
+    s.run("draw.clone", &Value::Null).unwrap();
     let f = fold(&s, "Car");
-    assert!(rows(&f).len() <= 60, "{} rows", rows(&f).len());
-    assert!(more(&f).is_some());
+    assert_eq!(f["count"], 70);
+    assert_eq!(rows(&f).len(), 60);
+    assert_eq!(more(&f).unwrap()["label"], "Show 10 more");
 }
 
 #[test]
@@ -255,4 +259,59 @@ fn nothing_drawn_shows_no_list() {
     assert!(folds(&s).is_empty());
     let p = panel(&s, "draw");
     assert!(p["widgets"].as_array().unwrap().iter().all(|w| !w["text"].as_str().unwrap_or("").starts_with("Drawn")));
+}
+
+/// A line across the yard, this far up it.
+fn across(id: &str, name: &str, label: Option<&str>, y: f64) -> Value {
+    json!({ "id": id, "name": name, "label": label, "shape": { "kind": "polyline", "points": [at(2.0, y, 0.0), at(14.0, y, 0.0)] } })
+}
+
+#[test]
+fn a_click_in_the_view_opens_the_group_and_a_click_on_nothing_lets_it_open_afresh() {
+    let mut s = with(vec![across("centre", "Centre line", Some("lane_line"), 4.0), across("sketch", "Sketch", None, 12.0)]);
+    assert!(key(&mut s, "v"), "the edit tool");
+    click(&mut s, at(5.0, 4.0, 0.0));
+    let f = fold(&s, "Lane line");
+    assert_eq!(f["note"], "1 selected");
+    assert_eq!(f["items"][0]["pressed"], true, "the object clicked in the view is pressed in its group");
+    toggle(&mut s, "Lane line");
+    assert_eq!(fold(&s, "Lane line")["open"], false);
+    // A click on nothing lets go of it; chosen again, its group opens.
+    click(&mut s, at(8.0, 8.0, 0.0));
+    assert_eq!(fold(&s, "Lane line")["note"], "");
+    select(&mut s, "centre", false);
+    assert_eq!(fold(&s, "Lane line")["open"], true);
+}
+
+#[test]
+fn escape_lets_go_of_the_object_a_group_was_closed_over() {
+    let mut s = with(many("car", "Car", 30));
+    assert!(key(&mut s, "v"), "the edit tool");
+    select(&mut s, "car-005", false);
+    toggle(&mut s, "Car");
+    assert_eq!(fold(&s, "Car")["open"], false);
+    assert!(key(&mut s, "Escape"));
+    assert_eq!(fold(&s, "Car")["note"], "", "Escape lets go of the selection");
+    select(&mut s, "car-005", false);
+    assert_eq!(fold(&s, "Car")["open"], true, "selected afresh, it opens its group");
+}
+
+#[test]
+fn another_project_opened_starts_its_list_afresh() {
+    let mut s = with(vec![line("a", "Sketch 1", None), line("b", "Sketch 2", None)]);
+    toggle(&mut s, "No label");
+    assert_eq!(fold(&s, "No label")["open"], false);
+    // What was closed, and what was asked for, belonged to the other drawing.
+    let three = vec![line("x", "Edge 1", None), line("y", "Edge 2", None), line("z", "Edge 3", None)];
+    s.project_load(&json!({ "datum": "project", "version": 1, "objects": three }).to_string(), false).unwrap();
+    let f = fold(&s, "No label");
+    assert_eq!(f["open"], true, "a small drawing lists what it holds");
+    assert_eq!(rows(&f), ["Edge 1", "Edge 2", "Edge 3"]);
+
+    let mut s = with(many("car", "Car", 120));
+    s.run("draw.list_fold", &json!({ "label": "car", "open": true })).unwrap();
+    s.run("draw.list_more", &json!({ "label": "car" })).unwrap();
+    assert_eq!(rows(&fold(&s, "Car")).len(), 100);
+    s.project_load(&json!({ "datum": "project", "version": 1, "objects": many("car", "Car", 120) }).to_string(), false).unwrap();
+    assert_eq!(fold(&s, "Car")["open"], false, "a large one opens as a short list of kinds");
 }
