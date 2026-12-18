@@ -149,7 +149,8 @@ export function FileDrop() {
           // Whatever its name, a file chosen here is opened as a project.
           for (const file of e.target.files ?? []) {
             file.text().then(
-              (text) => useStore.getState().engine?.project_open(text),
+              // In the tab in front when it holds nothing, else in a tab of its own.
+              (text) => useStore.getState().engine?.project_open(text, file.name),
               () => useStore.getState().engine?.say(`${file.name} could not be read.`),
             );
           }

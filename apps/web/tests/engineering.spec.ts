@@ -5,7 +5,7 @@ interface Analysis {
   results: Array<{ id: number; title: string; message: string; failed: boolean; charts: Array<{ line: number[][]; dots: number[][] }> }>;
 }
 
-type Alidian = { project_json(): string; project_open(text: string): void };
+type Alidian = { project_json(): string; project_restore(text: string): boolean };
 
 /** A classified cloud with its DTM, and a line drawn across it. */
 async function dtmWithLine(page: Page): Promise<number> {
@@ -20,7 +20,7 @@ async function dtmWithLine(page: Page): Promise<number> {
     { id: "road", name: "Road", shape: { kind: "polyline", points: [[10, 50, 0], [90, 50, 0]] } },
     { id: "pad", name: "Pad", shape: { kind: "polygon", points: [[20, 20, 0], [40, 20, 0], [40, 40, 0], [20, 40, 0]] } },
   ];
-  await page.evaluate((text) => (window as unknown as { __alidian: Alidian }).__alidian.project_open(text), JSON.stringify(project));
+  await page.evaluate((text) => (window as unknown as { __alidian: Alidian }).__alidian.project_restore(text), JSON.stringify(project));
   await run(page, "draw.select", { id: "road" });
   return dtm;
 }

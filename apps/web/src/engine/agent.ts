@@ -38,13 +38,17 @@ function stage(): HTMLCanvasElement | null {
   return document.querySelector<HTMLCanvasElement>('[data-testid="stage"]');
 }
 
-/** The canvas drawn once at `scale` times its size, copied before the browser clears it. It is drawn clean: no effect of an agent's work at play in it. */
-function capture(engine: Engine, scale: number): HTMLCanvasElement | null {
+/**
+ * The canvas drawn once at `scale` times its size, copied before the browser
+ * clears it. It is drawn clean (no effect of an agent's work at play in it),
+ * and of `project`, the agent's own, whether it is in front or not.
+ */
+function capture(engine: Engine, scale: number, project: number): HTMLCanvasElement | null {
   const canvas = stage();
   if (!canvas) return null;
   const dpr = window.devicePixelRatio || 1;
   engine.resize(canvas.clientWidth, canvas.clientHeight, dpr * scale);
-  engine.frame_clean(performance.now());
+  engine.frame_clean_in(project, performance.now());
   const copy = document.createElement("canvas");
   copy.width = canvas.width;
   copy.height = canvas.height;
@@ -64,8 +68,8 @@ function png(canvas: HTMLCanvasElement, fail: string): Promise<Uint8Array> {
 }
 
 /** One view of the picture, at most `width` wide, with the engine's marks and edge coordinates painted on. */
-function look(engine: Engine, plan: Plan): HTMLCanvasElement | null {
-  const full = capture(engine, 1);
+function look(engine: Engine, plan: Plan, project: number): HTMLCanvasElement | null {
+  const full = capture(engine, 1, project);
   if (!full) return null;
   const rect = (plan.rect as number[] | null) ?? [0, 0, full.width, full.height];
   const [x, y, w, h] = rect.map((n) => Math.max(0, Math.round(n)));
@@ -119,12 +123,27 @@ function look(engine: Engine, plan: Plan): HTMLCanvasElement | null {
  * run on alidian-mcp's ticks while the tab is hidden. Returns a function that
  * lets everything go.
  */
-export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, version: string): () => void {
+/**
+ * `bridgeOf` gives the file carrier of a project (each tab has its own): an
+ * agent works in its own project, which need not be the one in front.
+ */
+export function startAgent(engine: Engine, bridgeOf: (project: number) => Bridge, pulse: () => void, version: string): () => void {
   let socket: WebSocket | null = null;
   let port = 0;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const receiving = new Map<number, Receiving>();
+  /** The project each call carried out by the page is for. */
+  const projectOf = new Map<number, number>();
+  /** Do something in a project (none: the one in front). */
+  const inProject = <T>(project: number | undefined, act: () => T): T => {
+    const entered = project !== undefined && engine.enter(project);
+    try {
+      return act();
+    } finally {
+      if (entered) engine.leave();
+    }
+  };
   // While no alidian-mcp runs, or another tab holds it, try again less and
   // less often: 2 s, then up to 15 s; back to 2 s once this tab is taken.
   let tries = 0;
@@ -161,7 +180,8 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
 
   const finish = (id: number, reply: Reply, step: number | undefined, ok: boolean, said: string) => {
     send({ id, reply });
-    if (step !== undefined) engine.agent_done(step, ok, said);
+    if (step !== undefined) inProject(projectOf.get(id), () => engine.agent_done(step, ok, said));
+    projectOf.delete(id);
   };
 
   const failed = (id: number, step: number | undefined, why: unknown) => {
@@ -170,9 +190,11 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
   };
 
   /** Hand files that arrived to the importer, or the engine, as the plan says. */
-  const openArrived = async (id: number, reply: Reply, files: File[], names: string[]) => {
+  const openArrived = async (id: number, reply: Reply, files: File[], names: string[], agent: string) => {
     const plan = reply.value ?? {};
     const step = plan.step;
+    const project = projectOf.get(id) ?? engine.front();
+    const bridge = bridgeOf(project);
     // Stopped while the bytes came: nothing is opened.
     const why = engine.agent_gate();
     if (why) {
@@ -184,7 +206,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     const kind = String(plan.as ?? "cloud");
     const statusMessage = () => {
       try {
-        return String(JSON.parse(engine.snapshot("status")).message ?? "");
+        return inProject(project, () => String(JSON.parse(engine.snapshot("status")).message ?? ""));
       } catch {
         return "";
       }
@@ -193,10 +215,17 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh), step);
     else if (kind === "orthophoto") bridge.openMany(files, true);
     else if (kind === "folder") bridge.openFolder(files, names);
-    else if (kind === "project") ok = engine.project_open(await files[0].text());
-    else if (kind === "labels") ok = engine.labels_open(await files[0].text());
-    else if (kind === "packages") engine.merge_packages(JSON.stringify(await Promise.all(files.map((f) => f.text()))));
-    else if (kind === "controls") engine.agent_run(step ?? -1, "georef.paste", JSON.stringify({ text: await files[0].text() }));
+    else if (kind === "project") ok = engine.project_open_agent(await files[0].text(), files[0].name, agent);
+    else if (kind === "labels") {
+      const text = await files[0].text();
+      ok = inProject(project, () => engine.labels_open(text));
+    } else if (kind === "packages") {
+      const texts = JSON.stringify(await Promise.all(files.map((f) => f.text())));
+      inProject(project, () => engine.merge_packages(texts));
+    } else if (kind === "controls") {
+      const text = await files[0].text();
+      inProject(project, () => engine.agent_run(step ?? -1, "georef.paste", JSON.stringify({ text })));
+    }
     if (ok) finish(id, reply, step, true, "");
     else failed(id, step, statusMessage() || String(plan.fail ?? ""));
   };
@@ -217,6 +246,9 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     }
     const plan = reply.ok ? reply.value : undefined;
     const step = plan?.step;
+    // The page's part is done in the agent's own project.
+    const project = typeof plan?.project === "number" ? plan.project : engine.front();
+    projectOf.set(id, project);
     try {
       // Large text goes as bytes, never as one message: a checkpoint's
       // project, and files the engine wrote.
@@ -235,14 +267,14 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
       const fail = String(plan?.fail ?? "");
       switch (plan?.page) {
         case "look": {
-          const picture = look(engine, plan);
+          const picture = look(engine, plan, project);
           if (!picture) throw new Error(fail);
           await sendBytes(id, await png(picture, fail));
           finish(id, reply, step, true, "");
           return;
         }
         case "picture": {
-          const picture = capture(engine, Number(plan.scale ?? 1));
+          const picture = capture(engine, Number(plan.scale ?? 1), project);
           if (!picture) throw new Error(fail);
           await sendBytes(id, await png(picture, fail));
           finish(id, reply, step, true, "");
@@ -251,13 +283,13 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
         case "report": {
           const now = new Date();
           const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-          const picture = capture(engine, 1)?.toDataURL("image/png");
-          await sendBytes(id, new TextEncoder().encode(engine.report_html(day, picture)));
+          const picture = capture(engine, 1, project)?.toDataURL("image/png");
+          await sendBytes(id, new TextEncoder().encode(inProject(project, () => engine.report_html(day, picture))));
           finish(id, reply, step, true, "");
           return;
         }
         case "export": {
-          const bytes = await bridge.exportBytes(Number(plan.scene), String(plan.name), String(plan.format), (value) => send({ id, progress: value, note: String(plan.name) }));
+          const bytes = await bridgeOf(project).exportBytes(Number(plan.scene), String(plan.name), String(plan.format), (value) => send({ id, progress: value, note: String(plan.name) }));
           await sendBytes(id, bytes);
           finish(id, reply, step, true, "");
           return;
@@ -281,7 +313,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
               at += f.size;
               return new File([part], f.name.split("/").pop() || f.name, { lastModified: f.modified });
             });
-            void openArrived(id, reply, files, listed.map((f) => f.name)).catch((why) => failed(id, step, why));
+            void openArrived(id, reply, files, listed.map((f) => f.name), String(message.agent ?? "")).catch((why) => failed(id, step, why));
           };
           receiving.set(id, { sizes: listed.map((f) => f.size), names: listed.map((f) => f.name), parts: [], got: 0, step, done: arrived });
           send({ id, send: true });
@@ -322,11 +354,13 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
     receiving.delete(id);
     if (entry?.step !== undefined) {
       try {
-        engine.agent_done(entry.step, false, "");
+        const step = entry.step;
+        inProject(projectOf.get(id), () => engine.agent_done(step, false, ""));
       } catch {
         // The engine has gone with its page.
       }
     }
+    projectOf.delete(id);
   };
 
   const hidden = () => document.visibilityState === "hidden";

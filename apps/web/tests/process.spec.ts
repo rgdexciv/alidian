@@ -106,8 +106,9 @@ test("a cloud is coloured from an orthophoto and its world file, and put back", 
   expect(coloured + outside).toBe(120000);
   expect(outside).toBeLessThan(50);
   await run(page, "color.mode", { mode: "rgb" });
-  const west = async () => pixel(page, 0.3, 0.5);
-  const east = async () => pixel(page, 0.7, 0.5);
+  // Well inside each half of the hills, whatever the view's shape.
+  const west = async () => pixel(page, 0.38, 0.5);
+  const east = async () => pixel(page, 0.62, 0.5);
   await expect.poll(async () => { const [r, , b] = await west(); return r > b + 60; }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => { const [r, , b] = await east(); return b > r + 60; }, { timeout: 30_000 }).toBe(true);
   // Put back: the hills' own colours return.

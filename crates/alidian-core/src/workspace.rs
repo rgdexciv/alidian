@@ -402,6 +402,14 @@ impl Workspace {
         Ok(())
     }
 
+    /// Whether a tab has no project work of its own: no name, no project
+    /// file, nothing drawn, measured or labelled (its clouds may be open: a
+    /// project file opened there is that cloud's work).
+    fn unworked(&mut self, id: u32) -> bool {
+        self.read_now(id);
+        self.tab(id).is_some_and(|t| t.name.is_empty() && t.file.is_none() && !t.dirty())
+    }
+
     /// Whether a tab holds nothing yet: no cloud, no file being read, nothing drawn, no name.
     fn blank(&mut self, id: u32) -> bool {
         self.read_now(id);
@@ -854,14 +862,20 @@ impl Workspace {
     /// front instead. A refusal is said on the status line; false then.
     pub fn project_open(&mut self, text: &str, file: &str) -> bool {
         let file_hash = hash(text);
-        if let Some(open) = self.tabs.iter().find(|t| t.file.as_deref() == Some(file) && t.file_hash == file_hash && !file.is_empty()).map(|t| t.id) {
+        for id in self.tab_ids() {
+            self.read_now(id);
+        }
+        // Open already, and unchanged since: brought in front. One changed since gets the saved version beside it.
+        if let Some(open) = self.tabs.iter().find(|t| t.file.as_deref() == Some(file) && t.file_hash == file_hash && !file.is_empty() && !t.dirty()).map(|t| t.id) {
             let _ = self.bring(open);
             self.session.say(&format!("{file} is open already: here it is."));
             return true;
         }
         let before = self.front;
         let front = self.front;
-        let made = if self.blank(front) {
+        // Into the tab in front when it has no project work of its own (a
+        // cloud just opened takes its project file); else a tab of its own.
+        let made = if self.unworked(front) {
             None
         } else {
             match self.add() {
@@ -875,7 +889,8 @@ impl Workspace {
                 }
             }
         };
-        match self.session.project_load(text, false) {
+        // Into a tab already open it is one step: Undo takes it back out.
+        match self.session.project_load(text, made.is_none()) {
             Ok(()) => {
                 let (rev, now) = (self.session.state_rev(), hash(&self.session.project_json()));
                 let front = self.front;

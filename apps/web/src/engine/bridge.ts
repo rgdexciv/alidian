@@ -1,6 +1,8 @@
 // Carries files to import workers and node data back to the engine. It makes
 // no decisions and keeps no list: the engine says which nodes it wants and
-// keeps track of every file being read.
+// keeps track of every file being read. There is one for each project open
+// (each tab): everything it tells the engine it tells that project, entered
+// for the length of the call.
 
 import type { Engine } from "./load";
 import type { FromWorker, ToWorker } from "./import.worker";
@@ -42,7 +44,21 @@ export class Bridge {
   private deliveries = new Map<number, { done: (bytes: Uint8Array, note: string) => void; fail: (why: string) => void; progress?: (value: number) => void }>();
   private disposed = false;
 
-  constructor(private engine: Engine) {}
+  constructor(
+    private engine: Engine,
+    /** The project (tab) this carrier reads files for. */
+    readonly project: number,
+  ) {}
+
+  /** Do something in this carrier's project; nothing once the project is closed. */
+  private at<T>(act: () => T): T | undefined {
+    if (this.disposed || !this.engine.enter(this.project)) return undefined;
+    try {
+      return act();
+    } finally {
+      this.engine.leave();
+    }
+  }
 
   /**
    * Files dropped or picked together. An orthophoto (an image with its world
@@ -60,15 +76,22 @@ export class Bridge {
   private async orthophoto(files: File[]) {
     for (const file of files) this.images.set(file.name, file);
     const listed = await Promise.all(files.map(async (file) => ({ name: file.name, text: file.size <= 4096 ? await file.text() : undefined })));
-    this.engine.run("analysis.colour", JSON.stringify({ files: listed }));
+    this.at(() => {
+      try {
+        this.engine.run("analysis.colour", JSON.stringify({ files: listed }));
+      } catch {
+        // The engine said why on the status line.
+      }
+    });
   }
 
   open(file: File, job?: number, columns?: string[], fresh = false, agentStep?: number) {
-    // A project file holds drawings and measurements, not points.
+    // A project file holds drawings and measurements, not points: it opens
+    // in a tab (this one when it holds nothing, else a tab of its own).
     if (job === undefined && /\.(alidian|datum)$/i.test(file.name)) {
       file.text().then(
         (text) => {
-          if (!this.disposed) this.engine.project_open(text);
+          if (!this.disposed) this.engine.project_open(text, file.name);
         },
         () => this.engine.say(`${file.name} could not be read.`),
       );
@@ -91,7 +114,13 @@ export class Bridge {
 
   private read(file: File, again?: number, columns?: string[], fresh = false, agentStep?: number) {
     const engine = this.engine;
-    const job = again ?? engine.job_begin(file.name);
+    // A file open here already is not read again: the engine says so and shows it.
+    const job = again ?? this.at(() => engine.job_begin_file(file.name, file.size)) ?? -1;
+    if (job < 0) {
+      if (agentStep !== undefined) this.at(() => engine.agent_done(agentStep, true, `${file.name} is open already.`));
+      this.next();
+      return;
+    }
     this.files.set(job, file);
     const worker = new Worker(new URL("./import.worker.ts", import.meta.url), { type: "module" });
     this.reading.add(worker);
@@ -99,13 +128,31 @@ export class Bridge {
     const stop = (message: string) => {
       this.reading.delete(worker);
       worker.terminate();
-      engine.job_fail(job, message);
+      this.at(() => engine.job_fail(job, message));
       this.next();
     };
 
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       if (this.disposed) return;
       const message = event.data;
+      if (this.at(() => this.fromReader(message, worker, job, file, agentStep, () => scene, (s) => (scene = s), stop)) === undefined) worker.terminate();
+    };
+    worker.onerror = () => {
+      if (this.disposed) return;
+      if (scene >= 0) {
+        this.workers.delete(scene);
+        this.at(() => engine.scene_close(scene));
+      }
+      stop("Reading stopped unexpectedly. The file may be too large for this device's memory.");
+    };
+    worker.postMessage({ type: "open", file, largeAbove: this.at(() => engine.large_above()) ?? 0, columns, fresh } satisfies ToWorker);
+  }
+
+  /** A message from a file's reader, handled in this carrier's project. True when handled. */
+  private fromReader(message: FromWorker, worker: Worker, job: number, file: File, agentStep: number | undefined, sceneNow: () => number, sceneIs: (scene: number) => void, stop: (message: string) => void): boolean {
+    const engine = this.engine;
+    let scene = sceneNow();
+    {
       switch (message.type) {
         case "progress":
           engine.job_progress(job, message.value);
@@ -113,6 +160,7 @@ export class Bridge {
         case "ready":
           try {
             scene = engine.job_ready(job, file.name, message.tree, message.points, message.format, message.warnings);
+            sceneIs(scene);
             if (agentStep !== undefined) engine.agent_opened(agentStep, scene);
             if (message.note) engine.job_note(job, message.note);
             if (message.layout) engine.job_layout(job, message.layout);
@@ -121,7 +169,7 @@ export class Bridge {
             this.reading.delete(worker);
             worker.terminate();
             this.next();
-            return;
+            return true;
           }
           this.reading.delete(worker);
           this.workers.set(scene, worker);
@@ -169,16 +217,8 @@ export class Bridge {
           stop(message.message);
           break;
       }
-    };
-    worker.onerror = () => {
-      if (this.disposed) return;
-      if (scene >= 0) {
-        this.workers.delete(scene);
-        engine.scene_close(scene);
-      }
-      stop("Reading stopped unexpectedly. The file may be too large for this device's memory.");
-    };
-    worker.postMessage({ type: "open", file, largeAbove: engine.large_above(), columns, fresh } satisfies ToWorker);
+    }
+    return true;
   }
 
   /** Open a recording folder (KITTI, nuScenes): `paths` are the files' places in it. */
@@ -187,7 +227,8 @@ export class Bridge {
     for (const url of photoUrls.values()) URL.revokeObjectURL(url);
     photoUrls.clear();
     folderFiles = new Map(paths.map((p, i) => [p, files[i]]));
-    const job = engine.job_begin(paths.find(Boolean)?.split("/")[0] || "folder");
+    const job = this.at(() => engine.job_begin(paths.find(Boolean)?.split("/")[0] || "folder"));
+    if (job === undefined) return;
     this.recording?.terminate();
     this.recordingShown = false;
     this.frames.clear();
@@ -197,11 +238,23 @@ export class Bridge {
     const stop = (message: string) => {
       if (this.recording === worker) this.recording = null;
       worker.terminate();
-      engine.job_fail(job, message);
+      this.at(() => engine.job_fail(job, message));
     };
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       if (this.disposed || this.recording !== worker) return;
       const message = event.data;
+      if (this.at(() => this.fromFolder(message, job, sceneOf, stop)) === undefined) worker.terminate();
+    };
+    worker.onerror = () => {
+      if (!this.disposed) stop("Reading the folder stopped unexpectedly.");
+    };
+    worker.postMessage({ type: "folder", files, paths } satisfies ToWorker);
+  }
+
+  /** A message from a recording folder's reader, handled in this carrier's project. */
+  private fromFolder(message: FromWorker, job: number, sceneOf: (index: number) => number | undefined, stop: (message: string) => void): boolean {
+    const engine = this.engine;
+    {
       switch (message.type) {
         case "sequence":
           try {
@@ -243,25 +296,26 @@ export class Bridge {
           stop(message.message);
           break;
       }
-    };
-    worker.onerror = () => {
-      if (!this.disposed) stop("Reading the folder stopped unexpectedly.");
-    };
-    worker.postMessage({ type: "folder", files, paths } satisfies ToWorker);
+    }
+    return true;
   }
 
   /** Write a scene's points, with the clips that are on, as a file of the given kind. */
   export(scene: number, name: string, format: string): number | null {
-    const worker = this.workers.get(scene);
-    const job = this.engine.job_begin(`${name} as ${format.toUpperCase()}`);
-    if (!worker) {
-      this.engine.job_fail(job, "That scene is no longer open.");
-      return null;
-    }
-    // Painted classes go with the points, by each point's place in its file.
-    const painted = this.engine.painted_codes(scene, format);
-    worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json(), painted } satisfies ToWorker, [painted.buffer]);
-    return job;
+    return (
+      this.at(() => {
+        const worker = this.workers.get(scene);
+        const job = this.engine.job_begin(`${name} as ${format.toUpperCase()}`);
+        if (!worker) {
+          this.engine.job_fail(job, "That scene is no longer open.");
+          return null;
+        }
+        // Painted classes go with the points, by each point's place in its file.
+        const painted = this.engine.painted_codes(scene, format);
+        worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json(), painted } satisfies ToWorker, [painted.buffer]);
+        return job;
+      }) ?? null
+    );
   }
 
   /** An export whose bytes come back here (for an agent), not as a download. */
@@ -273,8 +327,12 @@ export class Bridge {
     });
   }
 
-  /** Ask the workers for the nodes the engine wants. Call once per frame. */
+  /** Ask the workers for the nodes this project wants. Call once per frame. */
   pump() {
+    this.at(() => this.pumpIn());
+  }
+
+  private pumpIn() {
     // Files that were closed let their readers go, and with them their memory.
     for (const scene of this.engine.take_closed()) {
       this.workers.get(scene)?.terminate();

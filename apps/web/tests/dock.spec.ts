@@ -191,7 +191,8 @@ test("tabs keep their whole names: where they do not all fit the strip scrolls b
   for (const panel of moved) await run(page, "layout.move", { panel, target: "look", side: "tab" });
   const strip = page.getByRole("tablist").filter({ has: page.getByTestId("tab-look") });
   const tabs = strip.getByRole("tab");
-  await expect.poll(() => tabs.count()).toBeGreaterThan(5);
+  // Every panel has landed in the one stack (none is left in a stack of its own, with arrows of its own).
+  await expect.poll(() => tabs.count()).toBe(all.flat().length);
   const [left, right] = [page.getByRole("button", { name: "Show the tabs to the left" }), page.getByRole("button", { name: "Show the tabs to the right" })];
   await expect(left).toBeVisible();
   await expect(right).toBeVisible();
@@ -207,10 +208,20 @@ test("tabs keep their whole names: where they do not all fit the strip scrolls b
   await expect(page.getByTestId("tab-look")).not.toBeInViewport();
   await strip.screenshot({ path: test.info().outputPath("tabs.png") });
 
-  // The left arrow goes back through them to the first.
+  // The left arrow goes back through them to the first. Each step is read
+  // once the strip has stopped scrolling (a smooth scroll can outlast a fixed wait).
+  const settled = async () => {
+    let last = -1;
+    for (let i = 0; i < 40; i++) {
+      const now = await strip.evaluate((el) => el.scrollLeft);
+      if (now === last) return;
+      last = now;
+      await page.waitForTimeout(100);
+    }
+  };
   for (let i = 0; i < 12 && (await left.getAttribute("aria-disabled")) !== "true"; i++) {
     await left.click();
-    await page.waitForTimeout(350);
+    await settled();
   }
   await expect(page.getByTestId("tab-look")).toBeInViewport({ ratio: 1 });
   await expect(left).toHaveAttribute("aria-disabled", "true");

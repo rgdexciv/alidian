@@ -284,6 +284,15 @@ fn a_project_file_opens_in_the_empty_tab_or_one_of_its_own() {
     assert!(w.project_open(&file, "bridge survey.alidian"));
     assert_eq!(w.tab_ids().len(), 2);
     assert_eq!(w.front(), 1);
+    // Changed since it was opened, the same file opens again beside it: the work is kept.
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    draw_line(&mut w, 7.0);
+    assert!(w.project_open(&file, "bridge survey.alidian"));
+    assert_eq!(w.tab_ids().len(), 3);
+    assert_eq!(objects(&w.session), 1, "the saved version");
+    assert_eq!(objects(w.session_of(1).unwrap()), 2, "the work beside it is kept");
+    w.run("project.close", &json!({ "force": true })).unwrap();
+    w.run("project.switch", &json!({ "id": 2 })).unwrap();
     // Another file opens in a tab of its own, beside what is open.
     let mut other = ws();
     draw_line(&mut other, 9.0);
@@ -295,8 +304,8 @@ fn a_project_file_opens_in_the_empty_tab_or_one_of_its_own() {
     // A file that cannot be read leaves no tab behind and says why.
     assert!(!w.project_open("not a project", "bad.alidian"));
     assert_eq!(w.tab_ids().len(), 3);
-    assert_eq!(w.front(), 3);
-    assert!(w.take_closed_tabs().is_empty());
+    assert_eq!(w.front(), 4, "ids are never given twice: the stadium tab is the fourth made");
+    assert_eq!(w.take_closed_tabs(), [3], "only the tab closed by hand");
 }
 
 #[test]
@@ -570,5 +579,27 @@ fn any_change_the_user_makes_by_the_pointer_or_a_key_marks_the_tab_theirs() {
     // Nor does time passing (the work timer touches the work topic).
     wait(&mut w, 2_000.0);
     assert!(!w.session.agents.user_changed);
+}
+
+#[test]
+fn a_project_file_opened_onto_a_fresh_cloud_is_that_clouds_work() {
+    let mut source = ws();
+    draw_line(&mut source, 1.0);
+    let file = source.session.project_json();
+    let mut w = ws();
+    cloud(&mut w, "cars.las", [0.0, 0.0, 0.0]);
+    assert!(w.project_open(&file, "cars.alidian"));
+    assert_eq!(w.tab_ids(), [1], "the cloud's own tab takes its project");
+    assert_eq!(objects(&w.session), 1);
+    assert_eq!(w.session.scenes().count(), 1);
+    // Undo takes the project back out.
+    w.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(objects(&w.session), 0);
+    // A tab with work of its own gets another tab.
+    let mut w = ws();
+    cloud(&mut w, "cars.las", [0.0, 0.0, 0.0]);
+    draw_line(&mut w, 3.0);
+    assert!(w.project_open(&file, "cars.alidian"));
+    assert_eq!(w.tab_ids().len(), 2);
 }
 

@@ -4,6 +4,7 @@ import { save } from "@/engine/bridge";
 import { run, useStore, useTopic } from "@/engine/store";
 import { chooseControls, chooseFiles, chooseFolder, chooseLabels, chooseOrthophoto, choosePackages, chooseProject } from "./FileDrop";
 import { Plot, type PlotWidget } from "./Plot";
+import { saveProject } from "./Tabs";
 import { PhotoView, type PhotoWidget } from "./PhotoView";
 
 /** A command with its arguments; `arg` names where a widget's own value goes. */
@@ -131,7 +132,12 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
       save(blob, "alidian-report.html");
     }
   }
-  else if (what === "save-project" && engine) save(new Blob([engine.project_json()], { type: "application/json" }), "alidian-project.alidian");
+  else if (what === "save-project" && engine) {
+    // Saved under the tab's name; the tab has no unsaved changes then.
+    const tabs = JSON.parse(engine.snapshot("tabs")) as { tabs: Array<{ id: number; name: string; front: boolean }> };
+    const front = tabs.tabs.find((t) => t.front);
+    saveProject(engine.front(), front?.name ?? "alidian-project");
+  }
   else if (what === "open-project") chooseProject();
   else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "alidian-labels.json");
   else if (what === "labels-import") chooseLabels();

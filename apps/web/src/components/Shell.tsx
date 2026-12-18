@@ -7,6 +7,7 @@ import { CommandList } from "./CommandList";
 import { FileDrop } from "./FileDrop";
 import { Labels } from "./Labels";
 import { Stage } from "./Stage";
+import { Tabs } from "./Tabs";
 import { Toolbar } from "./Toolbar";
 import { Watch } from "./Watch";
 import { Dock, ViewBox } from "./Dock";
@@ -43,23 +44,28 @@ export function Shell() {
   const agents = useTopic("agents")?.allow ?? false;
   const scenes = useTopic("scene")?.scenes.length ?? 0;
   const jobs = useTopic("jobs")?.length ?? 0;
-  const busy = agents || scenes + jobs > 0;
+  // A project opened with no cloud yet still shows its panels (its drawing, its labels).
+  const drawn = useTopic("draw")?.objects.length ?? 0;
+  const busy = agents || scenes + jobs + drawn > 0;
   // The page's own colours follow the theme the engine holds.
   const theme = useTopic("look")?.theme ?? "dark";
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   return (
-    <main className="fixed inset-0">
-      {busy ? <Dock /> : <div data-leaf="view" className="absolute inset-0" />}
-      <ViewBox framed={busy}>
-        <Stage />
-        <Labels />
-        <Watch />
-        {busy ? <Toolbar /> : null}
-        <StatusLine />
-      </ViewBox>
-      <FileDrop />
+    <main className="fixed inset-0 flex flex-col">
+      <Tabs />
+      <div className="relative min-h-0 flex-1">
+        {busy ? <Dock /> : <div data-leaf="view" className="absolute inset-0" />}
+        <ViewBox framed={busy}>
+          <Stage />
+          <Labels />
+          <Watch />
+          {busy ? <Toolbar /> : null}
+          <StatusLine />
+        </ViewBox>
+        <FileDrop />
+      </div>
       <CommandList />
     </main>
   );

@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { startAgent } from "@/engine/agent";
 import { Bridge } from "@/engine/bridge";
 import { Engine, loadEngine } from "@/engine/load";
-import { attach, detach, sync } from "@/engine/store";
+import { attach, detach, forgetTab, sync } from "@/engine/store";
 
 declare global {
   interface Window {
@@ -69,13 +69,35 @@ export function Stage() {
         }
         engine = made;
         window.__alidian = made;
-        const bridge = new Bridge(made);
-        undo.push(() => bridge.dispose());
+        // One file carrier for each project open: each tab reads its own files.
+        const bridges = new Map<number, Bridge>();
+        const bridgeOf = (project: number) => {
+          let bridge = bridges.get(project);
+          if (!bridge) {
+            bridge = new Bridge(made, project);
+            bridges.set(project, bridge);
+          }
+          return bridge;
+        };
+        undo.push(() => {
+          for (const bridge of bridges.values()) bridge.dispose();
+          bridges.clear();
+        });
+        // Every carrier asks for its project's parts; a closed project's let go, with what was kept of it.
+        const pumpAll = () => {
+          for (const id of made.take_closed_tabs()) {
+            bridges.get(id)?.dispose();
+            bridges.delete(id);
+            forgetTab(id);
+          }
+          for (const id of made.tab_ids()) bridgeOf(id).pump();
+        };
+        // What the user opens goes to the project in front.
         attach(
           made,
-          (files, orthophoto) => bridge.openMany(files, orthophoto),
-          (scene, name, format) => bridge.export(scene, name, format),
-          (files, paths) => bridge.openFolder(files, paths),
+          (files, orthophoto) => bridgeOf(made.front()).openMany(files, orthophoto),
+          (scene, name, format) => bridgeOf(made.front()).export(scene, name, format),
+          (files, paths) => bridgeOf(made.front()).openFolder(files, paths),
         );
         // People who ask their system for less motion get jumps, not glides.
         if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) made.run("view.motion", JSON.stringify({ on: false }));
@@ -146,18 +168,18 @@ export function Stage() {
           // Show what changed before drawing: a slow frame must not hold the panels back.
           sync(made);
           made.frame(time);
-          bridge.pump();
+          pumpAll();
           sync(made);
           raf = requestAnimationFrame(tick);
         };
         raf = requestAnimationFrame(tick);
         // Agents, when the engine allows them. While the tab is hidden the
         // browser stops animation frames; alidian-mcp's ticks step the engine then.
-        undo.push(startAgent(made, bridge, () => {
+        undo.push(startAgent(made, bridgeOf, () => {
           if (dead) return;
           sync(made);
           made.frame(performance.now());
-          bridge.pump();
+          pumpAll();
           sync(made);
         }, Engine.version()));
       })

@@ -40,3 +40,8 @@ export async function recall(name: string): Promise<string | null> {
   const value: unknown = await within("readonly", (store) => store.get(name));
   return typeof value === "string" ? value : null;
 }
+
+/** Forget what is kept under a name. */
+export async function forget(name: string): Promise<void> {
+  await within("readwrite", (store) => store.delete(name));
+}

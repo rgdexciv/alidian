@@ -162,15 +162,21 @@ export async function keptProject(page: Page): Promise<string> {
   return page.evaluate(
     () =>
       new Promise<string>((done) => {
+        // Each tab's project is kept under its own name: the one in front's.
+        const front = (window as unknown as { __alidian?: { front(): number } }).__alidian?.front() ?? 1;
         const open = indexedDB.open("alidian", 1);
         open.onupgradeneeded = () => open.result.createObjectStore("kept");
         open.onerror = () => done("");
         open.onsuccess = () => {
           const db = open.result;
-          const get = db.transaction("kept", "readonly").objectStore("kept").get("alidian-project");
+          const get = db.transaction("kept", "readonly").objectStore("kept").get(`alidian-tab-${front}`);
           get.onsuccess = () => {
             db.close();
-            done(typeof get.result === "string" ? get.result : "");
+            try {
+              done(typeof get.result === "string" ? String((JSON.parse(get.result) as { project?: string }).project ?? "") : "");
+            } catch {
+              done("");
+            }
           };
           get.onerror = () => {
             db.close();

@@ -95,6 +95,12 @@ export class Engine {
      */
     drawing_obj(): string;
     /**
+     * Work in a project for the calls that follow, until `leave`: a project's
+     * own file readers and workers report this way. False (and nothing
+     * changes) when it is no longer open.
+     */
+    enter(project: number): boolean;
+    /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
     frame(time_ms: number): void;
@@ -102,6 +108,11 @@ export class Engine {
      * Draw one frame with no effect of an agent's work in it, for a picture.
      */
     frame_clean(time_ms: number): void;
+    /**
+     * Draw one frame of a project (in front or not) with no effect of an
+     * agent's work in it, for a picture of that project.
+     */
+    frame_clean_in(project: number, time_ms: number): void;
     frame_failed(index: number): void;
     /**
      * The tree of a frame, from `Sequencer.frame`. Returns its scene.
@@ -112,7 +123,15 @@ export class Engine {
      * `frame_ready` or `frame_failed`.
      */
     frames_wanted(): Uint32Array;
+    /**
+     * The project in front.
+     */
+    front(): number;
     job_begin(name: string): number;
+    /**
+     * Begin reading a file of `bytes` bytes; -1 when it is open here already (said, and brought into view).
+     */
+    job_begin_file(name: string, bytes: number): number;
     /**
      * A job that made no scene, such as an export, finished.
      */
@@ -131,6 +150,14 @@ export class Engine {
      * The file was read: open it as a scene. Returns the scene's id.
      */
     job_ready(job: number, name: string, tree: Uint8Array | number[], points: number, format: string, warnings: string[]): number;
+    /**
+     * Projects to keep in the browser again: they changed and stopped changing.
+     */
+    keep_wanted(): Uint32Array;
+    /**
+     * A project as the browser keeps it.
+     */
+    kept(project: number): string;
     /**
      * A key went down. `mods` is Ctrl 1, Alt 2, Shift 4, Meta 8; `typing`
      * says a text field has the focus. True when the key was used.
@@ -162,6 +189,7 @@ export class Engine {
      * Files with more points than this are indexed in parts.
      */
     large_above(): number;
+    leave(): void;
     /**
      * Every measurement as a comma-separated table.
      */
@@ -205,12 +233,22 @@ export class Engine {
     /**
      * Open a project the person chose, as one step Undo can take back. A
      * refusal is said on the status line; false then.
+     * Opened into the tab in front when that holds nothing, else into a tab
+     * of its own; a file open already is brought in front.
      */
-    project_open(text: string): boolean;
+    project_open(text: string, file?: string | null): boolean;
     /**
-     * Restore the project kept in this browser, with an empty history.
+     * An agent opens a project file: into its own tab when empty, else a new tab it works in.
+     */
+    project_open_agent(text: string, file: string, agent: string): boolean;
+    /**
+     * Restore the project kept in this browser before tabs, with an empty history.
      */
     project_restore(text: string): boolean;
+    /**
+     * A project was saved to a file under this name: no unsaved changes now.
+     */
+    project_saved(project: number, file: string): void;
     /**
      * A recipe as a file holds it (JSON), or "" when there is none of that name.
      */
@@ -300,6 +338,22 @@ export class Engine {
      */
     stats(): string;
     /**
+     * Every project open, in the order of the tabs.
+     */
+    tab_ids(): Uint32Array;
+    /**
+     * Take up a project the browser kept; false when it cannot be read.
+     */
+    tab_restore(text: string): boolean;
+    /**
+     * The tabs' order and the one in front, as the browser keeps them.
+     */
+    tabs_kept(): string;
+    /**
+     * Every kept project is taken up: their order, and the one in front.
+     */
+    tabs_restored(kept: string): void;
+    /**
      * Analyses for the page to hand to the clouds' workers, as JSON: a list
      * of [job number, scene, the job as JSON]. Each is given once.
      */
@@ -308,6 +362,10 @@ export class Engine {
      * Scenes closed since the last call; the page lets their readers go.
      */
     take_closed(): Uint32Array;
+    /**
+     * Projects closed since the last call: their readers and what was kept of them go.
+     */
+    take_closed_tabs(): Uint32Array;
     /**
      * Files to read again with chosen columns, as JSON `[[job, [roles...]], ...]`.
      */
@@ -476,18 +534,24 @@ export interface InitOutput {
     readonly engine_drawing_dxf: (a: number) => [number, number];
     readonly engine_drawing_geojson: (a: number) => [number, number];
     readonly engine_drawing_obj: (a: number) => [number, number];
+    readonly engine_enter: (a: number, b: number) => number;
     readonly engine_frame: (a: number, b: number) => void;
     readonly engine_frame_clean: (a: number, b: number) => void;
+    readonly engine_frame_clean_in: (a: number, b: number, c: number) => void;
     readonly engine_frame_failed: (a: number, b: number) => void;
     readonly engine_frame_ready: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly engine_frames_wanted: (a: number) => [number, number];
+    readonly engine_front: (a: number) => number;
     readonly engine_job_begin: (a: number, b: number, c: number) => number;
+    readonly engine_job_begin_file: (a: number, b: number, c: number, d: number) => number;
     readonly engine_job_done: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_fail: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_layout: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_note: (a: number, b: number, c: number, d: number) => void;
     readonly engine_job_progress: (a: number, b: number, c: number) => void;
     readonly engine_job_ready: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
+    readonly engine_keep_wanted: (a: number) => [number, number];
+    readonly engine_kept: (a: number, b: number) => [number, number];
     readonly engine_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_label_files: (a: number, b: number, c: number) => [number, number, number, number];
     readonly engine_label_places: (a: number) => [number, number];
@@ -495,6 +559,7 @@ export interface InitOutput {
     readonly engine_labels_json: (a: number) => [number, number];
     readonly engine_labels_open: (a: number, b: number, c: number) => number;
     readonly engine_large_above: (a: number) => number;
+    readonly engine_leave: (a: number) => void;
     readonly engine_measures_csv: (a: number) => [number, number];
     readonly engine_merge_packages: (a: number, b: number, c: number) => void;
     readonly engine_metrics_csv: (a: number) => [number, number];
@@ -506,8 +571,10 @@ export interface InitOutput {
     readonly engine_painted_codes: (a: number, b: number, c: number, d: number) => [number, number];
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_project_json: (a: number) => [number, number];
-    readonly engine_project_open: (a: number, b: number, c: number) => number;
+    readonly engine_project_open: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly engine_project_open_agent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly engine_project_restore: (a: number, b: number, c: number) => number;
+    readonly engine_project_saved: (a: number, b: number, c: number, d: number) => void;
     readonly engine_recipe_file: (a: number, b: number, c: number) => [number, number];
     readonly engine_recording_active: (a: number) => number;
     readonly engine_recording_open: (a: number, b: number, c: number, d: number) => [number, number];
@@ -530,8 +597,13 @@ export interface InitOutput {
     readonly engine_show_text: (a: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
+    readonly engine_tab_ids: (a: number) => [number, number];
+    readonly engine_tab_restore: (a: number, b: number, c: number) => number;
+    readonly engine_tabs_kept: (a: number) => [number, number];
+    readonly engine_tabs_restored: (a: number, b: number, c: number) => void;
     readonly engine_take_analyses: (a: number) => [number, number];
     readonly engine_take_closed: (a: number) => [number, number];
+    readonly engine_take_closed_tabs: (a: number) => [number, number];
     readonly engine_take_rereads: (a: number) => [number, number];
     readonly engine_topics: () => [number, number];
     readonly engine_version: () => [number, number];

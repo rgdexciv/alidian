@@ -5,7 +5,7 @@ interface Analysis {
   results: Array<{ id: number; title: string; message: string; failed: boolean; charts: Array<{ title: string; line: number[][] }> }>;
 }
 
-type Alidian = { project_json(): string; project_open(text: string): void };
+type Alidian = { project_json(): string; project_restore(text: string): boolean };
 
 test("a floor's deviation is shown in colour with its histogram", async ({ page }) => {
   const errors: string[] = [];
@@ -13,7 +13,7 @@ test("a floor's deviation is shown in colour with its histogram", async ({ page 
   await hillsFromAbove(page);
   const project = JSON.parse(await page.evaluate(() => (window as unknown as { __alidian: Alidian }).__alidian.project_json()));
   project.objects = [{ id: "pad", name: "Pad", shape: { kind: "polygon", points: [[30, 30, 0], [70, 30, 0], [70, 70, 0], [30, 70, 0]] } }];
-  await page.evaluate((text) => (window as unknown as { __alidian: Alidian }).__alidian.project_open(text), JSON.stringify(project));
+  await page.evaluate((text) => (window as unknown as { __alidian: Alidian }).__alidian.project_restore(text), JSON.stringify(project));
   await run(page, "draw.select", { id: "pad" });
   await run(page, "layout.show_survey");
   await page.getByRole("radio", { name: "Inspection" }).click();

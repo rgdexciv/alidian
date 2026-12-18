@@ -632,3 +632,39 @@ handed over every other call.
 5. No browser test drives a real agent's analysis through the show; the engine's tests do, and the wave was checked by eye.
 6. Locating a step pulses its objects but not its painted points.
 
+## Project tabs (2026-12-18)
+
+Design `docs/superpowers/specs/2026-12-18-project-tabs-design.md`. The owner
+approved the approach, the split of settings, every extra feature proposed,
+and the calls (Open project opens a new tab; the three bugs of the Autzen
+mix-up fixed on the way; six tabs).
+
+### Rulings (17)
+
+1. One engine holds every project (`Workspace`); the one in front is `session`, the others are parked and stay alive. `enter`/`leave` work in a parked project for the length of a call; tabs never change while a project is entered — cost: none.
+2. The user's own, shared by every tab: theme, keys, panel layout and saved layouts, ramps made, the point budget, how large files are read, the smallest part drawn, snapping, the person, agents' settings, reduced motion, and the agents' link (who is connected, Stop, hidden). Everything else is the project's. Copied to every project whenever it changes — cost: none.
+3. A new tab starts with the look of the one in front (point size, colour ramp, units); its colour mode follows its own clouds — cost: none.
+4. Each project's ids start from the page's random number mixed with its tab's id, so two projects never make the same id — cost: none.
+5. Only the project in front is on the GPU; switching hands its loaded points, colours and surface over (one upload). A picture of a project behind (an agent's look) uploads it for one frame and the front comes back on the next — cost: one upload each way for such a picture.
+6. Every topic's revision changes when another project comes in front, so the page reads everything again — cost: one full read per switch.
+7. Unsaved: a project's text is read once it has stopped changing for 400 ms and compared with what was last saved, opened or started with. The processing log is part of the text, so undoing a change does not make a project clean again — cost: a project undone back to its start still shows the dot.
+8. Closing a tab with unsaved changes asks (keep, close without saving, save then close); closing the last tab leaves an empty one — cost: none.
+9. Opening a project file loads it into the tab in front when that holds nothing (no cloud, no file read, nothing drawn, no name), else into a new tab; the same file (name and content) already open is brought in front — cost: none.
+10. Each tab is kept in the browser under its own name with its look and the names of its clouds, and the tabs' order beside them; the project kept before tabs becomes the first tab. After a reload a tab whose clouds are not open lists them and offers to open them again — cost: the files must be picked again (a page cannot read them by itself).
+11. Tab keys are Alt+Shift+1 to Alt+Shift+6 (Alt+digits and Ctrl+Alt+digits already turn the view); next and previous have no key (Ctrl+Tab and Ctrl+PageDown belong to the browser) — cost: none.
+12. A tab behind for 30 s with nothing running and no agent at work in it for 2 minutes gives back its points; its clouds stay open and are read again in front — cost: a short reload of parts when it comes back.
+13. Agents: an agent's home is the tab in front at its first call; it moves only by the tabs' own commands, which are carried out by the workspace and listed as its steps. The user's view goes along only when they were looking at the agent's tab — cost: none.
+14. Tab commands from within other work (a recipe's step, an analysis result) are refused, so nothing is carried out later as the user (security review) — cost: a recipe cannot change tabs.
+15. An agent may close at Work only a tab it opened in which the user has changed nothing by any way in (commands, keys, the pointer, the wheel, imports, logged steps, files opened); throwing away unsaved changes needs Full control whoever made them (security reviews, three rounds) — cost: an agent that wants to tidy a tab the user touched needs Full control.
+16. Bug fixes: a cloud opened out of view is framed (with the others when they are near, alone when far), and one 50 km or more away is said to be, suggesting a tab of its own; a recording's frames are left to the player. Every open cloud has a Close button in the Files panel. A file already open in the project (same name and size), or being read, is not read again — cost: two different files with the same name and size are taken for one.
+17. The caption and the pointers of Watch mode show only the project in front; an agent working behind is shown by its dot on its tab — cost: none.
+
+### Deferred minors (6)
+
+1. Agents are told apart by the name they give; two agents giving the same name share a tab and its ownership.
+2. A recording folder's photos are kept page-wide: a second project opening a recording replaces the first's photos.
+3. Tabs move by drag only within the strip; no keyboard way to move one (the command list has `project.move`).
+4. Copying objects or label lists between tabs, and two tabs side by side, wait for a second build (approved as later).
+5. A parked project's surface rise and Watch effects are dropped, not shown when it comes in front.
+6. The kept tabs of a browser profile grow with each tab closed until the tab's key is forgotten (done on close; a crash between keeps can leave one).
+

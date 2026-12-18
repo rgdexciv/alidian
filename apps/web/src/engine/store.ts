@@ -1,7 +1,7 @@
 // What the panels read. Every value here is a copy of something the engine
 // decided; components render it and send commands back, nothing more.
 
-import { keep, recall } from "./kept";
+import { forget, keep, recall } from "./kept";
 import { create } from "zustand";
 import { Engine } from "./load";
 
@@ -33,6 +33,30 @@ export interface Topics {
   panels: unknown[];
   toolbar: unknown[];
   agents: { allow: boolean; level: string; stopped: boolean };
+  draw: { objects: unknown[] };
+  tabs: TabsTopic;
+}
+
+/** One project's tab, as the engine describes it. */
+export interface TabInfo {
+  id: number;
+  name: string;
+  front: boolean;
+  dirty: boolean;
+  clouds: number;
+  /** The cloud files it had before the page was loaded again, while none is open. */
+  wanted: string[];
+  agent: { name: string; rgb: string; busy: boolean } | null;
+}
+
+/** The strip of project tabs. */
+export interface TabsTopic {
+  tabs: TabInfo[];
+  front: number;
+  most: number;
+  can_add: boolean;
+  /** A tab with unsaved changes the user asked to close. */
+  confirm: { id: number; name: string } | null;
 }
 
 interface Store {
@@ -48,12 +72,15 @@ interface Store {
 }
 
 const SETTINGS_KEY = "alidian-settings";
-/** The project (drawing, labels, painted points, measurements), kept as it changes so a reload loses nothing. */
+/** The project kept before tabs existed: taken up once, into the first tab. */
 const PROJECT_KEY = "alidian-project";
-let keepTimer: ReturnType<typeof setTimeout> | null = null;
+/** Each tab's project (drawing, labels, painted points, measurements, its look), kept as it changes so a reload loses nothing; and the tabs' order. */
+const TABS_KEY = "alidian-tabs";
+const tabKey = (id: number) => `alidian-tab-${id}`;
 let keepFailed = false;
 /** Nothing is kept until what was kept before has been taken up. */
 let restored = false;
+let tabsKept = "";
 
 function keepFailedOnce(engine: Engine) {
   // Said once: the storage is full or blocked, or the engine has gone.
@@ -66,55 +93,93 @@ function keepFailedOnce(engine: Engine) {
   }
 }
 
-/** Keep the project in the browser a moment after it stops changing. */
-function keepProject(engine: Engine) {
+/**
+ * Keep in the browser each tab whose project changed and has stopped
+ * changing (the engine says which), and the tabs' order when it moved.
+ */
+function keepTabs(engine: Engine) {
   if (!restored) return;
-  if (keepTimer) clearTimeout(keepTimer);
-  keepTimer = setTimeout(() => {
-    keepTimer = null;
-    let text: string;
-    try {
-      text = engine.project_json();
-    } catch {
-      return; // The engine has gone with its page.
-    }
-    keep(PROJECT_KEY, text).then(
-      () => {
-        keepFailed = false;
-      },
-      () => keepFailedOnce(engine),
-    );
-  }, 800);
+  let wanted: Uint32Array;
+  let list: string;
+  try {
+    wanted = engine.keep_wanted();
+    list = engine.tabs_kept();
+  } catch {
+    return; // The engine has gone with its page.
+  }
+  const done = () => {
+    keepFailed = false;
+  };
+  for (const id of wanted) {
+    const text = engine.kept(id);
+    if (text) keep(tabKey(id), text).then(done, () => keepFailedOnce(engine));
+  }
+  if (list !== tabsKept) {
+    tabsKept = list;
+    keep(TABS_KEY, list).then(done, () => keepFailedOnce(engine));
+  }
 }
 
-/** Take up the project kept on an earlier visit (or, from before, in local storage). */
-async function restoreProject(engine: Engine) {
-  let kept: string | null = null;
+/** A tab was closed: what was kept of it goes. */
+export function forgetTab(id: number) {
+  forget(tabKey(id)).catch(() => undefined);
+}
+
+/** Take up the tabs kept on an earlier visit; else the one project kept before tabs (or, from before, in local storage). */
+async function restoreTabs(engine: Engine) {
+  const live = () => useStore.getState().engine === engine;
+  let list: string | null = null;
   try {
-    kept = await recall(PROJECT_KEY);
+    list = await recall(TABS_KEY);
   } catch {
-    // The database can be blocked; local storage may still hold an older keep.
+    // The database can be blocked.
   }
-  let older: string | null = null;
-  try {
-    older = window.localStorage.getItem(PROJECT_KEY);
-  } catch {
-    // Storage can be blocked.
-  }
-  kept ??= older;
-  if (useStore.getState().engine === engine && kept) {
-    // A kept project that cannot be read is set aside, never written over.
-    if (!engine.project_restore(kept)) await keep(`${PROJECT_KEY}-backup`, kept).catch(() => undefined);
-  }
-  if (older !== null) {
+  if (list && live()) {
+    let order: number[] = [];
     try {
-      window.localStorage.removeItem(PROJECT_KEY);
+      order = (JSON.parse(list) as { order?: number[] }).order ?? [];
     } catch {
-      // Nothing to tidy where storage is blocked.
+      order = [];
+    }
+    for (const id of order) {
+      let text: string | null = null;
+      try {
+        text = await recall(tabKey(id));
+      } catch {
+        // Read what can be read.
+      }
+      if (!live()) return;
+      // A kept tab that cannot be read is set aside, never written over.
+      if (text && !engine.tab_restore(text)) await keep(`${tabKey(id)}-backup`, text).catch(() => undefined);
+    }
+    if (live()) engine.tabs_restored(list);
+  } else {
+    let kept: string | null = null;
+    try {
+      kept = await recall(PROJECT_KEY);
+    } catch {
+      // The database can be blocked; local storage may still hold an older keep.
+    }
+    let older: string | null = null;
+    try {
+      older = window.localStorage.getItem(PROJECT_KEY);
+    } catch {
+      // Storage can be blocked.
+    }
+    kept ??= older;
+    if (live() && kept) {
+      if (!engine.project_restore(kept)) await keep(`${PROJECT_KEY}-backup`, kept).catch(() => undefined);
+    }
+    if (older !== null) {
+      try {
+        window.localStorage.removeItem(PROJECT_KEY);
+      } catch {
+        // Nothing to tidy where storage is blocked.
+      }
     }
   }
+  tabsKept = "";
   restored = true;
-  if (useStore.getState().engine === engine) keepProject(engine);
 }
 
 export const useStore = create<Store>(() => ({ engine: null, topics: {}, openFiles: () => {}, exportScene: () => {}, openFolder: () => {} }));
@@ -135,7 +200,7 @@ export function attach(engine: Engine, openFiles: Store["openFiles"], exportScen
   }
   restored = false;
   useStore.setState({ engine, topics: {}, openFiles, exportScene, openFolder });
-  void restoreProject(engine);
+  void restoreTabs(engine);
   sync(engine);
 }
 
@@ -152,7 +217,6 @@ export function sync(engine: Engine) {
     seen.set(topic, revision);
     const text = engine.snapshot(topic);
     (changed ??= {})[topic] = JSON.parse(text);
-    if (topic === "draw" || topic === "measure" || topic === "labels" || topic === "work" || topic === "analysis") keepProject(engine);
     if (topic === "settings") {
       try {
         window.localStorage.setItem(SETTINGS_KEY, text);
@@ -162,6 +226,7 @@ export function sync(engine: Engine) {
     }
   }
   if (changed) useStore.setState((state) => ({ topics: { ...state.topics, ...changed } }));
+  keepTabs(engine);
 }
 
 export function useTopic<K extends keyof Topics>(topic: K): Topics[K] | undefined {

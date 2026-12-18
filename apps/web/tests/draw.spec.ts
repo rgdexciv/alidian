@@ -125,7 +125,10 @@ test("the height along a selected line is a chart that reads out on hover and by
   await page.keyboard.press("End");
   const drawn = await topic<Drawn>(page, "draw");
   const last = drawn.objects[0].points[2][2];
-  await expect(plot.getByTestId("plot-reading")).toContainText(last.toFixed(2));
+  // The reading gives as many decimals as the chart's range needs: compared by value.
+  await expect
+    .poll(async () => Math.abs(Number(/height (-?[\d.]+)/.exec((await plot.getByTestId("plot-reading").textContent()) ?? "")?.[1] ?? NaN) - last))
+    .toBeLessThan(0.006);
   await page.getByTestId("draw-panel").screenshot({ path: test.info().outputPath("draw-panel.png") });
   expect(errors).toEqual([]);
 });
@@ -163,14 +166,18 @@ test("drawn lines come back after a reload, export as GeoJSON, and a saved proje
   download = page.waitForEvent("download");
   await files.getByRole("button", { name: "Save project" }).click();
   const project = await download;
-  expect(project.suggestedFilename()).toBe("alidian-project.alidian");
+  // Saved under the tab's name, its cloud's.
+  expect(project.suggestedFilename()).toBe("hills.alidian");
   await run(page, "draw.select", { id: drawn.id });
   await run(page, "draw.delete");
   expect((await topic<Drawn>(page, "draw")).objects).toHaveLength(0);
-  await page.getByTestId("project-input").setInputFiles({ name: "alidian-project.alidian", mimeType: "application/json", buffer: await readFile((await project.path())!) });
+  await page.getByTestId("project-input").setInputFiles({ name: "hills.alidian", mimeType: "application/json", buffer: await readFile((await project.path())!) });
+  // Its tab changed since it was saved: the saved project opens beside it, in a tab of its own, and the work is kept.
+  await expect(page.getByTestId("project-tab")).toHaveCount(2);
   await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.map((o) => o.id)).toEqual([drawn.id]);
-  // Opening starts the history again; undoing it brings back the project before.
-  expect((await topic<Drawn>(page, "draw")).steps.map((s) => s.name)).toEqual(["Open project"]);
+  expect((await topic<Drawn>(page, "draw")).steps).toEqual([]);
+  await page.getByTestId("project-tab").first().click();
+  expect((await topic<Drawn>(page, "draw")).objects).toHaveLength(0);
   expect(errors).toEqual([]);
 });
 

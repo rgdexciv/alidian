@@ -324,6 +324,17 @@ export class Engine {
         }
     }
     /**
+     * Work in a project for the calls that follow, until `leave`: a project's
+     * own file readers and workers report this way. False (and nothing
+     * changes) when it is no longer open.
+     * @param {number} project
+     * @returns {boolean}
+     */
+    enter(project) {
+        const ret = wasm.engine_enter(this.__wbg_ptr, project);
+        return ret !== 0;
+    }
+    /**
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      * @param {number} time_ms
      */
@@ -336,6 +347,15 @@ export class Engine {
      */
     frame_clean(time_ms) {
         wasm.engine_frame_clean(this.__wbg_ptr, time_ms);
+    }
+    /**
+     * Draw one frame of a project (in front or not) with no effect of an
+     * agent's work in it, for a picture of that project.
+     * @param {number} project
+     * @param {number} time_ms
+     */
+    frame_clean_in(project, time_ms) {
+        wasm.engine_frame_clean_in(this.__wbg_ptr, project, time_ms);
     }
     /**
      * @param {number} index
@@ -371,6 +391,14 @@ export class Engine {
         return v1;
     }
     /**
+     * The project in front.
+     * @returns {number}
+     */
+    front() {
+        const ret = wasm.engine_front(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @param {string} name
      * @returns {number}
      */
@@ -379,6 +407,19 @@ export class Engine {
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.engine_job_begin(this.__wbg_ptr, ptr0, len0);
         return ret >>> 0;
+    }
+    /**
+     * Begin reading a file of `bytes` bytes; -1 when it is open here already (said, and brought into view).
+     * @param {string} name
+     * @param {number} bytes
+     * @returns {number}
+     */
+    job_begin_file(name, bytes) {
+        const val2 = +bytes;
+        const ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_job_begin_file(this.__wbg_ptr, ptr0, len0, val2);
+        return ret;
     }
     /**
      * A job that made no scene, such as an export, finished.
@@ -465,6 +506,33 @@ export class Engine {
             throw takeFromExternrefTable0(ret[1]);
         }
         return ret[0] >>> 0;
+    }
+    /**
+     * Projects to keep in the browser again: they changed and stopped changing.
+     * @returns {Uint32Array}
+     */
+    keep_wanted() {
+        const ret = wasm.engine_keep_wanted(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * A project as the browser keeps it.
+     * @param {number} project
+     * @returns {string}
+     */
+    kept(project) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_kept(this.__wbg_ptr, project);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
     /**
      * A key went down. `mods` is Ctrl 1, Alt 2, Shift 4, Meta 8; `typing`
@@ -564,6 +632,9 @@ export class Engine {
     large_above() {
         const ret = wasm.engine_large_above(this.__wbg_ptr);
         return ret;
+    }
+    leave() {
+        wasm.engine_leave(this.__wbg_ptr);
     }
     /**
      * Every measurement as a comma-separated table.
@@ -726,17 +797,54 @@ export class Engine {
     /**
      * Open a project the person chose, as one step Undo can take back. A
      * refusal is said on the status line; false then.
+     * Opened into the tab in front when that holds nothing, else into a tab
+     * of its own; a file open already is brought in front.
      * @param {string} text
+     * @param {string | null} [file]
      * @returns {boolean}
      */
-    project_open(text) {
-        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.engine_project_open(this.__wbg_ptr, ptr0, len0);
+    project_open(text, file) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(file) ? 0 : passStringToWasm0(file, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.engine_project_open(this.__wbg_ptr, ptr0, len0, ptr1, len1);
         return ret !== 0;
     }
     /**
-     * Restore the project kept in this browser, with an empty history.
+     * An agent opens a project file: into its own tab when empty, else a new tab it works in.
+     * @param {string} text
+     * @param {string} file
+     * @param {string} agent
+     * @returns {boolean}
+     */
+    project_open_agent(text, file, agent) {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(file, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passStringToWasm0(agent, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.engine_project_open_agent(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        return ret !== 0;
+    }
+    /**
+     * Restore the project kept in this browser before tabs, with an empty history.
      * @param {string} text
      * @returns {boolean}
      */
@@ -745,6 +853,17 @@ export class Engine {
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.engine_project_restore(this.__wbg_ptr, ptr0, len0);
         return ret !== 0;
+    }
+    /**
+     * A project was saved to a file under this name: no unsaved changes now.
+     * @param {number} project
+     * @param {string} file
+     */
+    project_saved(project, file) {
+        const val2 = +project;
+        const ptr0 = passStringToWasm0(file, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_project_saved(this.__wbg_ptr, val2, ptr0, len0);
     }
     /**
      * A recipe as a file holds it (JSON), or "" when there is none of that name.
@@ -1065,6 +1184,52 @@ export class Engine {
         }
     }
     /**
+     * Every project open, in the order of the tabs.
+     * @returns {Uint32Array}
+     */
+    tab_ids() {
+        const ret = wasm.engine_tab_ids(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Take up a project the browser kept; false when it cannot be read.
+     * @param {string} text
+     * @returns {boolean}
+     */
+    tab_restore(text) {
+        const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.engine_tab_restore(this.__wbg_ptr, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
+     * The tabs' order and the one in front, as the browser keeps them.
+     * @returns {string}
+     */
+    tabs_kept() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_tabs_kept(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Every kept project is taken up: their order, and the one in front.
+     * @param {string} kept
+     */
+    tabs_restored(kept) {
+        const ptr0 = passStringToWasm0(kept, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.engine_tabs_restored(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
      * Analyses for the page to hand to the clouds' workers, as JSON: a list
      * of [job number, scene, the job as JSON]. Each is given once.
      * @returns {string}
@@ -1087,6 +1252,16 @@ export class Engine {
      */
     take_closed() {
         const ret = wasm.engine_take_closed(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Projects closed since the last call: their readers and what was kept of them go.
+     * @returns {Uint32Array}
+     */
+    take_closed_tabs() {
+        const ret = wasm.engine_take_closed_tabs(this.__wbg_ptr);
         var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;

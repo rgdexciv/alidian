@@ -75,6 +75,22 @@ The Agents panel decides, and you can change it at any time:
 - A recipe you kept can be saved as a file from the Agents panel (**Save as
   file**). A recipe is at most 64 KB, and the recipes kept at most 1 MB together.
 
+## Projects in tabs
+
+Alidian holds up to six projects at once, each in a tab over the panels.
+An agent works in its own tab: the one in front when it made its first call.
+When you switch to another tab, the agent stays where it was and works on
+there, and its tab shows its colour while it is busy. `alidian_status` says
+which project the agent is in (`project`) and lists them all (`projects`).
+
+An agent moves between tabs only with the tabs' own commands, through
+`alidian_run`: `project.switch` (by the id from `projects`), `project.next`,
+`project.previous`, `project.new`, `project.rename`, `project.close`. Your view
+goes along only when you were looking at the agent's tab. At Work an agent may
+close only a tab it opened itself and in which you have changed nothing;
+closing any other tab, or throwing away changes not saved to a file, needs
+Full control. Pictures an agent takes are of its own tab, wherever you are.
+
 ## Watching an agent work
 
 With **Watch agents work** on (it is, unless you switch it off in the Agents
