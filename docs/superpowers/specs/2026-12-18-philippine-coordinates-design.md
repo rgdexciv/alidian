@@ -18,7 +18,7 @@ one system, and a DXF or LAS handed on must say which one it is in.
 
 ## Goals
 
-- Seven horizontal systems: WGS 84 and PRS92 (latitude and longitude), WGS 84
+- Eight horizontal systems: WGS 84 and PRS92 (latitude and longitude), WGS 84
   / UTM 51N, and PRS92 / PTM zones 1 to 5. Two kinds of height: ellipsoidal,
   or EGM2008 heights (orthometric, close to mean sea level).
 - The PRS92 ↔ WGS 84 datum shift exactly as EPSG defines it (EPSG:15708).
@@ -73,9 +73,17 @@ EPSG:15708 "PRS92 to WGS 84 (1)", method Coordinate Frame rotation
 
 Applied as Guidance Note 7-2 §4.2.3 does: latitude, longitude and height on
 Clarke 1866 to geocentric X, Y, Z (EPSG:9602), the Coordinate Frame formula,
-geocentric to geographic on WGS 84. WGS 84 to PRS92 uses the same formula with
-every parameter's sign changed, which is how EPSG documents the reverse (the
-exact inverse differs from it by about 4 mm here).
+geocentric to geographic on WGS 84.
+
+WGS 84 to PRS92 uses the exact reverse (VS = R⁻¹ (VT − T) / (1 + dS)), not
+EPSG's documented reverse (the same formula with every sign changed). The
+sign-change reverse misses the way back by 4.5 mm in the Philippines, so a
+project converted to UTM and back would move every point 4.5 mm. The exact
+reverse brings it back to the micrometre. The two differ by less than 6 mm,
+far inside the transformation's 5 cm accuracy. (Found by the tests: the first
+version used the sign change and missed NAMRIA's PTM coordinates by 4.6 mm,
+because a PRS92 to PTM conversion went through WGS 84 and back. Systems on
+the same datum now convert directly, without the datum shift.)
 
 Heights: EPSG gives this transformation in the 2D domain, where the height
 that comes out is dropped. Alidian keeps it, so an ellipsoidal height on
@@ -104,8 +112,11 @@ H = h(WGS 84) − N(φ, λ in WGS 84), N from EGM2008.
   for free use.
 - Bilinear between the four nodes around a place. Outside the grid, a
   conversion that needs N is refused.
-- EGM2008 heights are close to mean sea level but not NAMRIA's MSL: the two
-  can differ by decimetres. The panel says so.
+- EGM2008 heights are close to mean sea level but not every survey's MSL.
+  UP DREAM's MSL elevations at NGW-50, NW-100 and NW-130 (Negros, 2014) are
+  within 2 cm of EGM2008 heights; the 2007 CALA road study's orthometric
+  height at MMA-56 (Cavite) is 2.54 m below its EGM2008 height. The panel
+  says to check heights against a local benchmark.
 
 ## Converting a point
 
@@ -191,13 +202,18 @@ EGM2008 and MSL.
 - Guidance Note 7-2: the Transverse Mercator example (OSGB 1936 / British
   National Grid, forward and reverse, its intermediate values); the
   geographic/geocentric example; the Coordinate Frame example (WGS 72 to
-  WGS 84).
+  WGS 84). Two printed results do not follow from the guide's own inputs:
+  the TM example's E 577274.99 and N 69740.50 (its intermediates and PROJ
+  give 577274.984 and 69740.492), and the Coordinate Frame example's
+  X 3657660.78 (the formula on the printed inputs gives .774). The tests hold
+  the intermediates exactly and those finals within a centimetre.
 - NAMRIA control points, published with PRS92 geographic, PTM grid, WGS 84
   geographic and heights: MMA-56, CVT-12, CVT-15, BM CV-7, BM CV-9 (PTM zone
   3, JICA CALA East-West National Road feasibility study, 2007) and NGW-50
-  (PTM zone 5 and UTM 51N, UP DREAM Danao River report, 2017). Projections to
-  1 mm, the datum shift to 5 cm (EPSG's stated accuracy; the test reports the
-  largest miss).
+  (UP DREAM Danao River report, 2017, which labels the grid "PTM Zone 5"
+  though its numbers are zone 4's, where 123.35° E lies). NGW-50, NW-100 and
+  NW-130 in UTM 51N from the same report. Projections to 1 mm (all met);
+  the datum shift to 5 cm, EPSG's stated accuracy (largest miss 1.21 cm).
 - PROJ 9.8 (cs2cs, run once, values written into the test) at points spread
   over every zone: projections to 1 mm, datum shift to 1 mm, geoid to 1 mm.
 - Round trips through every pair of systems to 1 mm.

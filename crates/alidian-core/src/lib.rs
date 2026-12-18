@@ -8,6 +8,7 @@ pub mod cloud;
 pub mod color;
 pub mod command;
 pub mod command_docs;
+pub mod crs;
 pub mod annotate;
 pub mod draw;
 pub mod export;
