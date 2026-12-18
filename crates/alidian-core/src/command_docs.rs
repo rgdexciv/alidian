@@ -290,6 +290,21 @@ static TABLE: &[Doc] = &[
     d("georef.toggle", &[r("id", W, "The control point's number.")], r#"{"id": 1}"#),
     d("georef.remove", &[r("id", W, "The control point's number.")], r#"{"id": 1}"#),
     d("georef.solve", &[o("scene", W, SCENE), o("scale", Bool, "True to let the cloud's size change too; false for a turn and shift only. Left out, true.")], r#"{"scale": false}"#),
+    d("crs.set", &[r("horizontal", W, "The system the coordinates are in, by EPSG code: 3121 to 3125 (PRS92 / PTM zones 1 to 5) or 32651 (WGS 84 / UTM 51N); 0 for none. Nothing moves."), o("vertical", W, "3855 for EGM2008 heights; 0 or left out, ellipsoidal.")], r#"{"horizontal": 3123, "vertical": 3855}"#),
+    d("crs.convert", &[r("horizontal", W, "The system to convert to, by EPSG code: 3121 to 3125 or 32651. The project must have a system (crs.set)."), o("vertical", W, "3855 for EGM2008 heights; 0 or left out, ellipsoidal.")], r#"{"horizontal": 32651, "vertical": 3855}"#),
+    d(
+        "crs.point",
+        &[
+            o("text", T, "The point as typed: the system, a colon, then latitude, longitude[, height] for WGS84 or PRS92 (decimal or d m s), or easting, northing[, height]."),
+            o("point", P3, "The point as x, y, z: longitude, latitude and height for a geographic system."),
+            o("from", W, "The point's system, by EPSG code: 4326, 4683, 32651, 3121 to 3125."),
+            o("from_vertical", W, "Its heights: 3855 for EGM2008, 0 for ellipsoidal; left out, ellipsoidal for latitude and longitude, EGM2008 for a grid."),
+            o("to", W, "The system to convert to; left out, the project's (or WGS 84)."),
+            o("to_vertical", W, "Its heights: 3855 or 0."),
+        ],
+        r#"{"text": "PRS92: 14 22 28.61221, 121 00 55.86565, 15.386"}"#,
+    ),
+    d("crs.choose", &[o("horizontal", Any, "The system picked in the panel: an EPSG code or the option's text."), o("vertical", Any, "The heights picked: 3855 or 0, or the option's text.")], r#"{"horizontal": 3123}"#),
     d("measure.add", &[r("kind", T, "point, distance, path, area, height, angle or slope."), r("points", List, "Its points in world coordinates, each [x, y, z]: 1 for a point; 2 for a distance, height or slope; 3 for an angle (the corner in the middle); 2 or more for a path; 3 or more for an area."), o("name", T, "Its name; left out, the kind's next, such as Distance 3.")], r#"{"kind": "distance", "points": [[512000, 4649000, 100], [512003, 4649004, 100]]}"#),
     d("measure.delete", &[r("id", W, "The measurement's number, from the measure topic.")], r#"{"id": 1}"#),
     d("measure.rename", &[r("id", W, "The measurement's number."), r("name", T, "Its new name.")], r#"{"id": 1, "name": "Slab"}"#),
@@ -451,6 +466,8 @@ pub fn effect(id: &str) -> Effect {
         "keys.filter",
         "keys.capture_stop",
         "survey.breakline",
+        "crs.choose",
+        "crs.point",
     ];
     // Settings the user keeps (units, how files are read, the point budget,
     // a saved layout) and starting a recording change more than the view.

@@ -229,6 +229,9 @@ pub enum Job {
     Move { transform: [f64; 16] },
     /// A move solved from control points (with scale, or a turn and shift only).
     Georef { scale: bool },
+    /// Convert the cloud from one coordinate system to another: its worker
+    /// builds its index again, as for a move.
+    Convert { from: crate::crs::Crs, to: crate::crs::Crs },
     /// A DTM from the ground points, with drawn breaklines burned in and
     /// gaps filled up to `fill` metres.
     Dtm {
@@ -426,6 +429,7 @@ impl Job {
             Job::Register { .. } => "Registration",
             Job::Move { .. } => "Move",
             Job::Georef { .. } => "Georeference",
+            Job::Convert { .. } => "Conversion",
             Job::Colour { .. } => "Colour",
             Job::Dtm { .. } => "DTM",
             Job::Dsm { .. } => "DSM",
@@ -646,6 +650,7 @@ pub fn run(job: &Job, cloud: &dyn Cloud, progress: &mut dyn FnMut(f32)) -> Resul
         Job::Register { fixed, voxel } => register::register(cloud, fixed, *voxel, progress),
         Job::Move { .. } => Err("Moving a cloud is done by its worker, which builds its index again.".into()),
         Job::Georef { .. } => Err("Georeferencing is solved from control points, not run over the cloud.".into()),
+        Job::Convert { .. } => Err("Converting a cloud is done by its worker, which builds its index again.".into()),
         Job::Colour { .. } => Err("Colouring needs its image, which the cloud's worker is handed.".into()),
         Job::Dtm { cell, fill, breaklines } => terrain::dtm(cloud, *cell, *fill, breaklines, progress),
         Job::Dsm { cell } => terrain::dsm(cloud, *cell, progress),

@@ -885,9 +885,15 @@ impl Engine {
         self.ws.session.painted_codes(scene, format == "las").unwrap_or_default()
     }
 
-    /// Every drawn object as GeoJSON, in the cloud's own coordinates.
+    /// Every drawn object as GeoJSON, in the project's coordinate system (its note names it).
     pub fn drawing_geojson(&self) -> String {
-        alidian_core::draw::export::geojson(&self.ws.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
+        alidian_core::draw::export::geojson_in(&self.ws.session.drawing().objects.iter().cloned().collect::<Vec<_>>(), self.ws.session.crs())
+    }
+
+    /// The project's coordinate system as JSON, for a cloud's worker to label
+    /// an export with; empty without one.
+    pub fn crs_export(&self) -> String {
+        self.ws.session.crs_export()
     }
 
     /// The project as a printable HTML page, with the date and the view's picture the page hands over.
@@ -900,9 +906,9 @@ impl Engine {
         alidian_core::draw::export::obj(&self.ws.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
     }
 
-    /// Every drawn object as an ASCII DXF.
+    /// Every drawn object as an ASCII DXF, its coordinate system said in comments.
     pub fn drawing_dxf(&self) -> String {
-        alidian_core::draw::export::dxf(&self.ws.session.drawing().objects.iter().cloned().collect::<Vec<_>>())
+        alidian_core::draw::export::dxf_in(&self.ws.session.drawing().objects.iter().cloned().collect::<Vec<_>>(), self.ws.session.crs())
     }
 
     /// Scenes closed since the last call; the page lets their readers go.

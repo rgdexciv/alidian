@@ -498,7 +498,7 @@ impl Session {
             let glow = self.show_glow(cursor);
             point_run = Some(match job {
                 Some(crate::analysis::Job::Denoise { .. }) => PointRun::sweep(lo, hi, 0.0, Target::Classes(points::mask(&[7, 18])), [255, 70, 70], 0.0, false, self.motion),
-                Some(crate::analysis::Job::Move { .. }) | Some(crate::analysis::Job::Georef { .. }) => PointRun::sweep(lo, hi, 0.0, Target::All, glow, 1.0, true, self.motion),
+                Some(crate::analysis::Job::Move { .. }) | Some(crate::analysis::Job::Georef { .. }) | Some(crate::analysis::Job::Convert { .. }) => PointRun::sweep(lo, hi, 0.0, Target::All, glow, 1.0, true, self.motion),
                 _ => PointRun::sweep(lo, hi, 0.0, Target::All, [255, 255, 255], 0.55, false, self.motion),
             });
         }

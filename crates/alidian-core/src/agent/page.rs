@@ -172,8 +172,8 @@ impl Session {
         let file: Result<Value, String> = match kind.as_str() {
             "measurements" => made("alidian-measurements.csv".into(), self.measures_csv()),
             "drawing" => match args.get("format").and_then(Value::as_str).unwrap_or("geojson") {
-                "geojson" => made("alidian-drawing.geojson".into(), crate::draw::export::geojson(&objects())),
-                "dxf" => made("alidian-drawing.dxf".into(), crate::draw::export::dxf(&objects())),
+                "geojson" => made("alidian-drawing.geojson".into(), crate::draw::export::geojson_in(&objects(), self.crs.system)),
+                "dxf" => made("alidian-drawing.dxf".into(), crate::draw::export::dxf_in(&objects(), self.crs.system)),
                 "obj" => made("alidian-drawing.obj".into(), crate::draw::export::obj(&objects())),
                 _ => Err("A drawing is saved as geojson, dxf or obj.".into()),
             },

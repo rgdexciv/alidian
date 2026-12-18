@@ -400,6 +400,11 @@ impl Session {
         if !self.georef.list.is_empty() {
             controls.push(button("Remove all", "Remove every control point", run("georef.clear", Value::Null)));
         }
+        out.push(tool(
+            "Coordinate system",
+            "The system the project is in: PRS92 / PTM zones 1 to 5 or WGS 84 / UTM 51N, with EGM2008 or ellipsoidal heights. Set says it; Convert moves the clouds and the drawing into another.",
+            self.crs_tool_items(),
+        ));
         out.push(tool("Georeference", "Control points marked in the cloud and paired with where they should be, solved as a turn, shift and scale.", controls));
         out.push(tool(
             "Colour from an orthophoto",

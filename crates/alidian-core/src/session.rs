@@ -185,6 +185,8 @@ pub struct Session {
     pub(crate) analyses: crate::analysis::session::Analyses,
     /// Control points for georeferencing.
     pub(crate) georef: crate::analysis::georef::Controls,
+    /// The project's coordinate system and its clouds' files'.
+    pub(crate) crs: crate::crs::session::CrsState,
     /// The Survey panel's choices and settings.
     pub(crate) survey: crate::analysis::panels::Survey,
     /// Agents: what the user allows, Stop, who is connected, their steps.
@@ -282,6 +284,7 @@ impl Session {
             work: crate::workflow::Work::default(),
             analyses: crate::analysis::session::Analyses::default(),
             georef: crate::analysis::georef::Controls::default(),
+            crs: crate::crs::session::CrsState::default(),
             survey: crate::analysis::panels::Survey::default(),
             agents: crate::agent::Agents { settings: defaults.agents.clone(), ..Default::default() },
             show: crate::show::Show::default(),
@@ -324,6 +327,8 @@ impl Session {
         self.agents.opened.remove(&(slot as u32));
         self.pick_mode();
         self.touch_all(&["scene", "look"]);
+        // A conversion to the project's system goes first: grids made again wait for it.
+        self.crs_cloud_opened(slot as u32);
         self.analysis_cloud_opened(slot as u32);
         slot as u32
     }
@@ -386,6 +391,7 @@ impl Session {
         self.failed.retain(|&key, _| split_key(key).0 != id);
         self.failed_said.remove(&id);
         self.closed.push(id);
+        self.crs_cloud_closed(id);
         self.analysis_cloud_closed(id);
         // A file's card goes with its scene.
         let before = self.jobs.len();
@@ -427,6 +433,28 @@ impl Session {
     /// World position of the session's zero.
     pub fn origin(&self) -> [f64; 3] {
         self.origin.unwrap_or([0.0; 3])
+    }
+
+    /// The session's zero, when a cloud has set one.
+    pub(crate) fn origin_set_already(&self) -> Option<[f64; 3]> {
+        self.origin
+    }
+
+    /// Move the session's zero (the project went into another coordinate
+    /// system): every cloud's parts are read again at their new shift.
+    pub(crate) fn origin_set(&mut self, origin: [f64; 3]) {
+        self.origin = Some(origin);
+        let open: Vec<u32> = self.scenes().map(|(id, _)| id).collect();
+        for scene in open {
+            let nodes: Vec<u32> = self.scene(scene).map(|s| s.loaded.keys().copied().collect()).unwrap_or_default();
+            self.drop_parts(scene, &nodes);
+            if let Some(Some(s)) = self.scenes.get_mut(scene as usize) {
+                s.shift = [0, 1, 2].map(|k| (s.tree.origin[k] - origin[k]) as f32);
+                s.pending.clear();
+            }
+            self.show.touched.insert(scene);
+        }
+        self.touch_all(&["scene", "look"]);
     }
 
     /// Box around every open scene that has points, in session coordinates.

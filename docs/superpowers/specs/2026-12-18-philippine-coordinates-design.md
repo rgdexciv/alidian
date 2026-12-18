@@ -197,6 +197,22 @@ EGM2008 and MSL.
   ruled on 2026-12-16).
 - GeoJSON: its "alidian" note names the system (no `crs` member, as ruled).
 
+## Calls made while building
+
+- A cloud's conversion makes no entry in Results: a project whose clouds are
+  converted each time it opens would pile one up per visit. It says so in the
+  status line instead, and grids too large to keep are made again after it.
+- `crs.choose` and `crs.point` change nothing in the project: they are view
+  commands, not logged as steps.
+- A conversion's per-point failure ends the worker's job rather than leaving
+  points out; the session checks the cloud's eight corners first, so it does
+  not happen in practice.
+- `crs.set` is refused while a cloud is shown converted from another system:
+  relabelling then would make the record of its file's system wrong.
+- The DXF keeps its R12 layout without HEADER; the `999` comments come first
+  only when the project has a system, so drawings without one export exactly
+  as before.
+
 ## Tests
 
 - Guidance Note 7-2: the Transverse Mercator example (OSGB 1936 / British

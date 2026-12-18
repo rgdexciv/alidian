@@ -312,7 +312,8 @@ export class Bridge {
         }
         // Painted classes go with the points, by each point's place in its file.
         const painted = this.engine.painted_codes(scene, format);
-        worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json(), painted } satisfies ToWorker, [painted.buffer]);
+        // A LAS says the project's coordinate system, when it has one.
+        worker.postMessage({ type: "export", job, format, clips: this.engine.clips_json(), painted, crs: this.engine.crs_export() } satisfies ToWorker, [painted.buffer]);
         return job;
       }) ?? null
     );

@@ -150,6 +150,16 @@ impl alidian_core::analysis::Cloud for StoreCloud<'_> {
     }
 }
 
+/// What a move or a conversion of a cloud's index says when it is done.
+fn moved_outcome(job: &alidian_core::analysis::Job, points: u64) -> alidian_core::analysis::Outcome {
+    use alidian_core::analysis::{Job, Outcome};
+    match job {
+        Job::Move { transform } => Outcome { message: format!("Moved {points} points; the cloud's index was built again."), transform: Some(*transform), ..Outcome::default() },
+        Job::Convert { to, .. } => Outcome { message: format!("Converted {points} points to {}; the cloud's index was built again.", to.name()), ..Outcome::default() },
+        _ => Outcome::default(),
+    }
+}
+
 fn fail(message: impl std::fmt::Display) -> JsValue {
     js_sys::Error::new(&message.to_string()).into()
 }
@@ -305,7 +315,7 @@ impl Importer {
     /// their ending; none for every other job.
     pub fn files_for(&self, spec: &str) -> Option<String> {
         let job: alidian_core::analysis::Job = serde_json::from_str(spec).ok()?;
-        (matches!(job, alidian_core::analysis::Job::Move { .. }) && matches!(self.index, Index::Large { .. })).then(|| format!("{}-moved-{}", self.cache_name(), self.moves + 1))
+        (matches!(job, alidian_core::analysis::Job::Move { .. } | alidian_core::analysis::Job::Convert { .. }) && matches!(self.index, Index::Large { .. })).then(|| format!("{}-moved-{}", self.cache_name(), self.moves + 1))
     }
 
     /// The storage file of the large cloud's index before the last move, for
@@ -314,16 +324,13 @@ impl Importer {
         (self.moves > 1).then(|| format!("{}-moved-{}", self.cache_name(), self.moves - 1))
     }
 
-    /// Move a large cloud: every point read part by part from its index,
-    /// moved, and indexed again in parts into `out` (`scratch` for sorting).
+    /// Move or convert a large cloud: every point read part by part from its
+    /// index, moved, and indexed again in parts into `out` (`scratch` for sorting).
     /// The file's kept index stays as it was, for the next visit.
     pub fn analyse_large(&mut self, spec: &str, scratch: FileSystemSyncAccessHandle, out: FileSystemSyncAccessHandle, on_progress: &js_sys::Function) -> Result<String, JsValue> {
-        use alidian_core::analysis::{register, Job, Outcome};
+        use alidian_core::analysis::{register, Job};
         let job: Job = serde_json::from_str(spec).map_err(|e| fail(format!("That analysis could not be read: {e}")))?;
-        let Job::Move { transform } = job else {
-            return Err(fail("Only a move is run in storage files."));
-        };
-        let m = register::check_move(&transform).map_err(fail)?;
+        let motion = register::Motion::of(&job).ok_or_else(|| fail("Only a move or a conversion is run in storage files."))?.map_err(fail)?;
         let Index::Large { store, tree, warnings } = &self.index else {
             return Err(fail("This cloud is held in memory: it is moved there."));
         };
@@ -333,7 +340,7 @@ impl Importer {
         let mut report = |value: f32| {
             let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
         };
-        let mut source = register::MovedSource::new(tree, m, |k| scene::decode_node(&store.get(&node_key(k as u32))?));
+        let mut source = register::MovedSource::new(tree, motion, |k| scene::decode_node(&store.get(&node_key(k as u32))?));
         let built = build_out_of_core(&mut source, &mut work, &mut target, &BuildOpts::default(), limit, &mut report).map_err(fail)?;
         drop(source);
         drop(work);
@@ -346,8 +353,7 @@ impl Importer {
         self.moves += 1;
         self.undo.clear();
         self.moved = Some(bytes);
-        let outcome = Outcome { message: format!("Moved {points} points; the cloud's index was built again."), transform: Some(transform), ..Outcome::default() };
-        serde_json::to_string(&outcome).map_err(fail)
+        serde_json::to_string(&moved_outcome(&job, points)).map_err(fail)
     }
 
     /// The index the last move built, once.
@@ -366,23 +372,25 @@ impl Importer {
                 let _ = on_progress.call1(&JsValue::NULL, &JsValue::from_f64(f64::from(value)));
             }
         };
-        if let Job::Move { transform } = job {
-            register::check_move(&transform).map_err(fail)?;
+        if let Some(motion) = register::Motion::of(&job) {
+            let motion = motion.map_err(fail)?;
             if !matches!(self.index, Index::Memory(_)) {
                 return Err(fail("A cloud indexed in parts is moved in storage files."));
             }
             let Index::Memory(built) = std::mem::replace(&mut self.index, Index::Nothing) else {
                 return Err(fail("No file is open."));
             };
-            let moved = register::rebuild_moved(built, transform, &mut progress).map_err(fail)?;
+            // The parts are freed as they are read, so a conversion that fails
+            // half way leaves no index: the cloud must be opened again. (The
+            // session checks the cloud's bounds first, so this does not happen.)
+            let moved = register::rebuild_with(built, motion, &mut progress).map_err(|why| fail(format!("{why} Open the cloud again: its index was given up while it was being built.")))?;
             let points = moved.tree.total;
             self.moved = Some(scene::tree_to_bytes(&moved.tree));
             self.index = Index::Memory(moved);
             // Kept changes name the old index's parts.
             self.undo.clear();
             progress(1.0);
-            let outcome = Outcome { message: format!("Moved {points} points; the cloud's index was built again."), transform: Some(transform), ..Outcome::default() };
-            return serde_json::to_string(&outcome).map_err(fail);
+            return serde_json::to_string(&moved_outcome(&job, points)).map_err(fail);
         }
         let mut outcome = match job {
             Job::Undo { id } => {
@@ -609,8 +617,11 @@ impl Importer {
 
     /// Write every point that passes the clips as a file of the given kind
     /// ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
-    /// `Engine.clips_json`.
-    pub fn export(&self, format: &str, clips: &str, painted: &[u8], on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+    /// `Engine.clips_json`; `crs`, from `Engine.crs_export`, is the project's
+    /// coordinate system: a LAS then says it (an OGC WKT record) in place of
+    /// the file's own records. Empty, the file's records go through.
+    pub fn export(&self, format: &str, clips: &str, painted: &[u8], crs: &str, on_progress: &js_sys::Function) -> Result<js_sys::Uint8Array, JsValue> {
+        let records = if crs.is_empty() { self.crs.clone() } else { serde_json::from_str::<alidian_core::crs::Crs>(crs).map_err(|e| fail(format!("The project's coordinate system could not be read: {e}")))?.las_records() };
         let format = export::format_named(format).ok_or_else(|| fail(format!("There is no export format \"{format}\".")))?;
         let clips = export::clips_from_json(clips);
         let gathered: Vec<Points>;
@@ -625,7 +636,7 @@ impl Importer {
             }
             Index::Nothing => return Err(fail("No file is open.")),
         };
-        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips, crs: &self.crs, painted: (!painted.is_empty()).then_some(painted) };
+        let job = Job { chunks, origin: tree.origin, attrs: tree.attrs, clips: &clips, crs: &records, painted: (!painted.is_empty()).then_some(painted) };
         let mut last = -1.0_f32;
         let mut report = |value: f32| {
             if value - last >= 0.01 || value >= 1.0 {

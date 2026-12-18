@@ -67,6 +67,9 @@ impl Session {
         if !self.georef.list.is_empty() {
             out.insert("georef".into(), json!(self.georef.list));
         }
+        if let Some(crs) = self.crs_json() {
+            out.insert("crs".into(), crs);
+        }
         if !self.analyses.results.is_empty() {
             out.insert("results".into(), self.results_json());
         }
@@ -182,6 +185,7 @@ impl Session {
             None => Vec::new(),
             Some(v) => serde_json::from_value(v).map_err(|e| format!("The project's control points could not be read: {e}"))?,
         };
+        let crs = crate::crs::session::crs_parse(file.remove("crs"))?;
         let package: Option<crate::workflow::Package> = match file.remove("package") {
             None => None,
             Some(p) => Some(serde_json::from_value(p).map_err(|e| format!("The package mark could not be read: {e}"))?),
@@ -241,6 +245,8 @@ impl Session {
             c.mark = c.source.and_then(|s| self.measures.iter().find(|m| m.kind == crate::measure::Kind::Point && m.points.first() == Some(&s)).map(|m| m.id));
         }
         self.georef.replace(controls);
+        // Before the results: a cloud converted to the project's system makes its grids again after.
+        self.crs_replace(crs);
         self.results_replace(results);
         self.agents.process = process;
         let (project, tasks, comments, log) = work.unwrap_or_default();

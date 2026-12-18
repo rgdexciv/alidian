@@ -10,6 +10,7 @@
 pub mod ellipsoid;
 pub mod geoid;
 pub mod helmert;
+pub mod session;
 pub mod tm;
 
 use ellipsoid::{CLARKE_1866, WGS84};
@@ -211,6 +212,23 @@ impl Crs {
             Vertical::Egm2008 => "EGM2008 heights (EPSG:3855)",
         };
         format!("{}, {heights}", self.horizontal.label())
+    }
+
+    /// The LAS record that says the system: OGC WKT (user "LASF_Projection",
+    /// record 2112), the text ending in a zero byte, as LAS 1.4 asks.
+    pub fn las_records(self) -> Vec<crate::io::Vlr> {
+        let mut data = self.wkt().into_bytes();
+        data.push(0);
+        vec![crate::io::Vlr { user: "LASF_Projection".into(), record: 2112, description: "OGC WKT".into(), data }]
+    }
+
+    /// Lines saying the system, for files whose format has no place for it.
+    pub fn lines(self) -> [String; 2] {
+        let heights = match self.vertical {
+            Vertical::Ellipsoidal => "ellipsoidal".to_string(),
+            Vertical::Egm2008 => "EGM2008 height (EPSG:3855)".to_string(),
+        };
+        [format!("Coordinate system: {}", self.horizontal.label()), format!("Heights: {heights}")]
     }
 
     /// The system as OGC WKT 1, as PROJ writes it for the EPSG code: a

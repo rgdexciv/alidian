@@ -366,13 +366,45 @@ pub fn check_move(m: &[f64; 16]) -> Result<DMat4, String> {
     Ok(t)
 }
 
+/// What every point of a cloud goes through when its index is built again:
+/// a move (turn, shift and scale), or a conversion between coordinate
+/// systems, which is not a move of one matrix.
+#[derive(Clone, Copy, Debug)]
+pub enum Motion {
+    Affine(DMat4),
+    Convert { from: crate::crs::Crs, to: crate::crs::Crs },
+}
+
+impl Motion {
+    /// The motion a job asks for (checked); none for a job that is neither
+    /// a move nor a conversion.
+    pub fn of(job: &super::Job) -> Option<Result<Motion, String>> {
+        match job {
+            super::Job::Move { transform } => Some(check_move(transform).map(Motion::Affine)),
+            super::Job::Convert { from, to } => Some(if from.horizontal.geographic() || to.horizontal.geographic() {
+                Err("A cloud is converted between systems in metres only, not into or out of latitude and longitude.".into())
+            } else {
+                Ok(Motion::Convert { from: *from, to: *to })
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn apply(&self, p: DVec3) -> Result<DVec3, String> {
+        match self {
+            Motion::Affine(m) => Ok(m.transform_point3(p)),
+            Motion::Convert { from, to } => crate::crs::convert(p.to_array(), *from, *to).map(DVec3::from_array),
+        }
+    }
+}
+
 /// Every point of a cloud, part by part, moved: a source to index the moved
 /// cloud from. Each point keeps its place in its source; a part is loaded
 /// only when reached.
 pub struct MovedSource<F> {
     info: SourceInfo,
     from: [f64; 3],
-    m: DMat4,
+    motion: Motion,
     parts: usize,
     next: usize,
     load: F,
@@ -382,14 +414,15 @@ pub struct MovedSource<F> {
 
 impl<F: FnMut(usize) -> Result<Points, IoError>> MovedSource<F> {
     /// `load` gives the points of a part of `tree`, by its number.
-    pub fn new(tree: &Octree, m: DMat4, load: F) -> MovedSource<F> {
+    pub fn new(tree: &Octree, motion: Motion, load: F) -> MovedSource<F> {
         let mid = DVec3::from_array([0, 1, 2].map(|k| tree.origin[k] + f64::from((tree.min[k] + tree.max[k]) * 0.5)));
-        let anchor = m.transform_point3(mid).to_array();
+        // A middle that cannot be converted leaves its points to say so.
+        let anchor = motion.apply(mid).unwrap_or(mid).to_array();
         let mut attrs = tree.attrs;
         // Classes travel with every moved cloud, so ones an analysis wrote are kept.
         attrs.insert(Attrs::CLASS);
         let info = SourceInfo { count: Some(tree.total), bounds: None, attrs, anchor, warnings: Vec::new(), crs: Vec::new(), layout: None };
-        MovedSource { info, from: tree.origin, m, parts: tree.nodes.len(), next: 0, load, held: Points::default(), at: 0 }
+        MovedSource { info, from: tree.origin, motion, parts: tree.nodes.len(), next: 0, load, held: Points::default(), at: 0 }
     }
 }
 
@@ -417,7 +450,8 @@ impl<F: FnMut(usize) -> Result<Points, IoError>> PointSource for MovedSource<F> 
                 continue;
             };
             let world = DVec3::new(self.from[0] + f64::from(p[0]), self.from[1] + f64::from(p[1]), self.from[2] + f64::from(p[2]));
-            let moved = self.m.transform_point3(world);
+            // No point is left out quietly: one that cannot be converted ends the job.
+            let moved = self.motion.apply(world).map_err(|why| IoError::Unsupported(format!("A point at {:.3}, {:.3}, {:.3} could not be converted: {why}", world.x, world.y, world.z)))?;
             let pos = [(moved.x - origin[0]) as f32, (moved.y - origin[1]) as f32, (moved.z - origin[2]) as f32];
             if !pos.iter().all(|v| v.is_finite()) {
                 continue;
@@ -450,9 +484,13 @@ impl<F: FnMut(usize) -> Result<Points, IoError>> PointSource for MovedSource<F> 
 /// A cloud held in memory, moved: its index built again, each part freed as
 /// it is read, so the cloud is held about twice at most.
 pub fn rebuild_moved(built: Built, transform: [f64; 16], progress: &mut dyn FnMut(f32)) -> Result<Built, String> {
-    let m = check_move(&transform)?;
+    rebuild_with(built, Motion::Affine(check_move(&transform)?), progress)
+}
+
+/// A cloud held in memory, every point moved or converted, its index built again.
+pub fn rebuild_with(built: Built, motion: Motion, progress: &mut dyn FnMut(f32)) -> Result<Built, String> {
     let Built { tree, mut chunks, info } = built;
-    let mut source = MovedSource::new(&tree, m, |k| Ok(chunks.get_mut(k).map(std::mem::take).unwrap_or_default()));
+    let mut source = MovedSource::new(&tree, motion, |k| Ok(chunks.get_mut(k).map(std::mem::take).unwrap_or_default()));
     let mut moved = octree::build(&mut source, &BuildOpts::default(), progress).map_err(|e| e.to_string())?;
     moved.info.crs = info.crs;
     moved.info.warnings = info.warnings;

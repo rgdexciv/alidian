@@ -260,6 +260,23 @@ export class Engine {
         }
     }
     /**
+     * The project's coordinate system as JSON, for a cloud's worker to label
+     * an export with; empty without one.
+     * @returns {string}
+     */
+    crs_export() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_crs_export(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Where a panel dragged over part of the layout would land: "left",
      * "right", "top", "bottom", or "tab" for the target's own stack.
      * @param {number} x
@@ -282,7 +299,7 @@ export class Engine {
         }
     }
     /**
-     * Every drawn object as an ASCII DXF.
+     * Every drawn object as an ASCII DXF, its coordinate system said in comments.
      * @returns {string}
      */
     drawing_dxf() {
@@ -298,7 +315,7 @@ export class Engine {
         }
     }
     /**
-     * Every drawn object as GeoJSON, in the cloud's own coordinates.
+     * Every drawn object as GeoJSON, in the project's coordinate system (its note names it).
      * @returns {string}
      */
     drawing_geojson() {
@@ -1369,8 +1386,8 @@ export class Importer {
         }
     }
     /**
-     * Move a large cloud: every point read part by part from its index,
-     * moved, and indexed again in parts into `out` (`scratch` for sorting).
+     * Move or convert a large cloud: every point read part by part from its
+     * index, moved, and indexed again in parts into `out` (`scratch` for sorting).
      * The file's kept index stays as it was, for the next visit.
      * @param {string} spec
      * @param {FileSystemSyncAccessHandle} scratch
@@ -1460,15 +1477,18 @@ export class Importer {
     /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
-     * `Engine.clips_json`.
+     * `Engine.clips_json`; `crs`, from `Engine.crs_export`, is the project's
+     * coordinate system: a LAS then says it (an OGC WKT record) in place of
+     * the file's own records. Empty, the file's records go through.
      * @param {string} format
      * @param {string} clips
      * @param {Uint8Array | number[]} painted
+     * @param {string} crs
      * @param {Function} on_progress
      * @returns {Uint8Array}
      */
-    export(format, clips, painted, on_progress) {
-        let ptr0, len0, ptr1, len1, ptr2, len2;
+    export(format, clips, painted, crs, on_progress) {
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
         try {
             ptr0 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len0 = WASM_VECTOR_LEN;
@@ -1476,13 +1496,16 @@ export class Importer {
             len1 = WASM_VECTOR_LEN;
             ptr2 = passArray8ToWasm0(painted, wasm.__wbindgen_malloc);
             len2 = WASM_VECTOR_LEN;
+            ptr3 = passStringToWasm0(crs, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len3 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
             if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.importer_export(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, on_progress);
+        const ret = wasm.importer_export(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, on_progress);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

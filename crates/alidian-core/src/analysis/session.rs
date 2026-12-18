@@ -184,6 +184,8 @@ pub(crate) enum Follow {
     Onto { fixed: String },
     /// A move applying a result's.
     Apply { result: u32 },
+    /// A cloud converted to the project's coordinate system.
+    Convert,
     /// Putting back what a result changed.
     Undo { result: u32 },
     /// Making a result's grids again, which were too large to keep.
@@ -438,7 +440,7 @@ impl Session {
         let result = match id {
             "analysis.run" => (|| {
                 let job: Job = args.get("job").cloned().map(serde_json::from_value).transpose().map_err(|_| "There is no such analysis.".to_string())?.ok_or("This needs the \"job\" to run.")?;
-                if matches!(job, Job::Move { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. } | Job::Colour { .. } | Job::Occupancy { .. } | Job::Compare { .. } | Job::ChangeDetect { .. }) {
+                if matches!(job, Job::Move { .. } | Job::Convert { .. } | Job::Register { .. } | Job::Sample { .. } | Job::Undo { .. } | Job::Georef { .. } | Job::Colour { .. } | Job::Occupancy { .. } | Job::Compare { .. } | Job::ChangeDetect { .. }) {
                     return Err(format!("{} is run from its own tool.", job.title()));
                 }
                 let scene = self.analysis_scene(args)?;
@@ -633,6 +635,30 @@ impl Session {
         let follow = match follow {
             Some(step @ (Follow::ChangeA { .. } | Follow::ChangeB { .. } | Follow::ChangeC { .. })) => {
                 self.change_step(step, outcome, failure);
+                self.touch_all(&["analysis", "status"]);
+                return Ok(());
+            }
+            // A conversion puts the cloud's new index in place and makes no
+            // result (one each time a project opens would pile up): it says so.
+            Some(Follow::Convert) => {
+                let _ = (cloud, spec);
+                if failure.is_none() {
+                    match tree.map(|t| self.scene_replace(scene, t)) {
+                        Some(Ok(())) => {
+                            // The worker's kept changes name the old index's parts.
+                            for r in self.analyses.results.iter_mut().filter(|r| r.scene == scene) {
+                                r.undo = None;
+                            }
+                        }
+                        Some(Err(why)) => failure = Some(why),
+                        None => failure = Some("the converted cloud did not come back from its worker.".into()),
+                    }
+                }
+                self.crs_converted(scene, failure.as_deref());
+                if failure.is_none() {
+                    // Grids too large to keep are made again, now in the project's system.
+                    self.analysis_cloud_opened(scene);
+                }
                 self.touch_all(&["analysis", "status"]);
                 return Ok(());
             }
@@ -946,7 +972,7 @@ impl Session {
         }
     }
 
-    fn surface_show(&mut self, shown: Option<(u32, usize)>) {
+    pub(crate) fn surface_show(&mut self, shown: Option<(u32, usize)>) {
         // A surface an agent shows rises into place (one already shown stays).
         self.show.surface = shown.is_some() && shown != self.analyses.shown;
         self.analyses.shown = shown;

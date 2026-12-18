@@ -80,16 +80,21 @@ export class Engine {
     context_lost(): void;
     context_restored(): void;
     /**
+     * The project's coordinate system as JSON, for a cloud's worker to label
+     * an export with; empty without one.
+     */
+    crs_export(): string;
+    /**
      * Where a panel dragged over part of the layout would land: "left",
      * "right", "top", "bottom", or "tab" for the target's own stack.
      */
     static dock_side(x: number, y: number, w: number, h: number, tabbable: boolean): string;
     /**
-     * Every drawn object as an ASCII DXF.
+     * Every drawn object as an ASCII DXF, its coordinate system said in comments.
      */
     drawing_dxf(): string;
     /**
-     * Every drawn object as GeoJSON, in the cloud's own coordinates.
+     * Every drawn object as GeoJSON, in the project's coordinate system (its note names it).
      */
     drawing_geojson(): string;
     /**
@@ -389,8 +394,8 @@ export class Importer {
     [Symbol.dispose](): void;
     analyse(spec: string, on_progress: Function): string;
     /**
-     * Move a large cloud: every point read part by part from its index,
-     * moved, and indexed again in parts into `out` (`scratch` for sorting).
+     * Move or convert a large cloud: every point read part by part from its
+     * index, moved, and indexed again in parts into `out` (`scratch` for sorting).
      * The file's kept index stays as it was, for the next visit.
      */
     analyse_large(spec: string, scratch: FileSystemSyncAccessHandle, out: FileSystemSyncAccessHandle, on_progress: Function): string;
@@ -408,9 +413,11 @@ export class Importer {
     /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
-     * `Engine.clips_json`.
+     * `Engine.clips_json`; `crs`, from `Engine.crs_export`, is the project's
+     * coordinate system: a LAS then says it (an OGC WKT record) in place of
+     * the file's own records. Empty, the file's records go through.
      */
-    export(format: string, clips: string, painted: Uint8Array | number[], on_progress: Function): Uint8Array;
+    export(format: string, clips: string, painted: Uint8Array | number[], crs: string, on_progress: Function): Uint8Array;
     /**
      * What is said beside a finished export of the given kind.
      */
@@ -532,6 +539,7 @@ export interface InitOutput {
     readonly engine_clips_json: (a: number) => [number, number];
     readonly engine_context_lost: (a: number) => void;
     readonly engine_context_restored: (a: number) => [number, number];
+    readonly engine_crs_export: (a: number) => [number, number];
     readonly engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_drawing_dxf: (a: number) => [number, number];
     readonly engine_drawing_geojson: (a: number) => [number, number];
@@ -615,7 +623,7 @@ export interface InitOutput {
     readonly importer_analyse_large: (a: number, b: number, c: number, d: any, e: any, f: any) => [number, number, number, number];
     readonly importer_cache_name: (a: number) => [number, number];
     readonly importer_colour: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number, number];
-    readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number];
+    readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
     readonly importer_files_for: (a: number, b: number, c: number) => [number, number];
     readonly importer_format: (a: number) => [number, number];

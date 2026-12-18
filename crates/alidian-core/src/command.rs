@@ -233,6 +233,10 @@ static COMMANDS: &[Spec] = &[
     spec("georef.remove", "Remove a control point", "Survey", &[], false),
     spec("georef.clear", "Remove every control point", "Survey", &[], false),
     spec("georef.solve", "Solve the move from the control points", "Survey", &[], false),
+    spec("crs.set", "Say which coordinate system the project is in", "Survey", &[], false),
+    spec("crs.convert", "Convert the project to another coordinate system", "Survey", &[], false),
+    spec("crs.point", "Convert one point between coordinate systems", "Survey", &[], false),
+    spec("crs.choose", "Pick a coordinate system in the Survey panel", "Survey", &[], false),
     spec("view.hide_noise", "Hide or show points classed as noise", "View", &[], true),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),
@@ -754,7 +758,7 @@ impl Session {
                 }
                 self.tab_requests.push((id.to_string(), args.clone()));
             }
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.show_command(id, args)).or_else(|| self.recipe_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.crs_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.show_command(id, args)).or_else(|| self.recipe_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

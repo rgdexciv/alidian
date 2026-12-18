@@ -19,6 +19,12 @@ fn xyz(p: [f64; 3]) -> Value {
 /// polygons Polygons, and boxes the Polygon of their footprint at their
 /// bottom with their height and heading as properties.
 pub fn geojson(objects: &[Object]) -> String {
+    geojson_in(objects, None)
+}
+
+/// The GeoJSON, its note naming the coordinate system when the project has
+/// one (there is no `crs` member: GeoJSON dropped it, as ruled).
+pub fn geojson_in(objects: &[Object], crs: Option<crate::crs::Crs>) -> String {
     let features: Vec<Value> = objects
         .iter()
         .map(|o| {
@@ -47,9 +53,13 @@ pub fn geojson(objects: &[Object]) -> String {
             json!({ "type": "Feature", "id": o.id.0, "properties": properties, "geometry": geometry })
         })
         .collect();
+    let note = match crs {
+        None => json!({ "coordinates": "In the point cloud's own coordinate system, with height as the third number." }),
+        Some(c) => json!({ "coordinates": format!("In {}, with height as the third number.", c.name()), "system": c }),
+    };
     json!({
         "type": "FeatureCollection",
-        "alidian": { "coordinates": "In the point cloud's own coordinate system, with height as the third number." },
+        "alidian": note,
         "features": features,
     })
     .to_string()
@@ -70,7 +80,19 @@ fn place(out: &mut String, codes: [u16; 3], p: DVec3) {
 /// (polygons closed) on layers LINES and POLYGONS, boxes as their twelve
 /// edges on layer CUBOIDS.
 pub fn dxf(objects: &[Object]) -> String {
+    dxf_in(objects, None)
+}
+
+/// The DXF, its coordinate system said in comment lines (group 999) before
+/// its one section: DXF has no other place for it, and readers skip comments.
+pub fn dxf_in(objects: &[Object], crs: Option<crate::crs::Crs>) -> String {
     let mut out = String::new();
+    if let Some(c) = crs {
+        group(&mut out, 999, "Alidian drawing");
+        for line in c.lines() {
+            group(&mut out, 999, &line);
+        }
+    }
     group(&mut out, 0, "SECTION");
     group(&mut out, 2, "ENTITIES");
     for o in objects {
