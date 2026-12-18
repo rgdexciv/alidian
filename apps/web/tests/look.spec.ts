@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { csvSlope, lasHills } from "./files";
 import { picture, pixel, ready, stats, topic } from "./helpers";
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 async function still(page: Page) {
   await expect
@@ -111,7 +111,7 @@ test("the light theme changes the page and the view, and is remembered", async (
   await page.getByTestId("look-panel").getByRole("radio", { name: "light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await pixel(page, 0.02, 0.5)).toEqual([236, 238, 241]);
-  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"light"'));
+  await page.waitForFunction(() => (window.localStorage.getItem("alidian-settings") ?? "").includes('"light"'));
   await ready(page, true);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await pixel(page, 0.02, 0.5)).toEqual([236, 238, 241]);
@@ -143,7 +143,7 @@ test("a ramp of one's own can be made, used, kept and deleted", async ({ page })
   await run(page, "ramp.save", { name: "Heat", stops: [[0, [1, 1, 1]]] }).catch(() => {});
   await expect(page.getByTestId("message")).toContainText("built-in ramp");
 
-  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes("Site"));
+  await page.waitForFunction(() => (window.localStorage.getItem("alidian-settings") ?? "").includes("Site"));
   await ready(page, true);
   expect((await topic<Look>(page, "look")).ramps.some((r) => r.name === "Site")).toBe(true);
   await run(page, "ramp.delete", { name: "Site" });

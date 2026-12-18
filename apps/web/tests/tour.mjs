@@ -14,8 +14,8 @@ const folder = process.argv[2] ?? "tour-shots";
 const address = process.argv[3] ?? "http://localhost:5190";
 const size = { width: 1905, height: 950 };
 
-const run = (page, id, args = null) => page.evaluate(([i, a]) => window.__datum.run(i, a), [id, args === null ? "" : JSON.stringify(args)]);
-const stats = async (page) => JSON.parse(await page.evaluate(() => window.__datum.stats()));
+const run = (page, id, args = null) => page.evaluate(([i, a]) => window.__alidian.run(i, a), [id, args === null ? "" : JSON.stringify(args)]);
+const stats = async (page) => JSON.parse(await page.evaluate(() => window.__alidian.stats()));
 
 /** Wait until every node that is wanted has arrived and the picture stops changing. */
 async function settle(page) {
@@ -43,7 +43,7 @@ async function tour(browser, theme) {
   await page.goto(address);
   await page.evaluate(() => window.localStorage.clear());
   await page.reload();
-  await page.waitForFunction(() => Boolean(window.__datum), null, { timeout: 60_000 });
+  await page.waitForFunction(() => Boolean(window.__alidian), null, { timeout: 60_000 });
   await run(page, "look.theme", { name: theme });
   await run(page, "view.motion", { on: false });
   await page.waitForTimeout(300);
@@ -136,7 +136,7 @@ async function tour(browser, theme) {
   await shoot(page, theme, "11-validation-and-files");
 
   // The Lead splits the ground into tasks and opens the first.
-  const work = async () => JSON.parse(await page.evaluate(() => window.__datum.snapshot("work")));
+  const work = async () => JSON.parse(await page.evaluate(() => window.__alidian.snapshot("work")));
   await run(page, "who.set", { name: "Ana", role: "lead" });
   await run(page, "task.split_area", { columns: 2, rows: 2 });
   await run(page, "task.open", { id: (await work()).tasks[0].id });
@@ -145,7 +145,7 @@ async function tour(browser, theme) {
   await shoot(page, theme, "12-tasks");
 
   // A reviewer pins an issue to the car; the Review and Metrics panels.
-  const drawn = JSON.parse(await page.evaluate(() => window.__datum.snapshot("draw")));
+  const drawn = JSON.parse(await page.evaluate(() => window.__alidian.snapshot("draw")));
   const car = drawn.objects.find((o) => o.label === "car");
   await run(page, "who.set", { name: "Mia", role: "reviewer" });
   if (car) await run(page, "draw.select", { id: car.id });
@@ -160,7 +160,7 @@ async function tour(browser, theme) {
   await run(page, "task.close");
   await run(page, "layout.show_survey");
   await run(page, "analysis.run", { job: { kind: "classify" } });
-  await page.waitForFunction(() => JSON.parse(window.__datum.snapshot("analysis")).results.length > 0, null, { timeout: 120_000 });
+  await page.waitForFunction(() => JSON.parse(window.__alidian.snapshot("analysis")).results.length > 0, null, { timeout: 120_000 });
   await run(page, "color.mode", { mode: "class" });
   await run(page, "layout.show_results");
   await settle(page);
@@ -169,8 +169,8 @@ async function tour(browser, theme) {
   // Terrain: the DTM shown as a lit surface, with its contours, and the Terrain tools.
   await run(page, "survey.block", { block: "terrain" });
   await run(page, "analysis.dtm", {});
-  await page.waitForFunction(() => JSON.parse(window.__datum.snapshot("analysis")).results.length > 1, null, { timeout: 120_000 });
-  const done = JSON.parse(await page.evaluate(() => window.__datum.snapshot("analysis"))).results;
+  await page.waitForFunction(() => JSON.parse(window.__alidian.snapshot("analysis")).results.length > 1, null, { timeout: 120_000 });
+  const done = JSON.parse(await page.evaluate(() => window.__alidian.snapshot("analysis"))).results;
   const dtm = done[done.length - 1];
   await run(page, "analysis.show", { result: dtm.id, grid: 0 });
   await run(page, "analysis.contours", { result: dtm.id, minor: 1, major: 5 });
@@ -179,11 +179,11 @@ async function tour(browser, theme) {
   await shoot(page, theme, "15-terrain");
 
   // Engineering: a road across the site, its profile in Results, the Engineering tools.
-  const scene = JSON.parse(await page.evaluate(() => window.__datum.snapshot("scene"))).scenes[0];
+  const scene = JSON.parse(await page.evaluate(() => window.__alidian.snapshot("scene"))).scenes[0];
   const midY = (scene.low[1] + scene.high[1]) / 2;
-  const kept = JSON.parse(await page.evaluate(() => window.__datum.project_json()));
+  const kept = JSON.parse(await page.evaluate(() => window.__alidian.project_json()));
   kept.objects = [...(kept.objects ?? []), { id: "tour-road", name: "Road", shape: { kind: "polyline", points: [[scene.low[0] + 10, midY, 0], [scene.high[0] - 10, midY, 0]] } }];
-  await page.evaluate((text) => window.__datum.project_open(text), JSON.stringify(kept));
+  await page.evaluate((text) => window.__alidian.project_open(text), JSON.stringify(kept));
   await run(page, "draw.select", { id: "tour-road" });
   await run(page, "survey.block", { block: "engineering" });
   await run(page, "analysis.profile", { result: dtm.id, width: 2 });
@@ -195,10 +195,10 @@ async function tour(browser, theme) {
   await shoot(page, theme, "16-engineering");
 
   // Inspection: the hills against a plane fitted in a pad, in colour, with the histogram.
-  const withPad = JSON.parse(await page.evaluate(() => window.__datum.project_json()));
+  const withPad = JSON.parse(await page.evaluate(() => window.__alidian.project_json()));
   const [x0, y0, x1, y1] = [scene.low[0] + 30, scene.low[1] + 30, scene.high[0] - 30, scene.high[1] - 30];
   withPad.objects = [...(withPad.objects ?? []), { id: "tour-pad", name: "Pad", shape: { kind: "polygon", points: [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]] } }];
-  await page.evaluate((text) => window.__datum.project_open(text), JSON.stringify(withPad));
+  await page.evaluate((text) => window.__alidian.project_open(text), JSON.stringify(withPad));
   await run(page, "draw.select", { id: "tour-pad" });
   await run(page, "survey.block", { block: "inspection" });
   await run(page, "survey.set", { key: "deviation.from", value: "polygon" });

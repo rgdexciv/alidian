@@ -15,7 +15,7 @@ function project(): string {
     name: `Sketch ${i + 1}`,
     shape: { kind: "polyline", points: [[0, 20 + i, 0], [50, 20 + i, 0]] },
   }));
-  return JSON.stringify({ datum: "project", version: 1, objects: [...cars, ...lines] });
+  return JSON.stringify({ alidian: "project", version: 1, objects: [...cars, ...lines] });
 }
 
 test("the list of drawn objects is grouped by label, opens, shows more and follows the selection", async ({ page }) => {
@@ -23,7 +23,7 @@ test("the list of drawn objects is grouped by label, opens, shows more and follo
   page.on("pageerror", (e) => errors.push(e.message));
   // The panels beside the view are there once a cloud is open.
   await hillsFromAbove(page);
-  await page.getByTestId("project-input").setInputFiles({ name: "cars.datum", mimeType: "application/json", buffer: Buffer.from(project()) });
+  await page.getByTestId("project-input").setInputFiles({ name: "cars.alidian", mimeType: "application/json", buffer: Buffer.from(project()) });
   await expect.poll(async () => (await topic<{ objects: unknown[] }>(page, "draw")).objects.length).toBe(63);
   await run(page, "layout.show_draw");
   const panel = page.getByTestId("draw-panel");

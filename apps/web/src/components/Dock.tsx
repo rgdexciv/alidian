@@ -6,7 +6,7 @@ import { Engine } from "@/engine/load";
 import { run, useTopic } from "@/engine/store";
 import { PanelBody, type PanelInfo } from "./Widgets";
 
-/** The layout as the engine keeps it (crates/datum-core/src/layout.rs). */
+/** The layout as the engine keeps it (crates/alidian-core/src/layout.rs). */
 type Tree = { kind: "split"; dir: "row" | "column"; ratio: number; a: Tree; b: Tree } | { kind: "tabs"; panels: string[]; active: number } | { kind: "view" };
 
 interface Drop {

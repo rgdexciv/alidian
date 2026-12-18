@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import { lasHills } from "./files";
 import { keptProject, ready, stats, topic } from "./helpers";
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 interface Drawn {
   tool: string | null;
@@ -153,7 +153,7 @@ test("drawn lines come back after a reload, export as GeoJSON, and a saved proje
   let download = page.waitForEvent("download");
   await files.getByRole("button", { name: "Save as GeoJSON" }).click();
   const geojson = await download;
-  expect(geojson.suggestedFilename()).toBe("datum-drawing.geojson");
+  expect(geojson.suggestedFilename()).toBe("alidian-drawing.geojson");
   const geo = JSON.parse(await readFile((await geojson.path())!, "utf8"));
   expect(geo.type).toBe("FeatureCollection");
   expect(geo.features[0].geometry.type).toBe("LineString");
@@ -163,11 +163,11 @@ test("drawn lines come back after a reload, export as GeoJSON, and a saved proje
   download = page.waitForEvent("download");
   await files.getByRole("button", { name: "Save project" }).click();
   const project = await download;
-  expect(project.suggestedFilename()).toBe("datum-project.datum");
+  expect(project.suggestedFilename()).toBe("alidian-project.alidian");
   await run(page, "draw.select", { id: drawn.id });
   await run(page, "draw.delete");
   expect((await topic<Drawn>(page, "draw")).objects).toHaveLength(0);
-  await page.getByTestId("project-input").setInputFiles({ name: "datum-project.datum", mimeType: "application/json", buffer: await readFile((await project.path())!) });
+  await page.getByTestId("project-input").setInputFiles({ name: "alidian-project.alidian", mimeType: "application/json", buffer: await readFile((await project.path())!) });
   await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.map((o) => o.id)).toEqual([drawn.id]);
   // Opening starts the history again; undoing it brings back the project before.
   expect((await topic<Drawn>(page, "draw")).steps.map((s) => s.name)).toEqual(["Open project"]);
@@ -191,7 +191,7 @@ test("a project bigger than local storage is kept and comes back after a reload"
   project.painted = { codes: ["ground"], scans: { "survey.las|1200000": { total: 1_200_000, runs } } };
   const text = JSON.stringify(project);
   expect(text.length).toBeGreaterThan(6_000_000);
-  await page.getByTestId("project-input").setInputFiles({ name: "big.datum", mimeType: "application/json", buffer: Buffer.from(text) });
+  await page.getByTestId("project-input").setInputFiles({ name: "big.alidian", mimeType: "application/json", buffer: Buffer.from(text) });
   await expect.poll(async () => (await keptProject(page)).length, { timeout: 30_000 }).toBeGreaterThan(6_000_000);
 
   // A reload takes the kept project up again, and keeps it again whole.

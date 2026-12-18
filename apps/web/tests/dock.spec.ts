@@ -2,9 +2,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { lasHills } from "./files";
 import { ready, stats, topic } from "./helpers";
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 type Tree = { kind: "split"; dir: string; ratio: number; a: Tree; b: Tree } | { kind: "tabs"; panels: string[]; active: number } | { kind: "view" };
 interface Layout {
@@ -129,7 +129,7 @@ test("a closed panel comes back from the + menu, and the layout is remembered", 
   const layout = await topic<Layout>(page, "layout");
   expect(stacks(layout.dock.root)).toContainEqual(["files", "frames", "survey", "tasks", "metrics", "keys", "settings", "look"]);
 
-  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes('"settings","look"'));
+  await page.waitForFunction(() => (window.localStorage.getItem("alidian-settings") ?? "").includes('"settings","look"'));
   await ready(page, true);
   expect((await topic<Layout>(page, "layout")).dock).toEqual(layout.dock);
 });
@@ -151,7 +151,7 @@ test("a command takes the next key pressed, from the Keys panel", async ({ page 
   await page.getByTestId("stage").hover();
   await page.keyboard.press("q");
   expect((await topic<{ tool: string }>(page, "measure")).tool).toBe("measure.angle");
-  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes("measure.angle"));
+  await page.waitForFunction(() => (window.localStorage.getItem("alidian-settings") ?? "").includes("measure.angle"));
   await ready(page, true);
   const commands = await topic<Array<{ id: string; keys: string[] }>>(page, "commands");
   expect(commands.find((c) => c.id === "measure.angle")?.keys).toEqual(["Q"]);

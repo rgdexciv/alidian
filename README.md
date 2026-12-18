@@ -1,4 +1,4 @@
-# Datum
+# Alidian
 
 A point-cloud workbench that runs in the browser: open large LiDAR scans, view, measure, draw and label them.
 
@@ -6,9 +6,9 @@ The engine is Rust compiled to WebAssembly. The page is a thin Next.js shell tha
 
 ## Layout
 
-- `crates/datum-core` — formats, octree, camera, commands, session state. Pure Rust, tested natively.
-- `crates/datum-render` — WebGL2 renderer.
-- `crates/datum-wasm` — bindings the page calls.
+- `crates/alidian-core` — formats, octree, camera, commands, session state. Pure Rust, tested natively.
+- `crates/alidian-render` — WebGL2 renderer.
+- `crates/alidian-wasm` — bindings the page calls.
 - `apps/web` — Next.js shell.
 - `docs/superpowers` — design and build plans.
 
@@ -17,7 +17,7 @@ The engine is Rust compiled to WebAssembly. The page is a thin Next.js shell tha
 Rust builds inside WSL:
 
 ```
-bash scripts/wsl-cargo.sh test -p datum-core
+bash scripts/wsl-cargo.sh test -p alidian-core
 bash scripts/build-wasm.sh
 ```
 

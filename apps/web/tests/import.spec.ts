@@ -53,12 +53,12 @@ test("zooming in brings finer points, zooming out lets them go", async ({ page }
   await settled(page, 200_000);
   const far = (await stats(page)).draws;
 
-  await page.evaluate(() => (window as unknown as { __datum: { run(i: string, a: string): string } }).__datum.run("view.zoom", JSON.stringify({ factor: 0.2 })));
+  await page.evaluate(() => (window as unknown as { __alidian: { run(i: string, a: string): string } }).__alidian.run("view.zoom", JSON.stringify({ factor: 0.2 })));
   await settled(page, 200_000);
   const near = await stats(page);
   expect(near.points).toBeGreaterThan(0);
 
-  await page.evaluate(() => (window as unknown as { __datum: { run(i: string, a: string): string } }).__datum.run("view.zoom", JSON.stringify({ factor: 40 })));
+  await page.evaluate(() => (window as unknown as { __alidian: { run(i: string, a: string): string } }).__alidian.run("view.zoom", JSON.stringify({ factor: 40 })));
   await settled(page, 200_000);
   expect((await stats(page)).draws).toBeLessThanOrEqual(far);
 });
@@ -93,7 +93,7 @@ test("a broken file says why and the app carries on", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a file of a kind Datum does not read is refused with the list of kinds it does", async ({ page }) => {
+test("a file of a kind Alidian does not read is refused with the list of kinds it does", async ({ page }) => {
   await ready(page);
   await pick(page, "photo.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   await expect(page.getByTestId("job").getByRole("alert")).toContainText("LAS, LAZ, PLY, PCD, E57");
@@ -140,7 +140,7 @@ test("a text file's columns can be chosen and the file read again", async ({ pag
   await page.getByTestId("file-input").setInputFiles({ name: "normals.txt", mimeType: "text/plain", buffer: Buffer.from(rows) });
   const files = page.getByTestId("files-panel");
   await expect(files.getByLabel("Column 4 (0.1)")).toHaveValue("red", { timeout: 30_000 });
-  const modes = async () => (await page.evaluate(() => JSON.parse((window as unknown as { __datum: { snapshot(t: string): string } }).__datum.snapshot("look")))).modes as Array<{ id: string; available: boolean }>;
+  const modes = async () => (await page.evaluate(() => JSON.parse((window as unknown as { __alidian: { snapshot(t: string): string } }).__alidian.snapshot("look")))).modes as Array<{ id: string; available: boolean }>;
   expect((await modes()).find((m) => m.id === "rgb")?.available).toBe(true);
   for (const label of ["Column 4 (0.1)", "Column 5 (0.2)", "Column 6 (0.97)"]) await files.getByLabel(label).selectOption("skip");
   await files.getByRole("button", { name: "Read normals.txt again with these columns" }).click();

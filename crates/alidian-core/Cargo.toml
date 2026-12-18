@@ -1,0 +1,21 @@
+[package]
+name = "alidian-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Alidian core: point formats, octree, camera, commands and session state"
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+laz = { version = "0.14.0", default-features = false, optional = true }
+e57 = { version = "0.11.15", default-features = false, optional = true }
+i_overlay = "9.3.0"
+
+[features]
+default = ["laz", "e57"]
+# Compressed LAS, through the laz crate.
+laz = ["dep:laz"]
+# E57 scans, through the e57 crate.
+e57 = ["dep:e57"]

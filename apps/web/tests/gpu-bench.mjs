@@ -26,7 +26,7 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1905, height: 950 } });
 await page.goto(url);
-await page.waitForFunction(() => Boolean(window.__datum), null, { timeout: 60_000 });
+await page.waitForFunction(() => Boolean(window.__alidian), null, { timeout: 60_000 });
 
 const gpu = await page.evaluate(() => {
   const gl = document.createElement("canvas").getContext("webgl2");
@@ -41,21 +41,21 @@ for (const look of looks) {
   for (const n of sizes) {
     await page.evaluate(
       ([count, px, round]) => {
-        window.__datum.bench_fill(count);
-        window.__datum.run("look.point_size", JSON.stringify({ px }));
-        window.__datum.run("look.round_points", JSON.stringify({ on: round }));
-        window.__datum.bench_spin(true);
+        window.__alidian.bench_fill(count);
+        window.__alidian.run("look.point_size", JSON.stringify({ px }));
+        window.__alidian.run("look.round_points", JSON.stringify({ on: round }));
+        window.__alidian.bench_spin(true);
       },
       [n, look.px, look.round],
     );
     await page.waitForTimeout(5000);
-    const paced = JSON.parse(await page.evaluate(() => window.__datum.stats())).frame_ms;
+    const paced = JSON.parse(await page.evaluate(() => window.__alidian.stats())).frame_ms;
     const raw = await page.evaluate(() => {
-      window.__datum.bench_spin(false);
-      window.__datum.bench_draw(3);
+      window.__alidian.bench_spin(false);
+      window.__alidian.bench_draw(3);
       const frames = 20;
       const start = performance.now();
-      window.__datum.bench_draw(frames);
+      window.__alidian.bench_draw(frames);
       return (performance.now() - start) / frames;
     });
     rows.push({ look: look.name, points: n, paced_ms: +paced.toFixed(1), raw_ms: +raw.toFixed(1) });

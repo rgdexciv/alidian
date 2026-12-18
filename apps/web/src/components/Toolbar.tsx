@@ -4,7 +4,7 @@ import { run, useTopic } from "@/engine/store";
 
 interface Tool {
   glyph: string;
-  /** The glyph's path on a 16 by 16 square (crates/datum-core/src/glyph.rs). */
+  /** The glyph's path on a 16 by 16 square (crates/alidian-core/src/glyph.rs). */
   d: string;
   title: string;
   keys: string[];

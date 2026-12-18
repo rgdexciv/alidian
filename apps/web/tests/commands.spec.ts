@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { coverage, ready, topic } from "./helpers";
 
-type Datum = { bench_fill(n: number): void; run(id: string, args: string): string };
-const fill = (page: Page, n: number) => page.evaluate((count) => (window as unknown as { __datum: Datum }).__datum.bench_fill(count), n);
+type Alidian = { bench_fill(n: number): void; run(id: string, args: string): string };
+const fill = (page: Page, n: number) => page.evaluate((count) => (window as unknown as { __alidian: Alidian }).__alidian.bench_fill(count), n);
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 test("Ctrl+K lists commands, typing narrows them, Enter runs one", async ({ page }) => {
   const errors: string[] = [];
@@ -86,7 +86,7 @@ test("settings and changed keys are still there after a reload", async ({ page }
   const size = (await topic<{ point_px: number }>(page, "view")).point_px;
   expect(size).toBe(4);
   // Give the page a frame to save.
-  await page.waitForFunction(() => (window.localStorage.getItem("datum-settings") ?? "").includes("Home"));
+  await page.waitForFunction(() => (window.localStorage.getItem("alidian-settings") ?? "").includes("Home"));
 
   await ready(page, true);
   expect((await topic<{ point_px: number }>(page, "view")).point_px).toBe(4);
@@ -96,7 +96,7 @@ test("settings and changed keys are still there after a reload", async ({ page }
 
 test("damaged saved settings do not stop the app from starting", async ({ page }) => {
   await page.goto("/");
-  await page.evaluate(() => window.localStorage.setItem("datum-settings", '{"point_px": "enormous", "keymap": 7'));
+  await page.evaluate(() => window.localStorage.setItem("alidian-settings", '{"point_px": "enormous", "keymap": 7'));
   await ready(page, true);
   expect((await topic<{ point_px: number }>(page, "view")).point_px).toBe(2);
 });

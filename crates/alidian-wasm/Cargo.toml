@@ -1,0 +1,28 @@
+[package]
+name = "alidian-wasm"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Alidian bindings: the only surface the page calls"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+alidian-core = { path = "../alidian-core" }
+alidian-render = { path = "../alidian-render" }
+glam.workspace = true
+glow.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2.130"
+js-sys = "0.3.107"
+console_error_panic_hook = "0.1.7"
+
+[dependencies.web-sys]
+version = "0.3.107"
+features = ["Blob", "File", "FileReaderSync", "FileSystemReadWriteOptions", "FileSystemSyncAccessHandle", "HtmlCanvasElement", "WebGl2RenderingContext"]
+
+# Current Rust emits bulk-memory and friends for wasm32 by default; wasm-opt
+# must be told to accept them.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-bulk-memory-opt", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]

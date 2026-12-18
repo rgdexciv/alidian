@@ -19,17 +19,17 @@ export async function ready(page: Page, keepSettings = false): Promise<void> {
       () =>
         new Promise<void>((done) => {
           window.localStorage.clear();
-          const gone = indexedDB.deleteDatabase("datum");
+          const gone = indexedDB.deleteDatabase("alidian");
           gone.onsuccess = gone.onerror = gone.onblocked = () => done();
         }),
     );
     await page.reload();
   }
-  await page.waitForFunction(() => Boolean((window as unknown as { __datum?: unknown }).__datum), null, { timeout: 60_000 });
+  await page.waitForFunction(() => Boolean((window as unknown as { __alidian?: unknown }).__alidian), null, { timeout: 60_000 });
 }
 
 export async function stats(page: Page): Promise<Stats> {
-  return JSON.parse(await page.evaluate(() => (window as unknown as { __datum: { stats(): string } }).__datum.stats()));
+  return JSON.parse(await page.evaluate(() => (window as unknown as { __alidian: { stats(): string } }).__alidian.stats()));
 }
 
 /**
@@ -38,7 +38,7 @@ export async function stats(page: Page): Promise<Stats> {
  */
 export async function coverage(page: Page): Promise<number> {
   return page.evaluate(() => {
-    const engine = (window as unknown as { __datum: { frame(t: number): void } }).__datum;
+    const engine = (window as unknown as { __alidian: { frame(t: number): void } }).__alidian;
     const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
     engine.frame(performance.now());
     const probe = document.createElement("canvas");
@@ -62,7 +62,7 @@ export async function coverage(page: Page): Promise<number> {
 export async function pixel(page: Page, u: number, v: number): Promise<[number, number, number]> {
   return page.evaluate(
     ([pu, pv]) => {
-      const engine = (window as unknown as { __datum: { frame(t: number): void } }).__datum;
+      const engine = (window as unknown as { __alidian: { frame(t: number): void } }).__alidian;
       const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
       engine.frame(performance.now());
       const probe = document.createElement("canvas");
@@ -81,7 +81,7 @@ export async function pixel(page: Page, u: number, v: number): Promise<[number, 
 
 /** A panel topic as the page would read it. */
 export async function topic<T = Record<string, unknown>>(page: Page, name: string): Promise<T> {
-  return JSON.parse(await page.evaluate((n) => (window as unknown as { __datum: { snapshot(t: string): string } }).__datum.snapshot(n), name));
+  return JSON.parse(await page.evaluate((n) => (window as unknown as { __alidian: { snapshot(t: string): string } }).__alidian.snapshot(n), name));
 }
 
 /**
@@ -91,7 +91,7 @@ export async function topic<T = Record<string, unknown>>(page: Page, name: strin
 export async function coverageIn(page: Page, x: number, y: number, w: number, h: number): Promise<number> {
   return page.evaluate(
     ([fx, fy, fw, fh]) => {
-      const engine = (window as unknown as { __datum: { frame(t: number): void } }).__datum;
+      const engine = (window as unknown as { __alidian: { frame(t: number): void } }).__alidian;
       const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
       engine.frame(performance.now());
       const probe = document.createElement("canvas");
@@ -115,7 +115,7 @@ export async function coverageIn(page: Page, x: number, y: number, w: number, h:
 /** A small fingerprint of the picture, to tell whether it changed. */
 export async function picture(page: Page): Promise<string> {
   return page.evaluate(() => {
-    const engine = (window as unknown as { __datum: { frame(t: number): void } }).__datum;
+    const engine = (window as unknown as { __alidian: { frame(t: number): void } }).__alidian;
     const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]')!;
     engine.frame(performance.now());
     const probe = document.createElement("canvas");
@@ -127,11 +127,11 @@ export async function picture(page: Page): Promise<string> {
   });
 }
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 
 /** Run a command by name, as the command list would. */
 export const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 /** Rolling hills seen from straight above, every part loaded: the middle of the view. */
 export async function hillsFromAbove(page: Page, keepStorage = false) {
@@ -162,12 +162,12 @@ export async function keptProject(page: Page): Promise<string> {
   return page.evaluate(
     () =>
       new Promise<string>((done) => {
-        const open = indexedDB.open("datum", 1);
+        const open = indexedDB.open("alidian", 1);
         open.onupgradeneeded = () => open.result.createObjectStore("kept");
         open.onerror = () => done("");
         open.onsuccess = () => {
           const db = open.result;
-          const get = db.transaction("kept", "readonly").objectStore("kept").get("datum-project");
+          const get = db.transaction("kept", "readonly").objectStore("kept").get("alidian-project");
           get.onsuccess = () => {
             db.close();
             done(typeof get.result === "string" ? get.result : "");

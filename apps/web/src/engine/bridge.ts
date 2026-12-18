@@ -65,7 +65,7 @@ export class Bridge {
 
   open(file: File, job?: number, columns?: string[], fresh = false, agentStep?: number) {
     // A project file holds drawings and measurements, not points.
-    if (job === undefined && /\.datum$/i.test(file.name)) {
+    if (job === undefined && /\.(alidian|datum)$/i.test(file.name)) {
       file.text().then(
         (text) => {
           if (!this.disposed) this.engine.project_open(text);
@@ -132,7 +132,7 @@ export class Bridge {
           try {
             engine.node_load(scene, message.id, message.bytes);
           } catch (reason) {
-            console.warn(`Datum: node ${message.id} of ${file.name} could not be used:`, reason);
+            console.warn(`Alidian: node ${message.id} of ${file.name} could not be used:`, reason);
           }
           break;
         case "export-progress":
@@ -163,7 +163,7 @@ export class Bridge {
           break;
         case "node-error":
           engine.node_failed(scene, message.id);
-          console.warn(`Datum: node ${message.id} of ${file.name} could not be read: ${message.message}`);
+          console.warn(`Alidian: node ${message.id} of ${file.name} could not be read: ${message.message}`);
           break;
         case "error":
           stop(message.message);
@@ -222,7 +222,7 @@ export class Bridge {
           break;
         case "frame-error":
           engine.frame_failed(message.index);
-          console.warn(`Datum: frame ${message.index + 1} could not be read: ${message.message}`);
+          console.warn(`Alidian: frame ${message.index + 1} could not be read: ${message.message}`);
           break;
         case "frame-node": {
           const scene = sceneOf(message.index);

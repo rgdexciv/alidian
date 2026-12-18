@@ -6,7 +6,7 @@
 
 **Architecture:** The engine describes a new `Fold` widget and holds which groups are open and how many rows each lists; three view-only commands change that state. The page gets one renderer case. Nothing is saved in the project.
 
-**Tech stack:** Rust (`datum-core`, built to WASM in Kali WSL through `scripts/win.sh`), Next.js page (`apps/web`), Playwright on Edge.
+**Tech stack:** Rust (`alidian-core`, built to WASM in Kali WSL through `scripts/win.sh`), Next.js page (`apps/web`), Playwright on Edge.
 
 **Spec:** `docs/superpowers/specs/2026-12-18-draw-list-groups-design.md`
 
@@ -19,7 +19,7 @@
 - The new commands are `Effect::View` and `listed: false`.
 - Wording of errors follows the code's: "There is no such label.", "This needs a \"rule\"."
 - No find box, no scrolling to the selection, History and key frames untouched.
-- Commits carry no co-author line. Engine tests run with `scripts/win.sh cargo test -p datum-core`.
+- Commits carry no co-author line. Engine tests run with `scripts/win.sh cargo test -p alidian-core`.
 
 ## Review focus
 
@@ -34,11 +34,11 @@
 ### Task 1: the `Fold` widget and the grouped Draw list (engine)
 
 **Files:**
-- Modify: `crates/datum-core/src/panel.rs` (the `Widget` enum)
-- Modify: `crates/datum-core/src/draw/panels.rs` (the list, its state, its commands)
-- Modify: `crates/datum-core/src/draw/session.rs` (`Drawing.listing`, two arms in `draw_command`)
-- Modify: `crates/datum-core/src/command.rs`, `crates/datum-core/src/command_docs.rs`
-- Test: `crates/datum-core/tests/draw_list.rs` (new)
+- Modify: `crates/alidian-core/src/panel.rs` (the `Widget` enum)
+- Modify: `crates/alidian-core/src/draw/panels.rs` (the list, its state, its commands)
+- Modify: `crates/alidian-core/src/draw/session.rs` (`Drawing.listing`, two arms in `draw_command`)
+- Modify: `crates/alidian-core/src/command.rs`, `crates/alidian-core/src/command_docs.rs`
+- Test: `crates/alidian-core/tests/draw_list.rs` (new)
 
 **Interfaces — produces:**
 - `Widget::Fold { label: String, count: usize, note: String, open: bool, rgb: Option<[u8; 3]>, run: Run, items: Vec<Widget> }`, serialised with `"w": "fold"`; `rgb` left out when `None`.
@@ -65,7 +65,7 @@
   - `a_label_gone_from_the_list_leaves_its_objects_under_no_label`
   - `a_fold_for_a_label_not_in_the_list_is_refused`
   - `nothing_drawn_shows_no_list`
-- [ ] **Step 2:** `scripts/win.sh cargo test -p datum-core --test draw_list` fails to compile or fails.
+- [ ] **Step 2:** `scripts/win.sh cargo test -p alidian-core --test draw_list` fails to compile or fails.
 - [ ] **Step 3:** implement the widget, `Listing`, the list builder and the two commands; add the specs, the docs rows and the ids to `VIEWS`.
 - [ ] **Step 4:** the same command passes; `--test command_docs --test draw_tools --test panel` still pass.
 - [ ] **Step 5:** commit.
@@ -73,9 +73,9 @@
 ### Task 2: Validation's "Show more" (engine)
 
 **Files:**
-- Modify: `crates/datum-core/src/annotate/session.rs` (`Labels.findings_shown: BTreeMap<Rule, usize>`, the panel, one arm in `label_command`)
-- Modify: `crates/datum-core/src/command.rs`, `crates/datum-core/src/command_docs.rs`
-- Test: `crates/datum-core/tests/annotate_validation.rs`
+- Modify: `crates/alidian-core/src/annotate/session.rs` (`Labels.findings_shown: BTreeMap<Rule, usize>`, the panel, one arm in `label_command`)
+- Modify: `crates/alidian-core/src/command.rs`, `crates/alidian-core/src/command_docs.rs`
+- Test: `crates/alidian-core/tests/annotate_validation.rs`
 
 **Interfaces — produces:** `validation.more { rule }` (rule as `validation.rule` takes it), `Effect::View`; `const FINDINGS: usize = 100`.
 
@@ -96,6 +96,6 @@
 
 ### Task 4: whole-suite check and release
 
-- [ ] `scripts/win.sh cargo test -p datum-core` passes whole.
+- [ ] `scripts/win.sh cargo test -p alidian-core` passes whole.
 - [ ] `draw.spec.ts`, `annotate.spec.ts`, `commands.spec.ts`, `dock.spec.ts` pass.
 - [ ] The spec's status line says approved; push to `main`; the Vercel deployment is ready.

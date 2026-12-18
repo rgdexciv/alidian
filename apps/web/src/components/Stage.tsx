@@ -10,7 +10,7 @@ import { attach, detach, sync } from "@/engine/store";
 declare global {
   interface Window {
     /** The live engine, for browser tests and the console. */
-    __datum?: Engine;
+    __alidian?: Engine;
   }
 }
 
@@ -68,7 +68,7 @@ export function Stage() {
           return;
         }
         engine = made;
-        window.__datum = made;
+        window.__alidian = made;
         const bridge = new Bridge(made);
         undo.push(() => bridge.dispose());
         attach(
@@ -152,7 +152,7 @@ export function Stage() {
         };
         raf = requestAnimationFrame(tick);
         // Agents, when the engine allows them. While the tab is hidden the
-        // browser stops animation frames; datum-mcp's ticks step the engine then.
+        // browser stops animation frames; alidian-mcp's ticks step the engine then.
         undo.push(startAgent(made, bridge, () => {
           if (dead) return;
           sync(made);
@@ -171,7 +171,7 @@ export function Stage() {
       for (const fn of undo) fn();
       if (engine) {
         detach(engine);
-        if (window.__datum === engine) window.__datum = undefined;
+        if (window.__alidian === engine) window.__alidian = undefined;
         engine.free();
       }
     };

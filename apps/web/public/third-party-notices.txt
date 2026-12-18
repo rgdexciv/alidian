@@ -1,6 +1,6 @@
-Third-party software in Datum
+Third-party software in Alidian
 
-Datum is built with the open-source software listed below. Each keeps its own licence; the texts and notices those licences ask to be passed on follow each entry. Datum's own code is not covered by any of these licences.
+Alidian is built with the open-source software listed below. Each keeps its own licence; the texts and notices those licences ask to be passed on follow each entry. Alidian's own code is not covered by any of these licences.
 
 == Rust crates compiled into the engine (40) ==
 
@@ -6576,7 +6576,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-== Rust crates compiled into datum-mcp, the program agents start (70) ==
+== Rust crates compiled into alidian-mcp, the program agents start (70) ==
 
 atomic-waker 1.1.2 — Apache-2.0 OR MIT — https://github.com/smol-rs/atomic-waker
 --- LICENSE-APACHE ---

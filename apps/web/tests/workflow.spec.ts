@@ -29,7 +29,7 @@ test("a lead sends a task and merges it back", async ({ page, browser }) => {
   await page.getByTestId("tab-tasks").click();
   const panel = page.getByTestId("tasks-panel");
   const [sent] = await Promise.all([page.waitForEvent("download"), panel.getByRole("button", { name: "Send as a package" }).click()]);
-  expect(sent.suggestedFilename()).toBe("Area 1 of 2.datum");
+  expect(sent.suggestedFilename()).toBe("Area 1 of 2.alidian");
   const packageText = await readFile((await sent.path())!);
   // The send is kept by the page at once, so a closed tab does not forget it.
   await expect.poll(() => keptProject(page), { timeout: 10_000 }).toContain("sent_ms");
@@ -39,7 +39,7 @@ test("a lead sends a task and merges it back", async ({ page, browser }) => {
   const ken = await elsewhere.newPage();
   ken.on("pageerror", (e) => errors.push(e.message));
   const { cx, cy } = await hillsFromAbove(ken);
-  await ken.getByTestId("project-input").setInputFiles({ name: "Area 1 of 2.datum", mimeType: "application/json", buffer: packageText });
+  await ken.getByTestId("project-input").setInputFiles({ name: "Area 1 of 2.alidian", mimeType: "application/json", buffer: packageText });
   await expect.poll(async () => (await topic<Work>(ken, "work")).open).toBe(tasks[0].id);
   await run(ken, "who.set", { name: "Ken", role: "annotator" });
   await drawLeft(ken, cx, cy);
@@ -52,7 +52,7 @@ test("a lead sends a task and merges it back", async ({ page, browser }) => {
   await elsewhere.close();
 
   // The Lead merges what came back.
-  await page.getByTestId("packages-input").setInputFiles({ name: "Area 1 of 2.datum", mimeType: "application/json", buffer: returned });
+  await page.getByTestId("packages-input").setInputFiles({ name: "Area 1 of 2.alidian", mimeType: "application/json", buffer: returned });
   await expect.poll(async () => (await topic<Drawn>(page, "draw")).objects.map((o) => o.id)).toEqual([drawn[0].id]);
   await expect(page.getByTestId("message")).toContainText("Merged Area 1 of 2");
   expect(errors).toEqual([]);

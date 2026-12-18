@@ -1,4 +1,4 @@
-# Datum: every ruling and deferred minor
+# Alidian: every ruling and deferred minor
 
 Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/progress.md`) before they were deleted. Rulings are the calls made on the owner's behalf, each with what it costs if wrong; deferred minors are review findings left for later. Order: as made, block by block.
 
@@ -8,11 +8,11 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 
 - Setup: Ruling: work on `main`, no worktree — owner said "build it each step, then commit and pushed"; new repo, one branch, push = deploy like their other projects — cost if wrong: no isolated branch to discard.
 - Setup: Ruling: no pause for plan review — owner said to build each step and repeat until finished — cost if wrong: plan defects surface in code instead of in review.
-- Task 2: Ruling: WebGL2 through glow, not wgpu — WebGPU points are 1 px only, headless tests need WebGL2 anyway, wgpu+GL backend is the heaviest build — cost if wrong: a WebGPU backend is added later inside datum-render.
+- Task 2: Ruling: WebGL2 through glow, not wgpu — WebGPU points are 1 px only, headless tests need WebGL2 anyway, wgpu+GL backend is the heaviest build — cost if wrong: a WebGPU backend is added later inside alidian-render.
 - Task 2: Ruling: own matrix builders in math.rs — glam 0.34 moved look_at/perspective into glam::camera::*; own code pins the conventions — cost if wrong: ~40 lines duplicated from a library.
 - Task 2: Ruling: renderer keeps no CPU copy; Renderer.upload takes the node `base`; engine re-uploads after context restore (plan said the renderer keeps copies) — avoids holding every point twice — cost if wrong: owner of data must remember to re-upload.
 - Task 2: Ruling: context-loss test lives in tests/points.spec.ts (headless), not gpu-bench.mjs — it then runs on every test run — cost if wrong: none.
-- Task 2: Ruling: added crates/datum-core/src/synth.rs (not in plan file list) for the bench cloud; Engine.bench_draw added for vsync-free timing; temporary Engine.orbit/pan/zoom/set_look until Task 7/8.
+- Task 2: Ruling: added crates/alidian-core/src/synth.rs (not in plan file list) for the bench cloud; Engine.bench_draw added for vsync-free timing; temporary Engine.orbit/pan/zoom/set_look until Task 7/8.
 - Task 3: Ruling: SourceInfo gains `anchor: [f64;3]` (a world coordinate inside the cloud) — sources without header bounds need an origin before the first read; avoids a second pass over text files — cost if wrong: one unused field.
 - Task 3: Ruling: PLY/PCD/XYZ share one row loop (io/rows.rs, trait RowReader) — unit guessing, bad-row counting and warnings in one place — cost if wrong: an indirection per row.
 - Task 3: Ruling: units are guessed from the first 4096 rows (colour 0..1 vs bytes vs 16-bit; intensity 0..1 vs raw vs PTS -2048..2047); LAS colour sampled at start, middle, end — a file whose first rows are atypical is misread — cost if wrong: washed-out or dark colours, fixable by an override later.
@@ -33,7 +33,7 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 - Task 6: Ruling: while the command list is open, plain keys never run commands; if the text field has no focus yet Rust appends them to the query itself — found by a browser test racing the focus — cost if wrong: none.
 - Task 6: Ruling: after a key the engine used, the page re-reads changed topics inside flushSync — a panel the engine just closed must not swallow the next key — cost if wrong: one synchronous render per used key.
 - Task 6: Ruling: saved settings with any wrong-typed field fall back to defaults entirely; out-of-range values are clamped; saved keys that clash with another command's key are dropped — cost if wrong: a user loses saved settings after hand-editing storage.
-- Task 7: Ruling: grid and view cube geometry are built in datum-core/src/gizmo.rs and drawn by one dumb overlay pass (datum-render/src/lines.rs); plan named render/viewcube.rs and render/grid.rs — the geometry and hit-testing are then testable without a browser — cost if wrong: none.
+- Task 7: Ruling: grid and view cube geometry are built in alidian-core/src/gizmo.rs and drawn by one dumb overlay pass (alidian-render/src/lines.rs); plan named render/viewcube.rs and render/grid.rs — the geometry and hit-testing are then testable without a browser — cost if wrong: none.
 - Task 7: Ruling: PointerEvent has no `view` field; Rust finds the view under the pointer itself and a drag stays with the view it began in — cost if wrong: none.
 - Task 7: Ruling: side views (Top, Front, Right) can only be slid and zoomed; when linked they follow the main view's target and scale and it follows them; unlinked they keep their own cameras — cost if wrong: no free rotation in side views.
 - Task 7: Ruling: view keys are Alt+7/1/3 (top, front, right), Ctrl+Alt for the opposite sides, Alt+0 corner, Alt+5 perspective/flat, G grid — plain digits stay free for labels in the Annotation block — cost if wrong: user remaps.
@@ -52,7 +52,7 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 - Task 9: Ruling: a click is a press and release within 3 px; drags keep steering the view while a tool is in hand. Measuring points snap to cloud points only (7 px radius); a click on empty space says so.
 - Task 9: Ruling: pick takes the front-most surface (depths within 2% count as one surface) and, on it, the point nearest the pointer — cost if wrong: on steep grazing views the pick may sit a few pixels off.
 - Task 9: Ruling: turning pivots on the cloud point grabbed (Camera::orbit_about keeps it fixed on screen) and the wheel zooms on the cloud point under the pointer; both fall back to the target plane over empty space.
-- Task 9: Ruling: measurement lines and handles are triangles of constant pixel width built in datum-core (measure::Pen) and drawn over the finished picture with no depth test. Value labels are HTML spans: Rust supplies their text and, every frame, their places (Engine.label_places); the page only moves them — cost if wrong: ~50 lines of TS.
+- Task 9: Ruling: measurement lines and handles are triangles of constant pixel width built in alidian-core (measure::Pen) and drawn over the finished picture with no depth test. Value labels are HTML spans: Rust supplies their text and, every frame, their places (Engine.label_places); the page only moves them — cost if wrong: ~50 lines of TS.
 - Task 9: Ruling: units are metres or feet with 0 to 6 decimals; areas, angles and percentages show at most 2 decimals; coordinates are never converted. Keys: D distance, P path, A area, H height. `measure.clear` is not in the command list (no undo yet).
 - Task 10: Ruling: clips are made with defaults from the scene (box a quarter of the cloud, slice across the view, middle third of heights) and edited by numbers in the panel; an outline clip is made from a measured area (`clip.from_area`). Dragging clip handles in the view waits for the Drawing block's vertex editing — cost if wrong: clips are placed by numbers until then.
 - Task 10: Ruling: the shader applies up to 4 boxes, 4 slices and 1 height range, positioned relative to each view's eye; outlines and any extra clips are applied on the CPU as nodes are uploaded, and all loaded nodes are uploaded again when such a clip changes — cost if wrong: a pause when an outline clip changes on a large scene.
@@ -75,7 +75,7 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 - Task 13: Ruling: readers take (folder, dir) and sequence::open finds the dir (plan: each takes &dyn Folder only); a folder with several tracking sequences or nuScenes scenes opens the first — cost if wrong: choosing another scene needs a command later.
 - Task 13: Ruling: the plan's apps/web/src/engine/opfs.ts became part of import.worker.ts (fetching the storage handles is a few lines and belongs to the worker) — cost if wrong: none.
 - Drawing: Ruling: stored coordinates are [f64; 3] arrays, not glam DVec3 as the plan wrote — glam is built without serde here; geometry converts at the edges; cost if wrong: none.
-- Final: Ruling: third-party notices (declined to judge by the reviewer) — the shipped WASM and page bundle MIT/Apache code whose licences ask for their notices; add a generated third-party notices file linked from Settings. This is not a licence for Datum's own code (owner: never pick a licence) — cost if wrong: one extra static file.
+- Final: Ruling: third-party notices (declined to judge by the reviewer) — the shipped WASM and page bundle MIT/Apache code whose licences ask for their notices; add a generated third-party notices file linked from Settings. This is not a licence for Alidian's own code (owner: never pick a licence) — cost if wrong: one extra static file.
 - Final: Ruling: reviewer's "design skill page gate skipped" is for the owner — reported in the final message.
 - Final: Ruling: PCD export keeps double x/y/z (survey precision) — PCL's PointXYZ loader may refuse it; verify when a PCL check is possible — cost if wrong: PCL users convert first.
 - Final: Ruling: GPS time, point source and scan angle are still not carried (each would add bytes to every point in memory); the export now says so instead of dropping them silently — cost if wrong: users needing GPS time export from the source tool.
@@ -162,7 +162,7 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 - Task 9: Ruling: class files number labels by their place in the label list (from 1, 0 = not painted) with classes.json giving the meaning, and are written only for scans that have painted points (unpainted frames' point counts are not known until loaded) — cost if wrong: zero-filled files for unpainted frames are not produced.
 - Task 9: Ruling: LAS export writes painted classes as the classification (ground 2, vegetation 5, building 6, other labels 64 + their number) and keeps the cloud's own class where nothing is painted; PLY/PCD/text keep the own class and add a `label` field (PCD's own class field is then named `class`) — cost if wrong: a PCD reader expecting the old `label` meaning sees painted labels.
 - Task 9: Ruling: KITTI has no bus, so Bus defaults to Misc; a pedestrian whose pose is Sitting writes Person_sitting; other labels are left out of KITTI unless the template names them — cost if wrong: one rename in the Files panel.
-- Task 9: Ruling: nuScenes annotations go on every sample of a track's span (interpolated between keys); attributes come from fields and motion (moving above 0.5 m/s), visibility from `occluded`, num_lidar_pts from the loaded points of open frames (-1 where the frame was not open); labels without a nuScenes category are written as datum.<id>; the tables are not checked with the nuScenes devkit and the message says so — cost if wrong: a devkit check may want field changes.
+- Task 9: Ruling: nuScenes annotations go on every sample of a track's span (interpolated between keys); attributes come from fields and motion (moving above 0.5 m/s), visibility from `occluded`, num_lidar_pts from the loaded points of open frames (-1 where the frame was not open); labels without a nuScenes category are written as alidian.<id>; the tables are not checked with the nuScenes devkit and the message says so — cost if wrong: a devkit check may want field changes.
 - Task 9: Ruling: the template's "Leave out" applies to every label export (KITTI, nuScenes, class files, painted LAS classes) — cost if wrong: none significant.
 - Task 9: Ruling: KITTI label files are named after each frame's sweep file; the photo's true size comes from the photo view once a photo is shown, else twice the principal point (and the message says so) — cost if wrong: slightly off truncation and 2D boxes until a photo is shown.
 - Task 9: Ruling: each export is one stored (uncompressed) zip written in Rust (crate::zip), checked with Python's zipfile and unzip — cost if wrong: larger downloads.
@@ -170,7 +170,7 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 - Final: Ruling: undoing an open is a whole-project restore and redo of the open is not offered; steps from before an open are gone — they would replay against another project's labels and points — cost if wrong: a person who opened a project by mistake gets it back with Ctrl+Z but loses redo of the open (open it again instead). Browser test draw.spec expectation updated from ["Delete", "Open project"] to ["Open project"].
 - Final: Ruling: GroundGrid's ground is the 10th percentile of a cell (0.5 m, larger over big regions to hold 1M cells) and its eight neighbours, a 1.5 m square, where grounds_at takes a 1 m circle; single-place ground (snapping, Set to ground) keeps the circle — bulk callers needed one pass — cost if wrong: ground-aware painting and Follow judge ground over a slightly different patch.
 - Final: Ruling: photos without calibration show a message, not the photo (reviewer declined) — the plan chose it — cost if wrong: a recording with photos but no calibration shows none.
-- Final: Ruling: nuScenes tables use Datum-made category and attribute tokens and stay labelled unverified (reviewer declined) — no devkit check was possible here — cost if wrong: merging into an existing nuScenes table set needs the dataset's own category tokens.
+- Final: Ruling: nuScenes tables use Alidian-made category and attribute tokens and stay labelled unverified (reviewer declined) — no devkit check was possible here — cost if wrong: merging into an existing nuScenes table set needs the dataset's own category tokens.
 - Final: Ruling: proposal quality on real returns (a cluster whose middle cell is empty is dropped; PCA heading on L-shapes) stands for now (reviewer declined) — the spec leaves the algorithm to the builder and a model can replace it — cost if wrong: some objects are not proposed.
 - Final: Ruling: drag handles for boxes stay out; the new Middle X/Y/Z fields move a box by number (reviewer declined) — cost if wrong: moving a box by hand needs typing.
 - Final: Ruling: frame_go's positions indexing stands (reviewer declined) — the frame is clamped to the recording and positions exist only one a frame — cost if wrong: none found.
@@ -179,7 +179,7 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 ### Deferred minors (15)
 
 - Final: minor (deferred): Follow drops the selection when the frame changes before the box's key exists, so T twice needs a re-select.
-- Final: minor (deferred): the Label colour mode re-uploads every loaded part on any labels-topic change; the plan's per-point label attribute in datum-render was not built.
+- Final: minor (deferred): the Label colour mode re-uploads every loaded part on any labels-topic change; the plan's per-point label attribute in alidian-render was not built.
 - Final: minor (deferred): validation runs three times per change (title, panel, topic) with an O(n^2) crossing test.
 - Final: minor (deferred): class export after undoing the only stroke writes an all-zero file; list places past 255 are written as 0; las_code saturates.
 - Final: minor (deferred): an object whose label is not in the list has no finding; labels_load accepts the same id with another geometry.
@@ -421,11 +421,11 @@ Gathered on 2026-12-16 from the ten plans' ledgers (`.superpowers/sdd/<plan>/pro
 
 ## MCP (2026-12-17)
 
-From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`), plan `docs/superpowers/plans/2026-12-17-datum-mcp.md`.
+From the MCP block's ledger (`.superpowers/sdd/2026-12-17-alidian-mcp/progress.md`), plan `docs/superpowers/plans/2026-12-17-alidian-mcp.md`.
 
 ### Rulings (63)
 
-- Plan: Ruling: the spec's `scene.forget_index` command becomes the `fresh` option of `datum_open` — a kept index is named from the file's name, size and date inside its reader, which exists only while the file is being opened — cost if wrong: a user (not an agent) has no single-cloud "forget", only Settings' "clear kept files".
+- Plan: Ruling: the spec's `scene.forget_index` command becomes the `fresh` option of `alidian_open` — a kept index is named from the file's name, size and date inside its reader, which exists only while the file is being opened — cost if wrong: a user (not an agent) has no single-cloud "forget", only Settings' "clear kept files".
 - Plan: Ruling: `seg.paint` takes `classes` (LAS class numbers) in place of the spec's `ground_only` — more general, and ground only is `classes: [2]`; the brush's ground choice needs loaded neighbours — cost if wrong: unclassified clouds cannot paint "ground only" by command.
 - Plan: Ruling: the MCP protocol is written in the crate, no SDK (in the spec since approval) — cost if wrong: a client needing a protocol corner we skipped; guarded by T19's three real clients.
 - Task 1: Ruling: the panel test found survey.earlier handled and sent by the Survey panel but missing from the command list — added it to the list (Survey group, not listed in the palette) — cost if wrong: one more entry in the Keys panel.
@@ -443,7 +443,7 @@ From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`
 - Task 7: Ruling: the built-in "Volumes against a level" takes its level as a value at the start ({"level": 100}); "Inspection report" works on the selected outline (flatness, then deviation from the fitted plane) — the plan named them without saying where their inputs come from — cost if wrong: an agent must select outlines before running those two; the recipe's note says so.
 - Task 7: Ruling: a recipe's steps start on the next frame after recipe.run, not inside it — so each step is logged as the outermost command, by the recipe's starter — cost if wrong: none (one frame).
 - Task 7: Ruling: recording drops every step's "scene" argument (the runner gives the working cloud to commands that take one) — cost if wrong: a recorded registration between two named clouds replays onto the working cloud.
-- Task 8: Ruling: opening a project or a label list needs Full control (they replace what is there); clouds, orthophotos, control points, folders and task packages need Work — cost if wrong: a Work agent cannot open a .datum file the user handed it.
+- Task 8: Ruling: opening a project or a label list needs Full control (they replace what is there); clouds, orthophotos, control points, folders and task packages need Work — cost if wrong: a Work agent cannot open a .alidian file the user handed it.
 - Task 8: Ruling: saving needs only Look, except a task's package (sending a task changes it: Work) — saving reads the project out, it changes nothing in it — cost if wrong: a look-only agent can write files into the allowed folders.
 - Task 8: Ruling: marks are placed at a line's or outline's mean corner, a box's middle, a measurement's own anchor, a box or slab clip's middle; height-range clips get no mark — cost if wrong: a mark on a long bent line can sit off the line.
 - Task 9: Ruling: the Agents panel docks in the lower right stack (clip, history, validation, review, agents) — the two stacks named in the plan's place are pinned by the dock browser tests — cost if wrong: one tab further from the files.
@@ -454,34 +454,34 @@ From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`
 - Task 11: Ruling: bytes the tab sends back (exports, pictures) are written to a file in the program's folder (.incoming) and the reply names it; a peer is given the path, on the same computer — no export is held in memory whole — cost if wrong: a peer started with another --home still reads the hub's file by its full path.
 - Task 11: Ruling: the link refuses a Host other than 127.0.0.1:port or localhost:port (a site using DNS rebinding cannot pass the Origin check anyway) — cost if wrong: none.
 - Task 12: Ruling: an unknown tool name is refused by the tools (as an error result listing the tools), not by the protocol layer with -32602 — so the agent reads the list of tools in the answer — cost if wrong: a strict client expecting -32602 sees an error result instead.
-- Task 13: Ruling: a save path that does not exist and has no extension is a folder (the file goes inside it under Datum's name) — Datum's files all have an extension, and agents name output folders this way — cost if wrong: an agent wanting a file with no extension gets a folder.
+- Task 13: Ruling: a save path that does not exist and has no extension is a folder (the file goes inside it under Alidian's name) — Alidian's files all have an extension, and agents name output folders this way — cost if wrong: an agent wanting a file with no extension gets a folder.
 - Task 13: Ruling: the recipe actions are list, show, run, record, keep (stop and keep), discard (stop, keep nothing), cancel (the running recipe), save, delete — the plan's single "record/stop" pair is split so stopping and cancelling cannot be confused — cost if wrong: none.
-- Task 13: Ruling: a recipe over files saves the kinds measurements, drawing[:format], grids (every held grid of the file's results), project, report, picture, labels, metrics, cloud[:format] into out/<file stem>/ — cost if wrong: a kind not in the list is refused by Datum's save.
-- Task 15: Ruling: Claude Code is registered at user scope (claude mcp add --scope user), so Datum is there in every folder the user starts Claude in — cost if wrong: an entry the user may have wanted per project.
+- Task 13: Ruling: a recipe over files saves the kinds measurements, drawing[:format], grids (every held grid of the file's results), project, report, picture, labels, metrics, cloud[:format] into out/<file stem>/ — cost if wrong: a kind not in the list is refused by Alidian's save.
+- Task 15: Ruling: Claude Code is registered at user scope (claude mcp add --scope user), so Alidian is there in every folder the user starts Claude in — cost if wrong: an entry the user may have wanted per project.
 - Task 15: Ruling: Gemini CLI is written only when gemini is on the PATH (~/.gemini also holds Antigravity's own files); Cursor and VS Code only when their folders exist; Codex when ~/.codex exists or codex is on the PATH — cost if wrong: an agent installed somewhere unusual is skipped and said to be not found.
 - Task 15: Ruling: with --http the program keeps running after stdin ends (a tunnel's server is often started with no terminal) — cost if wrong: none.
 - Task 16: Ruling: the carrier was written before the journey test — teeth proven by running the journey with the carrier not started (failed: no tab connected), then started (passed) — cost if wrong: none.
 - Task 16: Ruling: `fresh` is handled in import.worker.ts (the kept index file is removed from site storage before reading), not in importer.rs — the worker already owns those storage files (sweep, keepNewest) — cost if wrong: none.
-- Task 16: Ruling: datum_status always answers; when the tab refuses (agents switched off a moment ago) it says {connected: true, ready: false, how} instead of an error — found by the journey (the carrier closes the socket within a second) — cost if wrong: an agent reading only `connected` may try once more and be told why.
+- Task 16: Ruling: alidian_status always answers; when the tab refuses (agents switched off a moment ago) it says {connected: true, ready: false, how} instead of an error — found by the journey (the carrier closes the socket within a second) — cost if wrong: an agent reading only `connected` may try once more and be told why.
 - Task 16: Ruling: paths are made canonical without Windows' \?\ prefix, and place() resolves through the nearest folder that exists (true case, links followed) — found running the Windows program (doctor printed \?\C:\...) — cost if wrong: none.
-- Task 16: Ruling: datum-mcp sends each opened file's modified time and the carrier keeps it on the File, so a large cloud's kept index is reused across agent opens (before, every agent open had "now" as its time and built the index again) — the page half is tested in Task 17's fresh-open test — cost if wrong: a rebuilt index each open.
-- Task 16: Ruling: the built programs stay untracked in apps/web/public/downloads until Task 18 commits the final builds (each build is ~2 MB of history) — the journey reads them from there or DATUM_MCP_EXE — cost if wrong: a fresh clone must build them before the journey runs.
+- Task 16: Ruling: alidian-mcp sends each opened file's modified time and the carrier keeps it on the File, so a large cloud's kept index is reused across agent opens (before, every agent open had "now" as its time and built the index again) — the page half is tested in Task 17's fresh-open test — cost if wrong: a rebuilt index each open.
+- Task 16: Ruling: the built programs stay untracked in apps/web/public/downloads until Task 18 commits the final builds (each build is ~2 MB of history) — the journey reads them from there or ALIDIAN_MCP_EXE — cost if wrong: a fresh clone must build them before the journey runs.
 - Task 17: Ruling: the marks test reads edge coordinates after nav.topdown + view.fit — view.top alone is not orthographic and ticks are only given straight down without perspective (as the core test ticks_only_from_above does) — cost if wrong: none.
-- Task 17: Ruling: no pairing between the tab and datum-mcp (security review: another OS account on a shared computer could take port 47130 first and drive the tab at the allowed level, and a later datum-mcp would hand it the secret as a peer) — a pairing step is a login, which the owner ruled out; on a one-person computer any program that can take the port already runs as the user; docs/mcp.md says so with what to do — cost if wrong: on shared multi-account computers, another account can drive the tab while Allow agents is on.
+- Task 17: Ruling: no pairing between the tab and alidian-mcp (security review: another OS account on a shared computer could take port 47130 first and drive the tab at the allowed level, and a later alidian-mcp would hand it the secret as a peer) — a pairing step is a login, which the owner ruled out; on a one-person computer any program that can take the port already runs as the user; docs/mcp.md says so with what to do — cost if wrong: on shared multi-account computers, another account can drive the tab while Allow agents is on.
 - Task 18: Ruling: the empty page gets a "Let an AI agent work here" button (allows agents, shows the Agents panel) and the dock shows whenever agents are allowed — found by the downloads test: with no cloud open every panel was hidden, so a new user could not reach Allow agents or the downloads at all — cost if wrong: one more button on the empty page.
 - Task 18: Ruling: downloads are a page action "download" limited to /downloads/<name> paths (as "notices" is), not a new widget kind — cost if wrong: none.
 - Task 18: Ruling: the dirs crate is removed (it brings option-ext, MPL-2.0, against "crates only as permissive dependencies"); the home and settings folders come from USERPROFILE/HOME, APPDATA, Application Support, XDG_CONFIG_HOME or ~/.config — test the_home_and_settings_folders_come_from_the_usual_places RED→GREEN — cost if wrong: a Windows account without USERPROFILE (none in practice) falls back to HOME.
 - Task 18: Ruling: both builds pass --remap-path-prefix ($HOME as ~, the project as .) and fail when a path of this computer is left in their output — found checking the downloads: they, and the engine served since before this block, held /home/<wsl user>/.cargo/... paths — earlier deployments on Vercel still hold that path — cost if wrong: none.
-- Task 18: Ruling: the page tries to reach datum-mcp again after 2 s, then 4, 8, up to 15 s while none runs (before: every 2 s, each a console error) — cost if wrong: up to 15 s before a just-started datum-mcp is reached.
-- Task 19: Ruling: the real-agent check sets the tab to Look only and asks for version and level, since datum-mcp's own version equals the tab's (0.1.0) — cost if wrong: none.
+- Task 18: Ruling: the page tries to reach alidian-mcp again after 2 s, then 4, 8, up to 15 s while none runs (before: every 2 s, each a console error) — cost if wrong: up to 15 s before a just-started alidian-mcp is reached.
+- Task 19: Ruling: the real-agent check sets the tab to Look only and asks for version and level, since alidian-mcp's own version equals the tab's (0.1.0) — cost if wrong: none.
 - Final: Ruling: Stop cannot interrupt an analysis already running in a worker (a busy worker takes no messages, and stopping it would lose the cloud); queued ones are dropped and the result of a running one can be undone — cost if wrong: an agent's running analysis still lands after Stop.
 - Final: Ruling: restore takes projects up to 64 MB (the link's message size); a larger checkpoint is kept but refused on restore with the size said — cost if wrong: projects over 64 MB cannot be restored by an agent (the user can still open the checkpoint file as a project).
 - Final: Ruling: declined "100 checkpoints with no byte budget" is a finding (on a nearly full disk, as this computer's, 100 large projects is gigabytes) — fixed in the pass: newest 100 within 1 GB, the newest always kept — the_store_keeps_checkpoints_within_a_size_budget_and_the_newest_always RED→GREEN — cost if wrong: older checkpoints of very large projects are dropped sooner.
 - Final: Ruling: declined "no macOS build; Firefox and Safari reaching ws://127.0.0.1" stands — the spec names Windows and Linux builds and Chromium browsers — cost if wrong: Mac, Firefox and Safari users cannot use agents yet.
 - Final: Ruling: declined "unsigned Windows binary (SmartScreen)" stands — code signing is outside the spec and costs a certificate — cost if wrong: a SmartScreen warning on first run.
 - Final: Ruling: declined "the Linux build needs glibc 2.34 or newer" stands — current distributions have it — cost if wrong: Ubuntu 20.04 and older cannot run it.
-- Final: Ruling: declined "ticks redraw a hidden tab at 10 fps while a datum-mcp is connected, even idle" stands — the spec asks work to go on while hidden — cost if wrong: some CPU and battery while hidden with an agent connected.
-- Final: Ruling: declined "datum_files and checkpoint list answer after Stop" stands — local reads, nothing in the tab is touched — cost if wrong: a stopped agent can still list its files.
+- Final: Ruling: declined "ticks redraw a hidden tab at 10 fps while an alidian-mcp is connected, even idle" stands — the spec asks work to go on while hidden — cost if wrong: some CPU and battery while hidden with an agent connected.
+- Final: Ruling: declined "alidian_files and checkpoint list answer after Stop" stands — local reads, nothing in the tab is touched — cost if wrong: a stopped agent can still list its files.
 - Final: Ruling: declined "cloud export builds the whole file in memory" stands — the export design predates this block — cost if wrong: exporting a very large cloud for an agent can run out of memory, as it can for the user.
 - Final: Ruling: declined "brush strokes not logged" stands (Task 4 ruling, the plan's four logged kinds) — cost if wrong: "How this was made" omits brush painting.
 - Final: Ruling: declined "analysis.run accepts the query and inside job kinds directly" stands — harmless, same checks — cost if wrong: none found.
@@ -493,7 +493,7 @@ From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`
 
 - .incoming files are not swept at start; files stay when a save fails after bytes arrived or the hub is killed.
 - rename of a page-made file can replace a file that appeared since new_file chose its name (the text path uses create_new).
-- datum_recipe save path= and the picture read have no size limit (a recipe path naming a scan reads it whole).
+- alidian_recipe save path= and the picture read have no size limit (a recipe path naming a scan reads it whole).
 - recipes have no size cap; one very large recipe can stop settings from being kept in localStorage.
 - a second tab says the busy message every 2 s for ever (tries resets on open).
 - a tab takeover is silent to agents; the next call lands on another project.
@@ -512,7 +512,7 @@ From the MCP block's ledger (`.superpowers/sdd/2026-12-17-datum-mcp/progress.md`
 - a file that changes size between listing and sending misaligns a multi-file open.
 - two tabs connecting in the same instant can both win the page slot.
 - progress can go down across a call's phases.
-- agent.ts holds the .datum rule and some user-facing sentences (against "no rule in agent.ts").
+- agent.ts holds the .alidian rule and some user-facing sentences (against "no rule in agent.ts").
 
 ## MCP deferred minors fixed (2026-12-17)
 
@@ -556,7 +556,7 @@ test that failed first (ledger `.superpowers/minors-2026-12-17/progress.md`).
 8. Order-keeping JSON for install is written in the crate, not serde_json's preserve_order (which would change the engine's JSON order through feature unification) — none.
 9. WSL debug builds keep line tables only (the build cache filled C: twice more) — cost: debuggers see less.
 10. Two timing-bound hub tests were made robust to a loaded machine — none.
-11. The folder the user gave for `DATUM_HOME` is an alias too — none.
+11. The folder the user gave for `ALIDIAN_HOME` is an alias too — none.
 
 ### Incidents
 

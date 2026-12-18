@@ -2,7 +2,7 @@
 // storage it holds projects of any size a visit makes. Each call opens the
 // database and closes it again, so nothing holds it open.
 
-const DB = "datum";
+const DB = "alidian";
 const STORE = "kept";
 
 function opened(): Promise<IDBDatabase> {

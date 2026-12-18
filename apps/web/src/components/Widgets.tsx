@@ -105,7 +105,7 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "folder") chooseFolder();
   else if (what === "notices") window.open("/third-party-notices.txt", "_blank", "noopener");
   else if (what === "download" && args && /^\/downloads\/[\w.-]+$/.test(String(args.path))) {
-    // A program the site serves, such as datum-mcp: saved under its own name.
+    // A program the site serves, such as alidian-mcp: saved under its own name.
     const link = document.createElement("a");
     link.href = String(args.path);
     link.download = String(args.path).split("/").pop() ?? "";
@@ -113,10 +113,10 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   }
   else if (what === "clear-cache" && engine) engine.say(await clearKept());
   else if (what === "export" && args) exportScene(Number(args.scene), String(args.name), String(args.format));
-  else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "datum-measurements.csv");
-  else if (what === "save-geojson" && engine) save(new Blob([engine.drawing_geojson()], { type: "application/geo+json" }), "datum-drawing.geojson");
-  else if (what === "save-dxf" && engine) save(new Blob([engine.drawing_dxf()], { type: "application/dxf" }), "datum-drawing.dxf");
-  else if (what === "save-obj" && engine) save(new Blob([engine.drawing_obj()], { type: "model/obj" }), "datum-drawing.obj");
+  else if (what === "csv" && engine) save(new Blob([engine.measures_csv()], { type: "text/csv" }), "alidian-measurements.csv");
+  else if (what === "save-geojson" && engine) save(new Blob([engine.drawing_geojson()], { type: "application/geo+json" }), "alidian-drawing.geojson");
+  else if (what === "save-dxf" && engine) save(new Blob([engine.drawing_dxf()], { type: "application/dxf" }), "alidian-drawing.dxf");
+  else if (what === "save-obj" && engine) save(new Blob([engine.drawing_obj()], { type: "model/obj" }), "alidian-drawing.obj");
   else if (what === "report" && engine) {
     // Rust writes the page; it opens in a window of its own, to print or save as PDF.
     const now = new Date();
@@ -127,31 +127,31 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
     if (window.open(url, "_blank")) setTimeout(() => URL.revokeObjectURL(url), 60_000);
     else {
       URL.revokeObjectURL(url);
-      save(blob, "datum-report.html");
+      save(blob, "alidian-report.html");
     }
   }
-  else if (what === "save-project" && engine) save(new Blob([engine.project_json()], { type: "application/json" }), "datum-project.datum");
+  else if (what === "save-project" && engine) save(new Blob([engine.project_json()], { type: "application/json" }), "alidian-project.alidian");
   else if (what === "open-project") chooseProject();
-  else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "datum-labels.json");
+  else if (what === "labels-export" && engine) save(new Blob([engine.labels_json()], { type: "application/json" }), "alidian-labels.json");
   else if (what === "labels-import") chooseLabels();
   else if (what === "merge-packages") choosePackages();
   else if (what === "ortho") chooseOrthophoto();
   else if (what === "controls") chooseControls();
   else if (what === "grid-ascii" && engine && args) {
     const text = engine.result_grid_ascii(Number(args.result), Number(args.grid));
-    if (text) save(new Blob([text], { type: "text/plain" }), `datum-grid-${Number(args.result)}-${Number(args.grid) + 1}.asc`);
+    if (text) save(new Blob([text], { type: "text/plain" }), `alidian-grid-${Number(args.result)}-${Number(args.grid) + 1}.asc`);
   } else if (what === "result-csv" && engine && args) {
     const csv = engine.result_csv(Number(args.result));
-    if (csv) save(new Blob([csv], { type: "text/csv" }), `datum-result-${Number(args.result)}.csv`);
+    if (csv) save(new Blob([csv], { type: "text/csv" }), `alidian-result-${Number(args.result)}.csv`);
   }
-  else if (what === "metrics-csv" && engine) save(new Blob([engine.metrics_csv()], { type: "text/csv" }), "datum-metrics.csv");
+  else if (what === "metrics-csv" && engine) save(new Blob([engine.metrics_csv()], { type: "text/csv" }), "alidian-metrics.csv");
   else if (what === "save-recipe" && engine && args) {
     const text = engine.recipe_file(String(args.name));
     if (text) save(new Blob([text], { type: "application/json" }), String(args.file ?? "recipe.json"));
   }
   else if (what === "save-package" && engine && args) {
     try {
-      save(new Blob([engine.package_json(String(args.task))], { type: "application/json" }), String(args.file ?? "task.datum"));
+      save(new Blob([engine.package_json(String(args.task))], { type: "application/json" }), String(args.file ?? "task.alidian"));
     } catch (reason) {
       engine.say(reason instanceof Error ? reason.message : String(reason));
     }
@@ -159,14 +159,14 @@ async function act(what: string | undefined, args: Record<string, unknown> | nul
   else if (what === "label-files" && engine && args) {
     const kind = String(args.kind);
     try {
-      save(new Blob([engine.label_files(kind) as BlobPart], { type: "application/zip" }), `datum-${kind.replace("_", "-")}-labels.zip`);
+      save(new Blob([engine.label_files(kind) as BlobPart], { type: "application/zip" }), `alidian-${kind.replace("_", "-")}-labels.zip`);
     } catch (reason) {
       engine.say(reason instanceof Error ? reason.message : String(reason));
     }
   }
   else if (what === "picture" || what === "picture2") {
     const url = picture(what === "picture2" ? 2 : 1);
-    if (url) save(await (await fetch(url)).blob(), what === "picture2" ? "datum-view-2x.png" : "datum-view.png");
+    if (url) save(await (await fetch(url)).blob(), what === "picture2" ? "alidian-view-2x.png" : "alidian-view.png");
   }
 }
 

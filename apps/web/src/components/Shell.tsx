@@ -30,7 +30,7 @@ function StatusLine() {
         </span>
       ) : null}
       {status?.work ? <span data-testid="work">{status.work}</span> : null}
-      <span data-testid="version">Datum {Engine.version()}</span>
+      <span data-testid="version">Alidian {Engine.version()}</span>
     </div>
   );
 }

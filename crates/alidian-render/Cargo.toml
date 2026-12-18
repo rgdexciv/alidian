@@ -1,0 +1,11 @@
+[package]
+name = "alidian-render"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Alidian renderer: draws a session with WebGL2"
+
+[dependencies]
+alidian-core = { path = "../alidian-core" }
+glam.workspace = true
+glow.workspace = true

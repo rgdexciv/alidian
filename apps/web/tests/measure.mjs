@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 const points = Number(process.argv[2] ?? 38_000_000);
 const address = process.argv[3] ?? "http://localhost:5190";
-const path = join(tmpdir(), `datum-measure-${points}.las`);
+const path = join(tmpdir(), `alidian-measure-${points}.las`);
 
 /** Rolling ground over 2 x 2 km at survey coordinates, LAS 1.2 point format 2. */
 function write() {
@@ -72,7 +72,7 @@ function write() {
 
 /** Memory of the processes of the browser Playwright started, in MB. */
 function memory() {
-  const query = "(Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | Where-Object { $_.CommandLine -like '*datum-profile-*' } | Measure-Object -Property WorkingSetSize -Sum).Sum";
+  const query = "(Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | Where-Object { $_.CommandLine -like '*alidian-profile-*' } | Measure-Object -Property WorkingSetSize -Sum).Sum";
   const out = execFileSync("powershell", ["-NoProfile", "-Command", query]).toString().trim();
   return Math.round(Number(out) / 1e6);
 }
@@ -81,15 +81,15 @@ console.log(`writing ${points.toLocaleString("en-US")} points ...`);
 write();
 console.log(`file: ${(statSync(path).size / 1e9).toFixed(2)} GB`);
 // A normal profile, as people use: a private one gives a site almost no storage.
-const profile = mkdtempSync(join(tmpdir(), "datum-profile-"));
+const profile = mkdtempSync(join(tmpdir(), "alidian-profile-"));
 const browser = await chromium.launchPersistentContext(profile, { channel: "msedge", headless: false, viewport: { width: 1905, height: 950 }, args: ["--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--window-size=1921,1040"] });
 try {
   const page = browser.pages()[0] ?? (await browser.newPage());
   await page.goto(address);
-  await page.waitForFunction(() => Boolean(window.__datum), null, { timeout: 60_000 });
+  await page.waitForFunction(() => Boolean(window.__alidian), null, { timeout: 60_000 });
   const before = memory();
-  const stats = async () => JSON.parse(await page.evaluate(() => window.__datum.stats()));
-  const jobState = async () => JSON.parse(await page.evaluate(() => window.__datum.snapshot("jobs")))[0]?.state;
+  const stats = async () => JSON.parse(await page.evaluate(() => window.__alidian.stats()));
+  const jobState = async () => JSON.parse(await page.evaluate(() => window.__alidian.snapshot("jobs")))[0]?.state;
   const start = Date.now();
   await page.getByTestId("file-input").setInputFiles(path);
   let first = 0;
@@ -100,7 +100,7 @@ try {
     if (!first && s.points > 0) first = Date.now() - start;
     peak = Math.max(peak, memory());
     const state = await jobState();
-    if (state === "failed") throw new Error("the import failed: " + JSON.parse(await page.evaluate(() => window.__datum.snapshot("jobs")))[0]?.message);
+    if (state === "failed") throw new Error("the import failed: " + JSON.parse(await page.evaluate(() => window.__alidian.snapshot("jobs")))[0]?.message);
     if (state === "ready" && first) break;
     if (Date.now() - start > 30 * 60_000) throw new Error("gave up after 30 minutes");
   }

@@ -2,7 +2,7 @@
 // Reads and indexes one file, away from the view's thread. All the work is in
 // Rust; this file only carries messages.
 
-import init, { Importer, Sequencer, image_size } from "@/wasm/pkg/datum_wasm.js";
+import init, { Importer, Sequencer, image_size } from "@/wasm/pkg/alidian_wasm.js";
 
 export type ToWorker =
   | { type: "open"; file: File; largeAbove: number; columns?: string[]; fresh?: boolean }
@@ -30,7 +30,7 @@ export type FromWorker =
   | { type: "error"; message: string };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-const ready = init({ module_or_path: "/wasm/datum_wasm_bg.wasm" });
+const ready = init({ module_or_path: "/wasm/alidian_wasm_bg.wasm" });
 let importer: Importer | null = null;
 let sequencer: Sequencer | null = null;
 
@@ -48,16 +48,16 @@ async function indexLarge(importer: Importer, progress: (value: number) => void,
   await sweep(root);
   const name = importer.cache_name();
   // Asked to read the file again: the kept index (maybe of a changed cloud) goes.
-  if (fresh) await root.removeEntry(`${name}.datum`).catch(() => {});
+  if (fresh) await root.removeEntry(`${name}.alidian`).catch(() => {});
   // Several workers may read one kept index; only the one that builds it writes.
   const open = async (file: string) => (await root.getFileHandle(file, { create: true }) as unknown as SyncOpen).createSyncAccessHandle({ mode: "readwrite-unsafe" });
-  const kept = importer.open_cached(await open(`${name}.datum`));
+  const kept = importer.open_cached(await open(`${name}.alidian`));
   if (kept) return kept;
   try {
     return importer.run_large(await open(`${name}.tmp`), progress);
   } catch (reason) {
     // A build that did not finish leaves nothing behind to be counted as kept.
-    await root.removeEntry(`${name}.datum`).catch(() => {});
+    await root.removeEntry(`${name}.alidian`).catch(() => {});
     throw reason;
   } finally {
     await root.removeEntry(`${name}.tmp`).catch(() => {});
@@ -74,12 +74,12 @@ async function moveLarge(importer: Importer, base: string, spec: string, progres
   const root = await navigator.storage.getDirectory();
   const open = async (file: string) => (await root.getFileHandle(file, { create: true }) as unknown as SyncOpen).createSyncAccessHandle({ mode: "readwrite-unsafe" });
   try {
-    const outcome = importer.analyse_large(spec, await open(`${base}.tmp`), await open(`${base}.datum`), progress);
+    const outcome = importer.analyse_large(spec, await open(`${base}.tmp`), await open(`${base}.alidian`), progress);
     const before = importer.moved_before();
-    if (before) await root.removeEntry(`${before}.datum`).catch(() => {});
+    if (before) await root.removeEntry(`${before}.alidian`).catch(() => {});
     return outcome;
   } catch (reason) {
-    await root.removeEntry(`${base}.datum`).catch(() => {});
+    await root.removeEntry(`${base}.alidian`).catch(() => {});
     throw reason;
   } finally {
     await root.removeEntry(`${base}.tmp`).catch(() => {});
@@ -106,8 +106,8 @@ async function colourFrom(importer: Importer, spec: string, image: File, progres
   }
 }
 
-/** Bytes a finished index ends with (crates/datum-core/src/octree/store.rs). */
-const SEALED = "DATUMLOG";
+/** Bytes a finished index ends with (crates/alidian-core/src/octree/store.rs). */
+const SEALED = "ALIDIAN1";
 
 /**
  * Scratch files and unfinished indexes left by a tab that closed mid-build
@@ -121,7 +121,8 @@ async function sweep(root: FileSystemDirectoryHandle) {
     const file = await (handle as FileSystemFileHandle).getFile().catch(() => null);
     if (!file || file.lastModified > stale) continue;
     const tail = file.size >= 24 ? new TextDecoder().decode(await file.slice(file.size - 24, file.size - 16).arrayBuffer()) : "";
-    if (name.endsWith(".tmp") || (name.endsWith(".datum") && tail !== SEALED)) await root.removeEntry(name).catch(() => {});
+    // An index kept under the program's old name (.datum) cannot be read any more: it gives its room back too.
+    if (name.endsWith(".tmp") || name.endsWith(".datum") || (name.endsWith(".alidian") && tail !== SEALED)) await root.removeEntry(name).catch(() => {});
   }
 }
 
@@ -129,7 +130,7 @@ async function sweep(root: FileSystemDirectoryHandle) {
 async function keepNewest(root: FileSystemDirectoryHandle, keep: number) {
   const kept: Array<[string, number]> = [];
   for await (const [name, handle] of (root as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-    if (!name.endsWith(".datum") || handle.kind !== "file") continue;
+    if (!name.endsWith(".alidian") || handle.kind !== "file") continue;
     const changed = await (handle as FileSystemFileHandle).getFile().then((f) => f.lastModified, () => Date.now());
     kept.push([name, changed]);
   }

@@ -6,7 +6,7 @@ import "./globals.css";
 const ui = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-ui", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Datum",
+  title: "Alidian",
   description: "Point-cloud workbench: view, measure, draw and label LiDAR scans in the browser.",
 };
 

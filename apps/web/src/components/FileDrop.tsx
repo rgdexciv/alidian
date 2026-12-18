@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore, useTopic } from "@/engine/store";
 
-const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc,.datum";
+const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc,.alidian,.datum";
 
 /** Open the file picker. The one hidden input lives in `FileDrop`. */
 export function chooseFiles() {
@@ -15,7 +15,7 @@ export function chooseLabels() {
   document.querySelector<HTMLInputElement>('[data-testid="labels-input"]')?.click();
 }
 
-/** Open the file picker for a saved project (.datum). */
+/** Open the file picker for a saved project (.alidian). */
 export function choosePackages() {
   document.querySelector<HTMLInputElement>('[data-testid="packages-input"]')?.click();
 }
@@ -142,7 +142,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".datum"
+        accept=".alidian,.datum"
         className="hidden"
         data-testid="project-input"
         onChange={(e) => {
@@ -158,7 +158,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".datum"
+        accept=".alidian,.datum"
         multiple
         className="hidden"
         data-testid="packages-input"
@@ -217,7 +217,7 @@ export function FileDrop() {
           <svg width="40" height="40" viewBox="0 0 16 16" aria-hidden="true" className="mb-5 text-[var(--ink-dim)]">
             <path d="M8 1.5 L8 5 M8 11 L8 14.5 M1.5 8 L5 8 M11 8 L14.5 8 M8 6.5 A1.5 1.5 0 1 1 8 9.5 A1.5 1.5 0 1 1 8 6.5" fill="none" stroke="currentColor" strokeWidth="0.8" strokeLinecap="round" />
           </svg>
-          <h1 className="mb-3 text-[12px] font-medium uppercase tracking-[0.22em] text-[var(--ink-dim)]">Datum</h1>
+          <h1 className="mb-3 text-[12px] font-medium uppercase tracking-[0.22em] text-[var(--ink-dim)]">Alidian</h1>
           <p className="text-[17px] font-medium text-[var(--ink)]">Drop a point cloud here</p>
           <p className="mt-1.5 text-[12px] text-[var(--ink-dim)]">LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS)</p>
           <button type="button" className="mt-5 h-8 rounded-md border border-[var(--line-strong)] px-3.5 text-[12.5px] text-[var(--ink)] transition-colors hover:bg-[var(--hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)]" onClick={chooseFiles}>

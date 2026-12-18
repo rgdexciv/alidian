@@ -5,16 +5,16 @@ import { expect, test, type Page } from "@playwright/test";
 import { lasHills } from "./files";
 import { ready, stats } from "./helpers";
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 test("a file over the size limit is indexed in parts, keeps every point, and opens at once the next time", async ({ page }) => {
   await ready(page);
   await run(page, "view.motion", { on: false });
   // Lowered from 20 million so a small file takes the large path.
   await run(page, "import.large_above", { points: 10_000 });
-  const folder = mkdtempSync(join(tmpdir(), "datum-large-"));
+  const folder = mkdtempSync(join(tmpdir(), "alidian-large-"));
   const path = join(folder, "site.las");
   writeFileSync(path, lasHills(60_000));
 
@@ -60,14 +60,14 @@ test("a large cloud changed by an analysis still opens at once, with its new cla
   await ready(page);
   await run(page, "view.motion", { on: false });
   await run(page, "import.large_above", { points: 10_000 });
-  const folder = mkdtempSync(join(tmpdir(), "datum-large-"));
+  const folder = mkdtempSync(join(tmpdir(), "alidian-large-"));
   const path = join(folder, "kept.las");
   writeFileSync(path, lasHills(30_000));
   await page.getByTestId("file-input").setInputFiles(path);
   const job = page.getByTestId("job").filter({ has: page.getByText("kept.las", { exact: true }) });
   await expect(job).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
   await run(page, "analysis.run", { job: { kind: "classify" } });
-  const snapshot = async (topic: string) => JSON.parse(await page.evaluate((t) => (window as unknown as { __datum: { snapshot(t: string): string } }).__datum.snapshot(t), topic));
+  const snapshot = async (topic: string) => JSON.parse(await page.evaluate((t) => (window as unknown as { __alidian: { snapshot(t: string): string } }).__alidian.snapshot(t), topic));
   await expect.poll(async () => (await snapshot("analysis")).results.length, { timeout: 90_000 }).toBe(1);
   expect((await snapshot("analysis")).results[0].message).toContain("kept in this browser");
   await job.getByRole("button", { name: "Close kept.las", exact: true }).click();

@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { coverage, ready, stats } from "./helpers";
 
-type Datum = {
+type Alidian = {
   bench_fill(n: number): void;
   run(id: string, args: string): string;
 };
-const datum = () => (window as unknown as { __datum: Datum }).__datum;
+const alidian = () => (window as unknown as { __alidian: Alidian }).__alidian;
 
 test("points are drawn and the camera moves them", async ({ page }) => {
   const errors: string[] = [];
@@ -13,23 +13,23 @@ test("points are drawn and the camera moves them", async ({ page }) => {
   await ready(page);
   expect(await coverage(page)).toBe(0);
 
-  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.bench_fill(200_000));
+  await page.evaluate(() => (window as unknown as { __alidian: Alidian }).__alidian.bench_fill(200_000));
   const filled = await coverage(page);
   expect(filled).toBeGreaterThan(0.05);
   expect((await stats(page)).points).toBe(200_000);
   expect((await stats(page)).draws).toBe(64);
 
   // Moving far out shrinks the cloud on screen.
-  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.run("view.zoom", JSON.stringify({ factor: 6 })));
+  await page.evaluate(() => (window as unknown as { __alidian: Alidian }).__alidian.run("view.zoom", JSON.stringify({ factor: 6 })));
   expect(await coverage(page)).toBeLessThan(filled * 0.5);
   expect(errors).toEqual([]);
-  void datum;
+  void alidian;
 });
 
 test("bigger points cover more of the screen", async ({ page }) => {
   await ready(page);
   await page.evaluate(() => {
-    const d = (window as unknown as { __datum: Datum }).__datum;
+    const d = (window as unknown as { __alidian: Alidian }).__alidian;
     d.bench_fill(20_000);
     // Measure the points alone, without the ground grid.
     d.run("view.grid", JSON.stringify({ on: false }));
@@ -37,7 +37,7 @@ test("bigger points cover more of the screen", async ({ page }) => {
     d.run("look.point_size", JSON.stringify({ px: 1 }));
   });
   const small = await coverage(page);
-  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.run("look.point_size", JSON.stringify({ px: 6 })));
+  await page.evaluate(() => (window as unknown as { __alidian: Alidian }).__alidian.run("look.point_size", JSON.stringify({ px: 6 })));
   expect(await coverage(page)).toBeGreaterThan(small * 3);
 });
 
@@ -45,7 +45,7 @@ test("the view survives losing the GPU context", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await ready(page);
-  await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.bench_fill(100_000));
+  await page.evaluate(() => (window as unknown as { __alidian: Alidian }).__alidian.bench_fill(100_000));
   const before = await coverage(page);
   expect(before).toBeGreaterThan(0.05);
 

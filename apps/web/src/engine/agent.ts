@@ -1,4 +1,4 @@
-// Carries agents' calls between datum-mcp (a program on this computer) and
+// Carries agents' calls between alidian-mcp (a program on this computer) and
 // the engine. It decides nothing: the engine says whether agents are
 // allowed, on which port, what each call may do and what it plans; this
 // file only connects, hands calls over, and does the few things only a page
@@ -7,7 +7,7 @@
 import type { Engine } from "./load";
 import type { Bridge } from "./bridge";
 
-/** The version of the wire to datum-mcp (crates/datum-mcp/src/wire.rs). */
+/** The version of the wire to alidian-mcp (crates/alidian-mcp/src/wire.rs). */
 const PROTOCOL = 1;
 const CHUNK = 1 << 20;
 
@@ -114,9 +114,9 @@ function look(engine: Engine, plan: Plan): HTMLCanvasElement | null {
 }
 
 /**
- * Connect to datum-mcp while the engine allows agents, and carry calls.
+ * Connect to alidian-mcp while the engine allows agents, and carry calls.
  * `pulse` steps the engine once (draw, load parts, start analyses); it is
- * run on datum-mcp's ticks while the tab is hidden. Returns a function that
+ * run on alidian-mcp's ticks while the tab is hidden. Returns a function that
  * lets everything go.
  */
 export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, version: string): () => void {
@@ -125,10 +125,10 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
   let retry: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const receiving = new Map<number, Receiving>();
-  // While no datum-mcp runs, or another tab holds it, try again less and
+  // While no alidian-mcp runs, or another tab holds it, try again less and
   // less often: 2 s, then up to 15 s; back to 2 s once this tab is taken.
   let tries = 0;
-  // This page load's own id: datum-mcp tells agents when another tab takes over.
+  // This page load's own id: alidian-mcp tells agents when another tab takes over.
   const tab = typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const wait = () => Math.min(15_000, 2000 * 2 ** Math.min(3, tries++));
 
@@ -229,7 +229,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
       // Steps end in the engine's words: "" says the step went as planned.
       if (reply.ok && made && typeof made === "object") {
         await sendBytes(id, fileBytes(made));
-        finish(id, { ...reply, value: { ...plan, file: undefined, name: String(made.name ?? "datum-file") } }, step, true, "");
+        finish(id, { ...reply, value: { ...plan, file: undefined, name: String(made.name ?? "alidian-file") } }, step, true, "");
         return;
       }
       const fail = String(plan?.fail ?? "");
@@ -362,7 +362,7 @@ export function startAgent(engine: Engine, bridge: Bridge, pulse: () => void, ve
         return;
       }
       if (Array.isArray(m.agents)) {
-        // Taken: datum-mcp says who is connected only to the tab it serves.
+        // Taken: alidian-mcp says who is connected only to the tab it serves.
         tries = 0;
         engine.agent_connected(m.agents.map(String));
       } else if (m.tick) pulse();

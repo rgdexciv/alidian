@@ -6,18 +6,18 @@ import { join, resolve } from "node:path";
 import { lasHills, lasPoints } from "./files";
 import { ready, run, topic } from "./helpers";
 
-// The whole road an agent takes: the real datum-mcp program, started here
+// The whole road an agent takes: the real alidian-mcp program, started here
 // with a folder and ports of its own, spoken to over MCP's HTTP transport,
 // driving this tab through the page's carrier.
 
 const PORT = 48230;
 const HTTP_PORT = 48231;
 
-/** The program to test: DATUM_MCP_EXE, else the one built into the downloads (bash scripts/win.sh mcp). */
+/** The program to test: ALIDIAN_MCP_EXE, else the one built into the downloads (bash scripts/win.sh mcp). */
 function program(): string {
-  const built = resolve(__dirname, "..", "public", "downloads", process.platform === "win32" ? "datum-mcp-windows-x64.exe" : "datum-mcp-linux-x64");
-  const exe = process.env.DATUM_MCP_EXE ?? built;
-  if (!existsSync(exe)) throw new Error(`${exe} is missing: build it with bash scripts/win.sh mcp (or set DATUM_MCP_EXE).`);
+  const built = resolve(__dirname, "..", "public", "downloads", process.platform === "win32" ? "alidian-mcp-windows-x64.exe" : "alidian-mcp-linux-x64");
+  const exe = process.env.ALIDIAN_MCP_EXE ?? built;
+  if (!existsSync(exe)) throw new Error(`${exe} is missing: build it with bash scripts/win.sh mcp (or set ALIDIAN_MCP_EXE).`);
   return exe;
 }
 
@@ -71,9 +71,9 @@ class Client {
 /** Start the program and wait for the address it serves MCP over HTTP at. */
 function launch(home: string): Promise<{ child: ChildProcess; url: string }> {
   return new Promise((done, fail) => {
-    const child = spawn(program(), ["--http", "--port", String(PORT), "--http-port", String(HTTP_PORT)], { env: { ...process.env, DATUM_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(program(), ["--http", "--port", String(PORT), "--http-port", String(HTTP_PORT)], { env: { ...process.env, ALIDIAN_HOME: home }, stdio: ["pipe", "pipe", "pipe"] });
     let said = "";
-    const timer = setTimeout(() => fail(new Error(`datum-mcp did not start: ${said}`)), 20_000);
+    const timer = setTimeout(() => fail(new Error(`alidian-mcp did not start: ${said}`)), 20_000);
     child.on("error", fail);
     child.stderr?.on("data", (chunk: Buffer) => {
       said += chunk.toString();
@@ -125,7 +125,7 @@ let child: ChildProcess | null = null;
 
 /** The program started over a folder holding `files`, the tab allowing agents at full level, connected. */
 async function begin(page: Page, files: Record<string, Buffer>): Promise<Client> {
-  home = mkdtempSync(join(tmpdir(), "datum-journey-"));
+  home = mkdtempSync(join(tmpdir(), "alidian-journey-"));
   for (const [name, bytes] of Object.entries(files)) writeFileSync(join(home, name), bytes);
   const started = await launch(home);
   child = started.child;
@@ -135,7 +135,7 @@ async function begin(page: Page, files: Record<string, Buffer>): Promise<Client>
   await run(page, "view.motion", { on: false });
   await run(page, "agents.allow", { on: true, port: PORT });
   await run(page, "agents.level", { level: "full" });
-  await expect.poll(async () => JSON.parse(await agent.ok("datum_status")).connected, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => JSON.parse(await agent.ok("alidian_status")).connected, { timeout: 20_000 }).toBe(true);
   return agent;
 }
 
@@ -166,12 +166,12 @@ function differ(page: Page, a: Buffer, b: Buffer, x: number, y: number, half: nu
 
 /** The open cloud's points by class, from every point. */
 async function classes(agent: Client): Promise<Record<string, number>> {
-  return JSON.parse(await agent.ok("datum_query", { ask: { query: "classes" } })).classes;
+  return JSON.parse(await agent.ok("alidian_query", { ask: { query: "classes" } })).classes;
 }
 
 /** Close every open cloud. */
 async function closeAll(page: Page, agent: Client) {
-  for (const scene of (await topic<{ scenes: Array<{ id: number }> }>(page, "scene")).scenes) await agent.ok("datum_run", { id: "scene.close", args: { id: scene.id } });
+  for (const scene of (await topic<{ scenes: Array<{ id: number }> }>(page, "scene")).scenes) await agent.ok("alidian_run", { id: "scene.close", args: { id: scene.id } });
   await expect.poll(async () => (await topic<{ scenes: unknown[] }>(page, "scene")).scenes.length).toBe(0);
 }
 
@@ -181,9 +181,9 @@ test.afterEach(() => {
   if (home) rmSync(home, { recursive: true, force: true });
 });
 
-test("an agent drives the tab through datum-mcp, and the user keeps control", async ({ page }) => {
+test("an agent drives the tab through alidian-mcp, and the user keeps control", async ({ page }) => {
   test.setTimeout(240_000);
-  home = mkdtempSync(join(tmpdir(), "datum-journey-"));
+  home = mkdtempSync(join(tmpdir(), "alidian-journey-"));
   writeFileSync(join(home, "yard.las"), yard());
   const started = await launch(home);
   child = started.child;
@@ -191,32 +191,32 @@ test("an agent drives the tab through datum-mcp, and the user keeps control", as
   await agent.start();
 
   // Before the tab allows agents, the agent is told how to get there.
-  const before = JSON.parse(await agent.ok("datum_status"));
+  const before = JSON.parse(await agent.ok("alidian_status"));
   expect(before.connected).toBe(false);
 
   await ready(page);
   await run(page, "agents.allow", { on: true, port: PORT });
   await run(page, "agents.level", { level: "full" });
-  await expect.poll(async () => JSON.parse(await agent.ok("datum_status")).connected, { timeout: 20_000 }).toBe(true);
-  expect(JSON.parse(await agent.ok("datum_status")).level).toBe("full");
+  await expect.poll(async () => JSON.parse(await agent.ok("alidian_status")).connected, { timeout: 20_000 }).toBe(true);
+  expect(JSON.parse(await agent.ok("alidian_status")).level).toBe("full");
 
   // Open a file from the folder, wait, and summarise it.
-  await agent.ok("datum_open", { path: "yard.las" });
-  await agent.ok("datum_wait", { seconds: 60 });
+  await agent.ok("alidian_open", { path: "yard.las" });
+  await agent.ok("alidian_wait", { seconds: 60 });
   expect((await topic<{ scenes: unknown[] }>(page, "scene")).scenes).toHaveLength(1);
-  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
-  await agent.ok("datum_wait", { seconds: 60 });
-  expect(await agent.ok("datum_read", { topic: "analysis" })).toContain("Points by class");
+  await agent.ok("alidian_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
+  await agent.ok("alidian_wait", { seconds: 60 });
+  expect(await agent.ok("alidian_read", { topic: "analysis" })).toContain("Points by class");
 
   // The cloud's own numbers.
-  const classes = JSON.parse(await agent.ok("datum_query", { ask: { query: "classes" } }));
+  const classes = JSON.parse(await agent.ok("alidian_query", { ask: { query: "classes" } }));
   expect(classes.count).toBe(2000);
   expect(Object.values(classes.classes).sort()).toEqual([1500, 500].sort());
 
   // A measurement, seen numbered on a picture of the view.
-  await agent.ok("datum_run", { id: "view.top" });
-  await agent.ok("datum_run", { id: "measure.add", args: { kind: "distance", points: [[1_005, 2_005, 100.1], [1_030, 2_025, 100.6]] } });
-  const look = await agent.tool("datum_look", { marks: true, width: 800 });
+  await agent.ok("alidian_run", { id: "view.top" });
+  await agent.ok("alidian_run", { id: "measure.add", args: { kind: "distance", points: [[1_005, 2_005, 100.1], [1_030, 2_025, 100.6]] } });
+  const look = await agent.tool("alidian_look", { marks: true, width: 800 });
   expect(look.error, look.text).toBe(false);
   expect(look.images).toHaveLength(1);
   expect(look.images[0].subarray(1, 4).toString("latin1")).toBe("PNG");
@@ -230,19 +230,19 @@ test("an agent drives the tab through datum-mcp, and the user keeps control", as
     expect(path, text).toBeTruthy();
     return path as string;
   };
-  expect(readFileSync(saved(await agent.ok("datum_save", { what: "measurements" })), "utf8")).toContain("Distance");
-  const cloud = saved(await agent.ok("datum_save", { what: "cloud", format: "las", path: "out/yard-copy.las" }));
+  expect(readFileSync(saved(await agent.ok("alidian_save", { what: "measurements" })), "utf8")).toContain("Distance");
+  const cloud = saved(await agent.ok("alidian_save", { what: "cloud", format: "las", path: "out/yard-copy.las" }));
   expect(cloud.replaceAll("\\", "/")).toContain("/out/yard-copy.las");
   expect(lasCount(readFileSync(cloud))).toBe(2000);
-  const again = saved(await agent.ok("datum_save", { what: "cloud", format: "las", path: "out/yard-copy.las" }));
+  const again = saved(await agent.ok("alidian_save", { what: "cloud", format: "las", path: "out/yard-copy.las" }));
   expect(again.replaceAll("\\", "/")).toContain("/out/yard-copy (2).las");
 
   // A deleted measurement comes back from the checkpoint kept before the delete.
-  await agent.ok("datum_run", { id: "measure.delete", args: { id: 1 } });
+  await agent.ok("alidian_run", { id: "measure.delete", args: { id: 1 } });
   expect((await topic<{ items: unknown[] }>(page, "measure")).items).toHaveLength(0);
-  const kept = JSON.parse(await agent.ok("datum_checkpoint", { action: "list" })).checkpoints as Array<{ id: string; note: string }>;
+  const kept = JSON.parse(await agent.ok("alidian_checkpoint", { action: "list" })).checkpoints as Array<{ id: string; note: string }>;
   expect(kept.length).toBeGreaterThan(1);
-  await agent.ok("datum_checkpoint", { action: "restore", id: kept[0].id });
+  await agent.ok("alidian_checkpoint", { action: "restore", id: kept[0].id });
   await expect.poll(async () => (await topic<{ items: unknown[] }>(page, "measure")).items.length).toBe(1);
 
   // The Agents panel lists what the agent did, under its name.
@@ -253,47 +253,47 @@ test("an agent drives the tab through datum-mcp, and the user keeps control", as
 
   // Stop refuses the next call; Resume lets the agent carry on.
   await run(page, "agents.stop");
-  const refused = await agent.tool("datum_run", { id: "view.top" });
+  const refused = await agent.tool("alidian_run", { id: "view.top" });
   expect(refused.error).toBe(true);
   expect(refused.text).toContain("Stopped");
   await run(page, "agents.resume");
-  await agent.ok("datum_run", { id: "view.top" });
+  await agent.ok("alidian_run", { id: "view.top" });
 
   // Agents switched off: the socket closes and calls say how to get back.
   await run(page, "agents.allow", { on: false });
-  await expect.poll(async () => JSON.parse(await agent.ok("datum_status")).connected, { timeout: 10_000 }).toBe(false);
-  const off = await agent.tool("datum_run", { id: "view.top" });
+  await expect.poll(async () => JSON.parse(await agent.ok("alidian_status")).connected, { timeout: 10_000 }).toBe(false);
+  const off = await agent.tool("alidian_run", { id: "view.top" });
   expect(off.error).toBe(true);
   expect(off.text).toContain("Allow agents");
 });
 
 test("work goes on while the tab is hidden", async ({ page }) => {
   const agent = await begin(page, { "yard.las": yard() });
-  // Hidden: the browser stops animation frames, so only datum-mcp's ticks step the engine.
+  // Hidden: the browser stops animation frames, so only alidian-mcp's ticks step the engine.
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
     window.requestAnimationFrame = () => 0;
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect.poll(async () => JSON.parse(await agent.ok("datum_status")).page?.hidden).toBe(true);
-  await agent.ok("datum_open", { path: "yard.las" });
-  await agent.ok("datum_wait", { seconds: 60 });
-  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
-  await agent.ok("datum_wait", { seconds: 60 });
-  expect(await agent.ok("datum_read", { topic: "analysis" })).toContain("Points by class");
+  await expect.poll(async () => JSON.parse(await agent.ok("alidian_status")).page?.hidden).toBe(true);
+  await agent.ok("alidian_open", { path: "yard.las" });
+  await agent.ok("alidian_wait", { seconds: 60 });
+  await agent.ok("alidian_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
+  await agent.ok("alidian_wait", { seconds: 60 });
+  expect(await agent.ok("alidian_read", { topic: "analysis" })).toContain("Points by class");
   expect(await classes(agent)).toEqual({ "2 Ground": 1500, "6 Building": 500 });
 });
 
 test("marks are painted on the picture and edge ticks from above", async ({ page }) => {
   const agent = await begin(page, { "yard.las": yard() });
-  await agent.ok("datum_open", { path: "yard.las" });
-  await agent.ok("datum_wait", { seconds: 60 });
+  await agent.ok("alidian_open", { path: "yard.las" });
+  await agent.ok("alidian_wait", { seconds: 60 });
   // Straight down, without perspective: the view edge coordinates are read from.
-  await agent.ok("datum_run", { id: "nav.topdown" });
-  await agent.ok("datum_run", { id: "view.fit" });
-  await agent.ok("datum_run", { id: "measure.add", args: { kind: "distance", points: [[1_005, 2_005, 100.1], [1_030, 2_025, 100.6]] } });
-  const plain = await agent.tool("datum_look", { width: 800 });
-  const marked = await agent.tool("datum_look", { marks: true, width: 800 });
+  await agent.ok("alidian_run", { id: "nav.topdown" });
+  await agent.ok("alidian_run", { id: "view.fit" });
+  await agent.ok("alidian_run", { id: "measure.add", args: { kind: "distance", points: [[1_005, 2_005, 100.1], [1_030, 2_025, 100.6]] } });
+  const plain = await agent.tool("alidian_look", { width: 800 });
+  const marked = await agent.tool("alidian_look", { marks: true, width: 800 });
   expect(plain.text).toBe("No marks.");
   const at = marked.text.match(/at ([\d.]+), ([\d.]+) of the picture/);
   expect(at, marked.text).toBeTruthy();
@@ -302,7 +302,7 @@ test("marks are painted on the picture and edge ticks from above", async ({ page
   // Away from the mark the two pictures are the same.
   expect(await differ(page, plain.images[0], marked.images[0], u > 0.5 ? 0.1 : 0.9, v > 0.5 ? 0.1 : 0.9, 8)).toBe(0);
 
-  const grid = await agent.tool("datum_look", { grid: true, width: 800 });
+  const grid = await agent.tool("alidian_look", { grid: true, width: 800 });
   const ticks = JSON.parse(grid.text.split("Edge coordinates: ")[1] ?? "[]") as Array<{ edge: string; at: number; text: string }>;
   const bottom = ticks.find((t) => t.edge === "bottom" && t.at > 0.1 && t.at < 0.9);
   expect(bottom, grid.text).toBeTruthy();
@@ -312,28 +312,28 @@ test("marks are painted on the picture and edge ticks from above", async ({ page
 
 test("a large cloud changed by an analysis opens from its source with fresh", async ({ page }) => {
   const agent = await begin(page, { "hills.las": lasHills(30_000) });
-  await agent.ok("datum_run", { id: "import.large_above", args: { points: 10_000 } });
+  await agent.ok("alidian_run", { id: "import.large_above", args: { points: 10_000 } });
   const job = page.getByTestId("job").filter({ has: page.getByText("hills.las", { exact: true }) });
-  await agent.ok("datum_open", { path: "hills.las" });
-  await agent.ok("datum_wait", { seconds: 90 });
+  await agent.ok("alidian_open", { path: "hills.las" });
+  await agent.ok("alidian_wait", { seconds: 90 });
   await expect(job).toContainText("indexed in parts");
   const fromFile = await classes(agent);
-  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "classify" } } });
-  await agent.ok("datum_wait", { seconds: 90 });
+  await agent.ok("alidian_run", { id: "analysis.run", args: { job: { kind: "classify" } } });
+  await agent.ok("alidian_wait", { seconds: 90 });
   const classified = await classes(agent);
   expect(classified).not.toEqual(fromFile);
 
   // Opened again, the same file is the kept index, changed by the analysis.
   await closeAll(page, agent);
-  await agent.ok("datum_open", { path: "hills.las" });
-  await agent.ok("datum_wait", { seconds: 90 });
+  await agent.ok("alidian_open", { path: "hills.las" });
+  await agent.ok("alidian_wait", { seconds: 90 });
   await expect(job).toContainText("opened at once");
   expect(await classes(agent)).toEqual(classified);
 
   // Fresh reads the file again: its own classes.
   await closeAll(page, agent);
-  await agent.ok("datum_open", { path: "hills.las", fresh: true });
-  await agent.ok("datum_wait", { seconds: 90 });
+  await agent.ok("alidian_open", { path: "hills.las", fresh: true });
+  await agent.ok("alidian_wait", { seconds: 90 });
   await expect(job).toContainText("indexed in parts");
   await expect(job).not.toContainText("opened at once");
   expect(await classes(agent)).toEqual(fromFile);
@@ -341,16 +341,16 @@ test("a large cloud changed by an analysis opens from its source with fresh", as
 
 test("a recorded recipe replays over two files and saves each file's results", async ({ page }) => {
   const agent = await begin(page, { "yard.las": yard(), "a.las": yard(), "b.las": yard() });
-  await agent.ok("datum_open", { path: "yard.las" });
-  await agent.ok("datum_wait", { seconds: 60 });
-  await agent.ok("datum_recipe", { action: "record" });
-  await agent.ok("datum_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
-  await agent.ok("datum_wait", { seconds: 60 });
-  await agent.ok("datum_recipe", { action: "keep", name: "Count classes" });
-  expect(JSON.parse(await agent.ok("datum_recipe", { action: "show", name: "Count classes" })).steps).toHaveLength(1);
+  await agent.ok("alidian_open", { path: "yard.las" });
+  await agent.ok("alidian_wait", { seconds: 60 });
+  await agent.ok("alidian_recipe", { action: "record" });
+  await agent.ok("alidian_run", { id: "analysis.run", args: { job: { kind: "summary" } } });
+  await agent.ok("alidian_wait", { seconds: 60 });
+  await agent.ok("alidian_recipe", { action: "keep", name: "Count classes" });
+  expect(JSON.parse(await agent.ok("alidian_recipe", { action: "show", name: "Count classes" })).steps).toHaveLength(1);
   await closeAll(page, agent);
 
-  const said = await agent.ok("datum_recipe", { action: "run", name: "Count classes", files: ["a.las", "b.las"], save: ["cloud:las", "report"] });
+  const said = await agent.ok("alidian_recipe", { action: "run", name: "Count classes", files: ["a.las", "b.las"], save: ["cloud:las", "report"] });
   expect(said, said).not.toContain("failed");
   for (const stem of ["a", "b"]) {
     const made = readdirSync(join(home, "out", stem));
@@ -360,12 +360,12 @@ test("a recorded recipe replays over two files and saves each file's results", a
     expect(made.some((n) => n.endsWith(".html")), made.join(", ")).toBe(true);
   }
   // Each file's summary is a result of its own.
-  const results = JSON.parse(await agent.ok("datum_read", { topic: "analysis" })).results as Array<{ cloud: string }>;
+  const results = JSON.parse(await agent.ok("alidian_read", { topic: "analysis" })).results as Array<{ cloud: string }>;
   expect(results.map((r) => r.cloud)).toEqual(expect.arrayContaining(["a.las", "b.las"]));
 });
 
 test("the programs can be downloaded, from the site and the Agents panel", async ({ page, request }) => {
-  for (const name of ["datum-mcp-windows-x64.exe", "datum-mcp-linux-x64"]) {
+  for (const name of ["alidian-mcp-windows-x64.exe", "alidian-mcp-linux-x64"]) {
     const response = await request.get(`/downloads/${name}`);
     expect(response.status(), name).toBe(200);
     expect((await response.body()).length, name).toBeGreaterThan(1_000_000);
@@ -377,7 +377,7 @@ test("the programs can be downloaded, from the site and the Agents panel", async
   await page.getByRole("button", { name: "Let an AI agent work here" }).click();
   await expect(page.getByText("Stop every agent")).toBeVisible();
   expect((await topic<{ allow: boolean }>(page, "agents")).allow).toBe(true);
-  for (const [button, name] of [["Download for Windows", "datum-mcp-windows-x64.exe"], ["Download for Linux", "datum-mcp-linux-x64"]]) {
+  for (const [button, name] of [["Download for Windows", "alidian-mcp-windows-x64.exe"], ["Download for Linux", "alidian-mcp-linux-x64"]]) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: button }).click()]);
     expect(download.suggestedFilename()).toBe(name);
   }
@@ -385,7 +385,7 @@ test("the programs can be downloaded, from the site and the Agents panel", async
   const workspace = readFileSync(resolve(__dirname, "..", "..", "..", "Cargo.toml"), "utf8").match(/\[workspace\.package\][^[]*?version\s*=\s*"([^"]+)"/)?.[1];
   expect(workspace).toBeTruthy();
   const said = spawnSync(program(), ["--version"], { encoding: "utf8" });
-  expect(said.stdout.trim()).toBe(`datum-mcp ${workspace}`);
+  expect(said.stdout.trim()).toBe(`alidian-mcp ${workspace}`);
   expect(errors).toEqual([]);
 });
 
@@ -393,7 +393,7 @@ test("Stop while a file is still being sent opens nothing", async ({ page }) => 
   test.setTimeout(240_000);
   // About 100 MB: still arriving when Stop is pressed.
   const agent = await begin(page, { "big.las": lasHills(4_000_000) });
-  const opening = agent.tool("datum_open", { path: "big.las" });
+  const opening = agent.tool("alidian_open", { path: "big.las" });
   await expect.poll(async () => (await topic<{ steps: Array<{ what: string }> }>(page, "agents")).steps.some((s) => s.what.includes("open")), { intervals: [50] }).toBe(true);
   await run(page, "agents.stop");
   const done = await opening;
@@ -403,7 +403,7 @@ test("Stop while a file is still being sent opens nothing", async ({ page }) => 
   expect((await topic<{ scenes: unknown[] }>(page, "scene")).scenes).toHaveLength(0);
   await run(page, "agents.resume");
   // The agent carries on after Resume.
-  await agent.ok("datum_status");
+  await agent.ok("alidian_status");
 });
 
 test("at Work an agent may close a cloud it opened, not the user's", async ({ page }) => {
@@ -412,15 +412,15 @@ test("at Work an agent may close a cloud it opened, not the user's", async ({ pa
   // The user's own cloud, through the file picker.
   await page.getByTestId("file-input").setInputFiles({ name: "mine.las", mimeType: "application/octet-stream", buffer: yard() });
   await expect.poll(async () => (await topic<{ scenes: unknown[] }>(page, "scene")).scenes.length).toBe(1);
-  await agent.ok("datum_open", { path: "theirs.las" });
-  await agent.ok("datum_wait", { seconds: 60 });
+  await agent.ok("alidian_open", { path: "theirs.las" });
+  await agent.ok("alidian_wait", { seconds: 60 });
   const scenes = (await topic<{ scenes: Array<{ id: number; name: string }> }>(page, "scene")).scenes;
   const theirs = scenes.find((s) => s.name === "theirs.las")!;
   const mine = scenes.find((s) => s.name === "mine.las")!;
-  const refused = await agent.tool("datum_run", { id: "scene.close", args: { id: mine.id } });
+  const refused = await agent.tool("alidian_run", { id: "scene.close", args: { id: mine.id } });
   expect(refused.error).toBe(true);
   expect(refused.text).toContain("Full control");
-  await agent.ok("datum_run", { id: "scene.close", args: { id: theirs.id } });
+  await agent.ok("alidian_run", { id: "scene.close", args: { id: theirs.id } });
   await expect.poll(async () => (await topic<{ scenes: Array<{ name: string }> }>(page, "scene")).scenes.map((s) => s.name)).toEqual(["mine.las"]);
 });
 
@@ -429,7 +429,7 @@ test("a call cut short ends its step, and a reloaded tab is said before the next
   // About 100 MB: still arriving when the agent hangs up.
   const agent = await begin(page, { "big.las": lasHills(4_000_000) });
   const hangUp = new AbortController();
-  const opening = agent.tool("datum_open", { path: "big.las" }, hangUp.signal).catch(() => null);
+  const opening = agent.tool("alidian_open", { path: "big.las" }, hangUp.signal).catch(() => null);
   type Steps = { steps: Array<{ what: string; ok: boolean | null; answer: string }> };
   await expect.poll(async () => (await topic<Steps>(page, "agents")).steps.some((s) => s.what.includes("open")), { intervals: [50] }).toBe(true);
   hangUp.abort();
@@ -441,7 +441,7 @@ test("a call cut short ends its step, and a reloaded tab is said before the next
   await page.reload();
   await ready(page);
   await run(page, "agents.allow", { on: true, port: PORT });
-  await expect.poll(async () => (await agent.tool("datum_read", { topic: "scene" })).text, { timeout: 30_000, intervals: [500] }).toContain("different Datum tab");
+  await expect.poll(async () => (await agent.tool("alidian_read", { topic: "scene" })).text, { timeout: 30_000, intervals: [500] }).toContain("different Alidian tab");
   // Said once: the agent goes on.
-  await agent.ok("datum_read", { topic: "scene" });
+  await agent.ok("alidian_read", { topic: "scene" });
 });

@@ -6,7 +6,7 @@ interface Analysis {
   results: Array<{ id: number; title: string; message: string; failed: boolean }>;
 }
 
-type Datum = { project_json(): string };
+type Alidian = { project_json(): string };
 
 /** Ground every 0.25 m over 20 m by 20 m, and a 1 m crate (its top and sides) at `crate`. */
 function site(crate: [number, number]): Buffer {
@@ -39,12 +39,12 @@ test("two scans show what was added and removed", async ({ page }) => {
   const message = (await change())?.message ?? "";
   expect(message).toContain("added in 1 cluster");
   expect(message).toContain("removed in 1 cluster");
-  const labels = JSON.parse(await page.evaluate(() => (window as unknown as { __datum: Datum }).__datum.project_json())).objects.map((o: { label?: string }) => o.label);
+  const labels = JSON.parse(await page.evaluate(() => (window as unknown as { __alidian: Alidian }).__alidian.project_json())).objects.map((o: { label?: string }) => o.label);
   expect(labels).toContain("added");
   expect(labels).toContain("removed");
   // The report opens in a window of its own, with both scans and the change in it.
   const [report] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Make the report" }).click()]);
-  await expect(report).toHaveTitle("Datum report");
+  await expect(report).toHaveTitle("Alidian report");
   await expect(report.locator("body")).toContainText("week1.las");
   await expect(report.locator("body")).toContainText("Change detection");
   // The page's own day, not the UTC one.
@@ -58,6 +58,6 @@ test("two scans show what was added and removed", async ({ page }) => {
     window.open = () => null;
   });
   const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Make the report" }).click()]);
-  expect(file.suggestedFilename()).toBe("datum-report.html");
+  expect(file.suggestedFilename()).toBe("alidian-report.html");
   expect(errors).toEqual([]);
 });

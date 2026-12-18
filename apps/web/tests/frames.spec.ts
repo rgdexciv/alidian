@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { ready, stats, topic } from "./helpers";
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 interface Frames {
   open: boolean;
@@ -21,7 +21,7 @@ const PER_FRAME = 1_600;
 
 /** A KITTI raw drive on disk: ground ahead of the sensor, the vehicle two metres further east each frame. */
 function drive(): string {
-  const top = mkdtempSync(join(tmpdir(), "datum-kitti-"));
+  const top = mkdtempSync(join(tmpdir(), "alidian-kitti-"));
   const day = join(top, "2011_09_26");
   const base = join(day, "2011_09_26_drive_0001_sync");
   for (const dir of ["velodyne_points/data", "oxts/data"]) mkdirSync(join(base, dir), { recursive: true });

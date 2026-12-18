@@ -47,9 +47,9 @@ interface Store {
   openFolder: (files: File[], paths: string[]) => void;
 }
 
-const SETTINGS_KEY = "datum-settings";
+const SETTINGS_KEY = "alidian-settings";
 /** The project (drawing, labels, painted points, measurements), kept as it changes so a reload loses nothing. */
-const PROJECT_KEY = "datum-project";
+const PROJECT_KEY = "alidian-project";
 let keepTimer: ReturnType<typeof setTimeout> | null = null;
 let keepFailed = false;
 /** Nothing is kept until what was kept before has been taken up. */

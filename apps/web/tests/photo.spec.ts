@@ -31,7 +31,7 @@ function png(width: number, height: number, rgb: [number, number, number]): Buff
 
 /** A KITTI raw drive with camera 2's calibration and photos: ground ahead of the sensor. */
 function drive(): string {
-  const top = mkdtempSync(join(tmpdir(), "datum-photos-"));
+  const top = mkdtempSync(join(tmpdir(), "alidian-photos-"));
   const day = join(top, "2011_09_26");
   const base = join(day, "2011_09_26_drive_0001_sync");
   for (const dir of ["velodyne_points/data", "oxts/data", "image_02/data"]) mkdirSync(join(base, dir), { recursive: true });
@@ -129,7 +129,7 @@ test("a labelled scene exports KITTI labels", async ({ page }) => {
   await page.getByTestId("tab-files").click();
   const files = page.getByTestId("files-panel");
   const [download] = await Promise.all([page.waitForEvent("download"), files.getByRole("button", { name: "KITTI labels", exact: true }).click()]);
-  expect(download.suggestedFilename()).toBe("datum-kitti-labels.zip");
+  expect(download.suggestedFilename()).toBe("alidian-kitti-labels.zip");
   const entries = unzip(readFileSync((await download.path())!));
   expect([...entries.keys()]).toEqual(["label_2/0000000000.txt", "label_2/0000000001.txt", "label_2/0000000002.txt"]);
   const line = entries.get("label_2/0000000000.txt")!.toString("utf8").trim().split(" ");

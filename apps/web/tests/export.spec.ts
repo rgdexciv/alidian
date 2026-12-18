@@ -3,9 +3,9 @@ import { expect, test, type Download, type Page } from "@playwright/test";
 import { lasHills } from "./files";
 import { ready, stats, topic } from "./helpers";
 
-type Datum = { run(id: string, args: string): string };
+type Alidian = { run(id: string, args: string): string };
 const run = (page: Page, id: string, args: unknown = null) =>
-  page.evaluate(([i, a]) => (window as unknown as { __datum: Datum }).__datum.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
+  page.evaluate(([i, a]) => (window as unknown as { __alidian: Alidian }).__alidian.run(i as string, a as string), [id, args === null ? "" : JSON.stringify(args)]);
 
 const POINTS = 20_000;
 
@@ -50,7 +50,7 @@ test("every point comes out as LAS, and reads back in", async ({ page }) => {
   expect(Number(file.readBigUInt64LE(247))).toBe(POINTS);
   await expect(page.getByTestId("job").filter({ hasText: "hills.las as LAS" })).toHaveAttribute("data-state", "ready");
 
-  // The exported file is a point cloud Datum itself can open.
+  // The exported file is a point cloud Alidian itself can open.
   await page.getByTestId("file-input").setInputFiles({ name: "again.las", mimeType: "application/octet-stream", buffer: file });
   await expect.poll(async () => (await stats(page)).total, { timeout: 60_000 }).toBe(POINTS * 2);
   expect(errors).toEqual([]);
