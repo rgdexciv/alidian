@@ -237,6 +237,9 @@ impl Session {
 
     /// A file has started to be read. Returns the job's id.
     pub fn job_begin(&mut self, name: &str) -> u32 {
+        if !self.by_agent() {
+            self.agents.user_changed = true;
+        }
         self.next_job += 1;
         self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new(), note: String::new(), scene: None, bytes: 0, layout: None, columns: Vec::new() });
         self.touch("jobs");

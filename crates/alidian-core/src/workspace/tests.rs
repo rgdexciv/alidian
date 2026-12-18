@@ -514,12 +514,22 @@ fn a_tab_the_user_changed_is_no_longer_the_agents_to_close() {
     call(&mut w, "Claude", "state", json!({}));
     call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
     assert_eq!(w.front(), 2, "the user was watching: the new tab came in front");
-    // The user draws in it, then saves it.
-    draw_line(&mut w, 1.0);
+    // The user draws in it by a way that is not a workspace command (the pointer, say), then saves it.
+    w.session.run("draw.add", &json!({ "shape": { "kind": "polyline", "points": [[0, 0, 0], [5, 0, 0]] } })).unwrap();
     w.project_saved("mine.alidian");
     let no = call(&mut w, "Claude", "run", json!({ "id": "project.close" }));
     assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
     assert_eq!(w.tab_ids(), [1, 2]);
+    // Opening a file there counts too.
+    call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    w.session.job_begin("site.las");
+    let no = call(&mut w, "Claude", "run", json!({ "id": "project.close" }));
+    assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
+    // What the agent itself does in its tab leaves it its own.
+    call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    call(&mut w, "Claude", "run", json!({ "id": "view.top" }));
+    let mine = call(&mut w, "Claude", "run", json!({ "id": "project.close" }));
+    assert_eq!(mine["ok"], true, "{mine}");
 }
 
 #[test]

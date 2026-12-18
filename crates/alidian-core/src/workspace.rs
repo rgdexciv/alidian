@@ -66,8 +66,6 @@ struct Tab {
     wanted: Vec<String>,
     /// The agent that opened it, and the agent last at work in it and when.
     by: Option<String>,
-    /// The user changed its project: an agent that opened it no longer owns it.
-    user_edited: bool,
     agent: Option<String>,
     agent_at: f64,
     /// Since when it has been behind, and whether it gave back its points.
@@ -532,30 +530,16 @@ impl Workspace {
             self.share();
             return done;
         }
-        let before = self.session.project_rev();
         let done = self.session.run(id, args);
-        self.user_touched(before);
         self.settle();
         done
     }
 
     /// A key went down in the project in front.
     pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
-        let before = self.session.project_rev();
         let used = self.session.key(key, code, mods, typing);
-        self.user_touched(before);
         self.settle();
         used
-    }
-
-    /// The user changed the project in front: an agent that opened its tab no longer owns it.
-    fn user_touched(&mut self, before: u64) {
-        if self.session.project_rev() != before {
-            let at = self.at;
-            if let Some(t) = self.tab_mut(at) {
-                t.user_edited = true;
-            }
-        }
     }
 
     /// Carry out the tab commands a key or the command list ran, and share what changed of the user's own.
@@ -680,8 +664,10 @@ impl Workspace {
             }
             "project.close" => {
                 let which = self.named(args, home)?;
-                // Its own: a tab it opened that the user has not changed since.
-                let own = self.tab(which).is_some_and(|t| t.by.as_deref() == Some(agent) && !t.user_edited);
+                // Its own: a tab it opened in which the user has changed nothing and opened nothing,
+                // by any way in (commands, keys, the pointer, files).
+                let user_changed = self.session_of(which).is_none_or(|s| s.agents.user_changed);
+                let own = self.tab(which).is_some_and(|t| t.by.as_deref() == Some(agent)) && !user_changed;
                 needs(if own { Effect::Edit } else { Effect::Destroy }, "closes a project", "Full control")?;
                 self.read_now(which);
                 if self.tab(which).is_some_and(Tab::dirty) {
@@ -1123,7 +1109,7 @@ impl Workspace {
 
 impl Tab {
     fn new(id: u32, number: u32, blank: u64, rev: u64) -> Tab {
-        Tab { id, name: String::new(), number, file: None, file_hash: 0, saved: blank, now: blank, read_rev: rev, seen_rev: rev, seen_at: 0.0, kept_rev: rev, wanted: Vec::new(), by: None, user_edited: false, agent: None, agent_at: f64::NEG_INFINITY, behind_since: 0.0, asleep: false }
+        Tab { id, name: String::new(), number, file: None, file_hash: 0, saved: blank, now: blank, read_rev: rev, seen_rev: rev, seen_at: 0.0, kept_rev: rev, wanted: Vec::new(), by: None, agent: None, agent_at: f64::NEG_INFINITY, behind_since: 0.0, asleep: false }
     }
 
     /// Whether the project has changes not saved to a file.

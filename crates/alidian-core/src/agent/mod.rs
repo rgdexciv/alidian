@@ -180,6 +180,9 @@ pub struct Agents {
     /// only when the page says which opening it came from, never by its name.
     pub(crate) opening: VecDeque<u64>,
     pub(crate) opened: std::collections::BTreeSet<u32>,
+    /// The user (not an agent) has changed this project or opened a file in it:
+    /// a tab an agent opened is no longer only the agent's.
+    pub(crate) user_changed: bool,
 }
 
 /// How deeply a value nests, counted without recursion.

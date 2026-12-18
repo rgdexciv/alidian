@@ -79,6 +79,9 @@ impl Session {
     pub(crate) fn note_step(&mut self, command: &str, args: &Value, answer: &str) {
         self.record_step(command, args);
         let (who, agent) = self.process_who();
+        if !agent {
+            self.agents.user_changed = true;
+        }
         let args = if args.is_null() { String::new() } else { cut(&args.to_string(), ARGS_KEPT) };
         let entry = ProcessEntry { at: self.wall_ms(), who, agent, command: cut(command, 80), args, answer: cut(answer, ANSWER_KEPT) };
         let log = &mut self.agents.process;
