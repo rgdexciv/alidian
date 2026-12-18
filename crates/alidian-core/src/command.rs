@@ -744,6 +744,12 @@ impl Session {
             // The tabs are the workspace's: it carries these out once this call is over.
             id if id.starts_with("project.") && find(id).is_some() => {
                 crate::command_docs::check(id, args)?;
+                // Only the user's own command or key changes tabs from here: an
+                // agent changes tabs by the tabs' own commands, and a recipe's
+                // step never does (it would be carried out later, as the user).
+                if self.by_agent() || self.agents.acting.is_some() || self.agents.recipe_run.is_some() {
+                    return Err("Tabs are changed by their own commands, not from within other work.".into());
+                }
                 self.tab_requests.push((id.to_string(), args.clone()));
             }
             _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.show_command(id, args)).or_else(|| self.recipe_command(id, args)) {

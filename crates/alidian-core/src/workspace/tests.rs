@@ -354,6 +354,16 @@ fn an_agent_moves_between_tabs_only_by_the_tabs_own_commands() {
     assert_eq!(closed["ok"], true, "{closed}");
     assert_eq!(w.tab_ids(), [1, 2]);
     assert_eq!(call(&mut w, "Claude", "state", json!({}))["value"]["project"]["id"], 1, "it is where the user is now");
+    // Unsaved work is never thrown away below Full control, even in a tab of its own.
+    call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    call(&mut w, "Claude", "run", json!({ "id": "draw.add", "args": { "shape": { "kind": "polyline", "points": [[0, 0, 0], [5, 0, 0]] } } }));
+    let kept = call(&mut w, "Claude", "run", json!({ "id": "project.close", "args": { "force": true } }));
+    assert!(kept["error"].as_str().unwrap().contains("Full control"), "{kept}");
+    assert_eq!(w.tab_ids().len(), 3);
+    w.run("agents.level", &json!({ "level": "full" })).unwrap();
+    let gone = call(&mut w, "Claude", "run", json!({ "id": "project.close", "args": { "force": true } }));
+    assert_eq!(gone["ok"], true, "{gone}");
+    w.run("agents.level", &json!({ "level": "work" })).unwrap();
     // Its steps are listed.
     let steps = w.session.agents.steps.iter().filter(|r| r.what.starts_with("run project.")).count();
     assert!(steps >= 1);
@@ -495,4 +505,36 @@ fn a_file_open_already_is_not_read_again() {
     // In another project it opens.
     w.run("project.new", &Value::Null).unwrap();
     assert!(w.session.job_begin_file("bridge.las", 1234).is_some());
+}
+
+#[test]
+fn a_tab_the_user_changed_is_no_longer_the_agents_to_close() {
+    let mut w = ws();
+    allow(&mut w, "work");
+    call(&mut w, "Claude", "state", json!({}));
+    call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    assert_eq!(w.front(), 2, "the user was watching: the new tab came in front");
+    // The user draws in it, then saves it.
+    draw_line(&mut w, 1.0);
+    w.project_saved("mine.alidian");
+    let no = call(&mut w, "Claude", "run", json!({ "id": "project.close" }));
+    assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
+    assert_eq!(w.tab_ids(), [1, 2]);
+}
+
+#[test]
+fn work_inside_other_work_never_changes_tabs() {
+    let mut w = ws();
+    allow(&mut w, "full");
+    w.run("project.new", &Value::Null).unwrap();
+    // An agent's analysis result, or its recipe's step, running a tab command: refused, nothing queued.
+    w.session.agents.acting = Some(("Claude".into(), true));
+    assert!(w.session.run("project.close", &Value::Null).is_err());
+    w.session.agents.acting = Some(("Rey".into(), false));
+    assert!(w.session.run("project.switch", &json!({ "id": 1 })).is_err());
+    w.session.agents.acting = None;
+    assert!(w.session.tab_requests.is_empty());
+    // The user's own runs.
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    assert_eq!(w.front(), 1);
 }

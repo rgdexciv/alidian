@@ -66,6 +66,8 @@ struct Tab {
     wanted: Vec<String>,
     /// The agent that opened it, and the agent last at work in it and when.
     by: Option<String>,
+    /// The user changed its project: an agent that opened it no longer owns it.
+    user_edited: bool,
     agent: Option<String>,
     agent_at: f64,
     /// Since when it has been behind, and whether it gave back its points.
@@ -530,16 +532,30 @@ impl Workspace {
             self.share();
             return done;
         }
+        let before = self.session.project_rev();
         let done = self.session.run(id, args);
+        self.user_touched(before);
         self.settle();
         done
     }
 
     /// A key went down in the project in front.
     pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
+        let before = self.session.project_rev();
         let used = self.session.key(key, code, mods, typing);
+        self.user_touched(before);
         self.settle();
         used
+    }
+
+    /// The user changed the project in front: an agent that opened its tab no longer owns it.
+    fn user_touched(&mut self, before: u64) {
+        if self.session.project_rev() != before {
+            let at = self.at;
+            if let Some(t) = self.tab_mut(at) {
+                t.user_edited = true;
+            }
+        }
     }
 
     /// Carry out the tab commands a key or the command list ran, and share what changed of the user's own.
@@ -664,11 +680,16 @@ impl Workspace {
             }
             "project.close" => {
                 let which = self.named(args, home)?;
-                let own = self.tab(which).is_some_and(|t| t.by.as_deref() == Some(agent));
+                // Its own: a tab it opened that the user has not changed since.
+                let own = self.tab(which).is_some_and(|t| t.by.as_deref() == Some(agent) && !t.user_edited);
                 needs(if own { Effect::Edit } else { Effect::Destroy }, "closes a project", "Full control")?;
                 self.read_now(which);
-                if self.tab(which).is_some_and(Tab::dirty) && args.get("force").and_then(Value::as_bool) != Some(true) {
-                    return Err(format!("{} has changes not saved to a file: save the project first (alidian_save), or close with \"force\": true.", self.name_of(which)));
+                if self.tab(which).is_some_and(Tab::dirty) {
+                    if args.get("force").and_then(Value::as_bool) != Some(true) {
+                        return Err(format!("{} has changes not saved to a file: save the project first (alidian_save), or close with \"force\": true.", self.name_of(which)));
+                    }
+                    // Throwing away unsaved work is Full control's, whoever made it.
+                    needs(Effect::Destroy, "throws away changes not saved to a file", "Full control")?;
                 }
                 let name = self.name_of(which);
                 self.remove(which);
@@ -884,6 +905,85 @@ impl Workspace {
         }
     }
 
+    /// An agent opens a project file: into its own tab when that holds
+    /// nothing, else into a new tab it then works in (brought in front only
+    /// when the user was looking at the agent's tab). False, said, when it
+    /// cannot be read.
+    pub fn project_open_agent(&mut self, text: &str, file: &str, agent: &str) -> bool {
+        let name = crate::agent::clean_name(agent);
+        let home = self.home_of(&name);
+        let watched = home == self.front;
+        let into = if self.blank(home) {
+            home
+        } else {
+            match self.add() {
+                Ok(id) => id,
+                Err(why) => {
+                    self.session.say(&why);
+                    return false;
+                }
+            }
+        };
+        let loaded = match self.session_of_mut(into) {
+            Some(s) => s.project_load(text, false).map(|()| (s.state_rev(), hash(&s.project_json()))),
+            None => return false,
+        };
+        match loaded {
+            Ok((rev, now)) => {
+                if let Some(t) = self.tab_mut(into) {
+                    t.name = stem(file);
+                    t.file = (!file.is_empty()).then(|| file.to_string());
+                    t.file_hash = hash(text);
+                    t.saved = now;
+                    t.now = now;
+                    t.read_rev = rev;
+                    t.seen_rev = rev;
+                    t.kept_rev = 0;
+                    if into != home {
+                        t.by = Some(name.clone());
+                    }
+                }
+                self.homes.insert(name, into);
+                if watched {
+                    let _ = self.bring(into);
+                }
+                true
+            }
+            Err(why) => {
+                if into != home {
+                    self.remove(into);
+                    self.closed.retain(|c| *c != into);
+                }
+                self.session.say(&why);
+                false
+            }
+        }
+    }
+
+    /// The project kept in the browser before tabs existed: taken up in the
+    /// first tab, and kept as a tab from now on.
+    pub fn legacy_restore(&mut self, text: &str) -> Result<(), String> {
+        let front = self.front;
+        self.session.project_load(text, false)?;
+        self.read_now(front);
+        if let Some(t) = self.tab_mut(front) {
+            t.saved = t.now;
+            t.kept_rev = 0;
+        }
+        Ok(())
+    }
+
+    /// A project was saved to a file (`id`, or the one in front): it has no unsaved changes now.
+    pub fn project_saved_in(&mut self, id: u32, file: &str) {
+        self.read_now(id);
+        if let Some(t) = self.tab_mut(id) {
+            t.saved = t.now;
+            if !file.is_empty() {
+                t.file = Some(file.to_string());
+            }
+        }
+    }
+
     /// The project in front was saved to a file: it has no unsaved changes now.
     pub fn project_saved(&mut self, file: &str) {
         let front = self.front;
@@ -1023,7 +1123,7 @@ impl Workspace {
 
 impl Tab {
     fn new(id: u32, number: u32, blank: u64, rev: u64) -> Tab {
-        Tab { id, name: String::new(), number, file: None, file_hash: 0, saved: blank, now: blank, read_rev: rev, seen_rev: rev, seen_at: 0.0, kept_rev: rev, wanted: Vec::new(), by: None, agent: None, agent_at: f64::NEG_INFINITY, behind_since: 0.0, asleep: false }
+        Tab { id, name: String::new(), number, file: None, file_hash: 0, saved: blank, now: blank, read_rev: rev, seen_rev: rev, seen_at: 0.0, kept_rev: rev, wanted: Vec::new(), by: None, user_edited: false, agent: None, agent_at: f64::NEG_INFINITY, behind_since: 0.0, asleep: false }
     }
 
     /// Whether the project has changes not saved to a file.
