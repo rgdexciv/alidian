@@ -937,7 +937,52 @@ impl Session {
         if l.taxonomy.classes.is_empty() {
             out.push(text("The list is empty: add a label, or open a list.", "dim"));
         }
+        // The label lists of the other projects open, to take up here.
+        if !self.other_tabs.is_empty() {
+            out.push(heading("From another project"));
+            for (id, name) in &self.other_tabs {
+                out.push(row(
+                    name,
+                    vec![
+                        button("Add missing", &format!("Add the labels of {name} that this list does not have"), run("labels.copy_from", json!({ "id": id, "mode": "add" }))),
+                        button("Use its list", &format!("Use the label list of {name} here instead"), run("labels.copy_from", json!({ "id": id, "mode": "replace" }))),
+                    ],
+                ));
+            }
+        }
         out
+    }
+
+    /// Take up another project's labels: `replace` uses its list instead
+    /// (refused when a label that objects here use would go, as opening a
+    /// list is); else only the labels this list lacks are added, by id and
+    /// by name. Says what was done; how many were added.
+    pub(crate) fn labels_take(&mut self, classes: Vec<super::LabelClass>, replace: bool, from: &str) -> Result<usize, String> {
+        if replace {
+            let text = serde_json::to_string(&json!({ "classes": classes })).map_err(|e| e.to_string())?;
+            self.labels_load(&text)?;
+            self.say(&format!("Using the label list of {from}."));
+            return Ok(classes.len());
+        }
+        let have = &self.labels.taxonomy.classes;
+        let new: Vec<super::LabelClass> = classes.into_iter().filter(|c| !have.iter().any(|h| h.id == c.id || h.name.eq_ignore_ascii_case(&c.name))).collect();
+        if new.is_empty() {
+            self.say(&format!("This list has every label of {from} already."));
+            return Ok(0);
+        }
+        if have.len() + new.len() > super::MOST_CLASSES {
+            return Err(format!("A list holds {} labels at most: {} more would pass it.", super::MOST_CLASSES, new.len()));
+        }
+        let mut list = self.labels.taxonomy.classes.clone();
+        list.extend(new.iter().cloned());
+        let text = serde_json::to_string(&json!({ "classes": list })).map_err(|e| e.to_string())?;
+        // Checked as a whole list is (names, colours, forms), then put in place.
+        let checked = super::Taxonomy::from_json(&text)?;
+        self.labels.taxonomy = checked;
+        self.touch_all(&["labels", "draw"]);
+        let n = new.len();
+        self.say(&format!("Added {n} label{} from {from}.", if n == 1 { "" } else { "s" }));
+        Ok(n)
     }
 }
 

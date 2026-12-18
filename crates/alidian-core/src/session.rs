@@ -195,6 +195,8 @@ pub struct Session {
     pub(crate) tab_requests: Vec<(String, serde_json::Value)>,
     /// A recording's frame is being opened as a cloud: the view is the player's.
     pub(crate) opening_frame: bool,
+    /// The other projects open, by tab id and name (the workspace keeps it), for taking up their labels.
+    pub(crate) other_tabs: Vec<(u32, String)>,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
     /// The last scene stamp given.
@@ -285,6 +287,7 @@ impl Session {
             show: crate::show::Show::default(),
             tab_requests: Vec::new(),
             opening_frame: false,
+            other_tabs: Vec::new(),
             uploads: Vec::new(),
             evictions: Vec::new(),
             stamped: 0,

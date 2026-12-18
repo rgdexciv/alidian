@@ -142,3 +142,18 @@ test("an agent works in its own tab while the user works in another", async ({ p
   await strip.first().click();
   expect(await objects(page)).toBe(1);
 });
+
+test("the labels of another project are taken up from the Labels panel", async ({ page }) => {
+  await ready(page);
+  await run(page, "label.class_add", { geometry: "box" });
+  const labels = async () => (await topic<{ classes: Array<{ id: string }> }>(page, "labels")).classes.length;
+  const mine = await labels();
+  await page.getByTestId("tab-new").click();
+  expect(await labels()).toBe(mine - 1);
+  await run(page, "agents.allow", { on: true });
+  await run(page, "layout.show_labels");
+  const panel = page.getByTestId("labels-panel");
+  await panel.getByRole("button", { name: /Add the labels of Project 1/ }).click();
+  await expect.poll(labels).toBe(mine);
+  await expect(page.getByTestId("message")).toContainText("Added 1 label");
+});

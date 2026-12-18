@@ -635,3 +635,43 @@ fn two_agents_giving_the_same_name_are_still_two() {
     assert!(w.names.keys().all(|k| k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ':')));
 }
 
+#[test]
+fn a_label_list_is_taken_up_from_another_project() {
+    let mut w = ws();
+    // Tab 1: the default list, plus one of its own.
+    w.run("label.class_add", &json!({ "geometry": "box" })).unwrap();
+    let mine = w.session.labels.taxonomy.classes.last().unwrap().clone();
+    let kept = w.session.labels.taxonomy.classes.len();
+    w.run("project.new", &Value::Null).unwrap();
+    // Tab 2 starts with the default list: it lacks tab 1's own label.
+    assert!(w.session.labels.taxonomy.find(&mine.id).is_none());
+    wait(&mut w, 100.0);
+    let panel = serde_json::to_value(w.session.panels()).unwrap();
+    let labels = panel.as_array().unwrap().iter().find(|p| p["id"] == "labels").unwrap().to_string();
+    assert!(labels.contains("From another project") && labels.contains("Add missing"), "{labels}");
+    let said = w.run("labels.copy_from", &json!({ "id": 1, "mode": "add" })).unwrap();
+    assert!(said["said"].as_str().unwrap().contains("Added 1 label"), "{said}");
+    assert!(w.session.labels.taxonomy.find(&mine.id).is_some());
+    assert_eq!(w.session.labels.taxonomy.classes.len(), kept);
+    // Again: nothing to add.
+    let said = w.run("labels.copy_from", &json!({ "id": 1 })).unwrap();
+    assert!(said["said"].as_str().unwrap().contains("every label"), "{said}");
+    // Replace refuses to drop a label objects here use.
+    w.run("draw.add", &json!({ "shape": { "kind": "cuboid", "center": [0, 0, 1], "size": [4, 2, 1.5] }, "label": "car" })).unwrap();
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    w.run("label.class_delete", &json!({ "id": "car" })).unwrap();
+    w.run("project.switch", &json!({ "id": 2 })).unwrap();
+    assert!(w.session_of(1).unwrap().labels.taxonomy.find("car").is_none());
+    assert!(w.run("labels.copy_from", &json!({ "id": 1, "mode": "replace" })).is_err(), "Car is in use here");
+    assert!(w.session.labels.taxonomy.find("car").is_some());
+    // Its own list, and a mode that is not one, are refused.
+    assert!(w.run("labels.copy_from", &json!({ "id": 2 })).is_err());
+    assert!(w.run("labels.copy_from", &json!({ "id": 1, "mode": "merge" })).is_err());
+    // An agent adds at Work; replacing is Full control's.
+    allow(&mut w, "work");
+    let added = call(&mut w, "Claude", "run", json!({ "id": "labels.copy_from", "args": { "id": 1 } }));
+    assert_eq!(added["ok"], true, "{added}");
+    let no = call(&mut w, "Claude", "run", json!({ "id": "labels.copy_from", "args": { "id": 1, "mode": "replace" } }));
+    assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
+}
+

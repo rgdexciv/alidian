@@ -516,6 +516,11 @@ impl Workspace {
                 }
                 Ok(Value::Null)
             }
+            "labels.copy_from" => {
+                let front = self.front;
+                let said = self.labels_from(front, args)?;
+                Ok(json!({ "said": said }))
+            }
             "project.move" => {
                 let which = self.named(args, self.front)?;
                 let to = args.get("to").and_then(Value::as_u64).ok_or("This needs \"to\": the place along the strip, from 0.")? as usize;
@@ -534,12 +539,49 @@ impl Workspace {
 
     // --- running things ---------------------------------------------------------------
 
+    /// Commands the workspace carries out itself: the tabs', and taking up another project's labels.
+    fn is_tabs_own(id: &str) -> bool {
+        (id.starts_with("project.") || id == "labels.copy_from") && crate::command::find(id).is_some()
+    }
+
+    /// Take up the labels of tab `from` in tab `into`. Says what was done.
+    fn labels_from(&mut self, into: u32, args: &Value) -> Result<String, String> {
+        let from = args.get("id").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| self.tab(*n).is_some()).ok_or("There is no such project open: the tabs topic lists them.")?;
+        if from == into {
+            return Err("That is this project's own list.".into());
+        }
+        let replace = match args.get("mode").and_then(Value::as_str).unwrap_or("add") {
+            "add" => false,
+            "replace" => true,
+            _ => return Err("A mode is add or replace.".into()),
+        };
+        let classes = self.session_of(from).map(|s| s.labels.taxonomy.classes.clone()).unwrap_or_default();
+        let name = self.name_of(from);
+        if !self.enter(into) {
+            return Err("That project is no longer open.".into());
+        }
+        let done = self.session.labels_take(classes, replace, &name);
+        let said = self.session.message.clone();
+        self.leave();
+        done.map(|_| said)
+    }
+
+    /// Keep the project in front told which other projects are open (for the Labels panel).
+    fn refresh_others(&mut self) {
+        let list: Vec<(u32, String)> = self.tabs.iter().filter(|t| t.id != self.front).map(|t| (t.id, self.name_of(t.id))).collect();
+        if self.at == self.front && self.session.other_tabs != list {
+            self.session.other_tabs = list;
+            self.session.touch("labels");
+        }
+    }
+
     /// Run a command: the tabs' own here, the rest in the project in front.
     pub fn run(&mut self, id: &str, args: &Value) -> Result<Value, String> {
-        if id.starts_with("project.") && crate::command::find(id).is_some() {
+        if Self::is_tabs_own(id) {
             command_docs::check(id, args)?;
             let done = self.tab_command(id, args);
             self.share();
+            self.refresh_others();
             return done;
         }
         let done = self.user(|s| s.run(id, args));
@@ -575,6 +617,7 @@ impl Workspace {
             }
         }
         self.share();
+        self.refresh_others();
     }
 
     // --- agents -------------------------------------------------------------------------
@@ -615,7 +658,7 @@ impl Workspace {
         let (key, name) = self.agent_key(agent, who);
         let home = self.home_of(&key);
         let parsed: Option<Value> = serde_json::from_str(args).ok();
-        let command = parsed.as_ref().filter(|_| tool == "run").and_then(|a| a.get("id")).and_then(Value::as_str).filter(|id| id.starts_with("project.") && crate::command::find(id).is_some()).map(str::to_string);
+        let command = parsed.as_ref().filter(|_| tool == "run").and_then(|a| a.get("id")).and_then(Value::as_str).filter(|id| Self::is_tabs_own(id)).map(str::to_string);
         let clock = self.clock;
         if let Some(t) = self.tab_mut(home) {
             t.agent = Some(key.clone());
@@ -742,6 +785,12 @@ impl Workspace {
                 Ok("Moved.".into())
             }
             "project.close_cancel" => Err("Only the user answers that question.".into()),
+            "labels.copy_from" => {
+                // Replacing the list removes labels: Full control's.
+                let replace = args.get("mode").and_then(Value::as_str) == Some("replace");
+                needs(if replace { Effect::Destroy } else { Effect::Edit }, if replace { "replaces this project's label list" } else { "adds labels to this project" }, if replace { "Full control" } else { "Work" })?;
+                self.labels_from(home, args)
+            }
             _ => {
                 let to = self.target(id, args, home)?;
                 self.homes.insert(agent.to_string(), to);
@@ -865,6 +914,10 @@ impl Workspace {
             } else if rev != t.read_rev && clock - t.seen_at >= SETTLE_MS {
                 self.read_now(id);
             }
+        }
+        // Names follow their clouds: the Labels panel's list of other projects too.
+        if self.stack.is_empty() {
+            self.refresh_others();
         }
     }
 
