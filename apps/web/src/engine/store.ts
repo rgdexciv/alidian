@@ -43,6 +43,8 @@ export interface TabInfo {
   name: string;
   front: boolean;
   dirty: boolean;
+  /** False for the only project when it holds nothing: there is nothing to close. */
+  closable: boolean;
   clouds: number;
   /** The cloud files it had before the page was loaded again, while none is open. */
   wanted: string[];

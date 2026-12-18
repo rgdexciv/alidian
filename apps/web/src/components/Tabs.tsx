@@ -52,7 +52,7 @@ function Tab({ tab, index, onDrop }: { tab: TabInfo; index: number; onDrop: (id:
       onClick={() => !tab.front && run("project.switch", { id: tab.id })}
       onDoubleClick={() => setRenaming(true)}
       onAuxClick={(e) => {
-        if (e.button === 1) {
+        if (e.button === 1 && tab.closable) {
           e.preventDefault();
           run("project.close", { id: tab.id });
         }
@@ -101,6 +101,7 @@ function Tab({ tab, index, onDrop }: { tab: TabInfo; index: number; onDrop: (id:
       )}
       <span className="relative grid h-5 w-5 shrink-0 place-items-center">
         {tab.dirty ? <span className="absolute h-1.5 w-1.5 rounded-full bg-[var(--ink-dim)] transition-opacity group-hover:opacity-0" aria-label="Unsaved changes" data-testid="tab-dirty" /> : null}
+        {tab.closable ? (
         <button
           type="button"
           aria-label={`Close ${tab.name}`}
@@ -115,6 +116,7 @@ function Tab({ tab, index, onDrop }: { tab: TabInfo; index: number; onDrop: (id:
             <path d="M2 2 L8 8 M8 2 L2 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
           </svg>
         </button>
+        ) : null}
       </span>
     </div>
   );

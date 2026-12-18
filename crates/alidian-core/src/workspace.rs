@@ -153,7 +153,6 @@ pub struct Workspace {
     /// The tabs to go back to, innermost last, while projects are entered.
     stack: Vec<u32>,
     next_id: u32,
-    next_number: u32,
     /// Bumped when another project comes in front: every topic reads anew.
     epoch: u32,
     /// The tab each agent works in, by its connection (`who`, from
@@ -182,7 +181,7 @@ impl Workspace {
         let session = Session::new();
         let blank = hash(&session.project_json());
         let tab = Tab::new(1, 1, blank, session.project_rev());
-        Workspace { session, parked: Vec::new(), tabs: vec![tab], front: 1, at: 1, stack: Vec::new(), next_id: 2, next_number: 2, epoch: 0, homes: BTreeMap::new(), names: BTreeMap::new(), confirm: None, closed: Vec::new(), own: None, clock: 0.0, seed: 0 }
+        Workspace { session, parked: Vec::new(), tabs: vec![tab], front: 1, at: 1, stack: Vec::new(), next_id: 2, epoch: 0, homes: BTreeMap::new(), names: BTreeMap::new(), confirm: None, closed: Vec::new(), own: None, clock: 0.0, seed: 0 }
     }
 
     // --- which project ---------------------------------------------------------
@@ -366,8 +365,9 @@ impl Workspace {
         let id = self.next_id;
         self.next_id += 1;
         let session = self.fresh(id);
-        let mut tab = Tab::new(id, self.next_number, hash(&session.project_json()), session.project_rev());
-        self.next_number += 1;
+        // "Project N" takes the lowest number no open tab has.
+        let number = (1..).find(|n| !self.tabs.iter().any(|t| t.number == *n)).unwrap_or(1);
+        let mut tab = Tab::new(id, number, hash(&session.project_json()), session.project_rev());
         tab.behind_since = self.clock;
         self.parked.push((id, session));
         self.tabs.push(tab);
@@ -429,9 +429,13 @@ impl Workspace {
             return;
         };
         if self.tabs.len() == 1 {
-            // The last project closes into an empty one.
+            // The last project closes into an empty one, which takes its number.
+            let number = self.tab(id).map(|t| t.number);
             if let Ok(new) = self.add() {
                 let _ = self.bring(new);
+                if let (Some(n), Some(t)) = (number, self.tab_mut(new)) {
+                    t.number = n;
+                }
             }
         } else if id == self.front {
             let next = self.tabs.get(at + 1).or_else(|| at.checked_sub(1).and_then(|i| self.tabs.get(i))).map(|t| t.id);
@@ -495,6 +499,10 @@ impl Workspace {
             "project.close" => {
                 let which = self.named(args, self.front)?;
                 let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+                // The only project, holding nothing: there is nothing to close.
+                if self.tabs.len() == 1 && self.blank(which) {
+                    return Ok(Value::Null);
+                }
                 self.read_now(which);
                 if !force && self.tab(which).is_some_and(Tab::dirty) {
                     // Asked first: the page shows the question.
@@ -930,9 +938,12 @@ impl Workspace {
                     let rgb = crate::show::agent_rgb(&name);
                     json!({ "name": crate::show::shown_name(&name), "rgb": format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]), "busy": busy })
                 });
+                // The only project, holding nothing, has nothing to close.
+                let closable = self.tabs.len() > 1 || !(t.name.is_empty() && t.file.is_none() && t.wanted.is_empty() && !t.dirty() && s.is_some_and(|s| s.scenes().next().is_none() && !s.has_jobs() && s.state_rev() == t.read_rev));
                 json!({
                     "id": t.id,
                     "name": self.name_of(t.id),
+                    "closable": closable,
                     "front": t.id == self.front,
                     "dirty": t.dirty(),
                     "clouds": s.map_or(0, |s| s.scenes().count()),
@@ -1269,7 +1280,6 @@ impl Workspace {
             t.seen_rev = rev;
             t.kept_rev = rev;
         }
-        self.next_number = self.next_number.max(self.tabs.iter().map(|t| t.number).max().unwrap_or(0) + 1);
         true
     }
 

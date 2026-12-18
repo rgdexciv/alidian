@@ -733,3 +733,26 @@ fn drawn_objects_are_copied_only_onto_a_project_of_the_same_place() {
     assert_eq!(done["ok"], true, "{done}");
 }
 
+#[test]
+fn closing_the_only_empty_project_does_nothing_and_numbers_are_reused() {
+    let mut w = ws();
+    assert_eq!(tabs(&w)["tabs"][0]["closable"], false, "nothing to close");
+    for _ in 0..3 {
+        w.run("project.close", &Value::Null).unwrap();
+    }
+    assert_eq!(w.tab_ids(), [1]);
+    assert_eq!(names(&w), ["Project 1"], "the number does not climb");
+    // With work in it, closing leaves an empty "Project 1" again.
+    draw_line(&mut w, 1.0);
+    assert_eq!(tabs(&w)["tabs"][0]["closable"], true);
+    w.run("project.close", &json!({ "force": true })).unwrap();
+    assert_eq!(names(&w), ["Project 1"]);
+    // A new tab takes the lowest free number.
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("project.new", &Value::Null).unwrap();
+    assert_eq!(names(&w), ["Project 1", "Project 2", "Project 3"]);
+    w.run("project.close", &json!({ "id": w.tab_ids()[1] })).unwrap();
+    w.run("project.new", &Value::Null).unwrap();
+    assert_eq!(names(&w), ["Project 1", "Project 3", "Project 2"]);
+}
+
