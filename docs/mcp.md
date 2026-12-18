@@ -91,6 +91,15 @@ close only a tab it opened itself and in which you have changed nothing;
 closing any other tab, or throwing away changes not saved to a file, needs
 Full control. Pictures an agent takes are of its own tab, wherever you are.
 
+Agents are told apart by their connection, not by the name they give: two
+Claude sessions both calling themselves "claude-code" are two agents, each in
+its own tab with its own ownership.
+
+Between projects, an agent can take up another tab's labels
+(`labels.copy_from` with the tab's `id`; `"mode": "replace"` needs Full
+control) and copy drawn objects to another tab of the same place
+(`draw.copy_to` with the tab's `id`, `"which": "all"` or the selection).
+
 ## Watching an agent work
 
 With **Watch agents work** on (it is, unless you switch it off in the Agents

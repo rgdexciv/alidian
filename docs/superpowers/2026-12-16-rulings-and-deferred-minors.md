@@ -661,10 +661,26 @@ mix-up fixed on the way; six tabs).
 
 ### Deferred minors (6)
 
-1. Agents are told apart by the name they give; two agents giving the same name share a tab and its ownership.
+1. ~~Agents are told apart by the name they give.~~ Fixed the same day: by their connection (see below).
 2. A recording folder's photos are kept page-wide: a second project opening a recording replaces the first's photos.
 3. Tabs move by drag only within the strip; no keyboard way to move one (the command list has `project.move`).
-4. Copying objects or label lists between tabs, and two tabs side by side, wait for a second build (approved as later).
+4. ~~Copying objects or label lists between tabs~~ built the same day (see below). Two tabs side by side: not built, by the owner's choice of approach (comparing two scans of one place is done in one project, with split views and change detection).
 5. A parked project's surface rise and Watch effects are dropped, not shown when it comes in front.
 6. The kept tabs of a browser profile grow with each tab closed until the tab's key is forgotten (done on close; a crash between keeps can leave one).
+
+## Between projects (2026-12-18)
+
+The owner asked for the approach "decided professionally" and approved it:
+agent identity first, labels and objects between tabs, no side by side.
+
+### Rulings (8)
+
+1. alidian-mcp tells each call's connection: the hub's number for the program (0 for itself) and the MCP session's number in it, as "c3-1"; the page keys agents' tabs and ownership by it, keeps the name for showing, and falls back to the name when not told — cost: none.
+2. Connection ids keep only letters, digits and dashes; at most 64 are remembered — cost: none.
+3. Labels from another tab: "Add missing" adds the labels this list lacks (by id and by name); "Use its list" replaces the list, refused when a label in use here would go. Label lists are not in the undo history (as opening a list file never was) — cost: replacing cannot be undone, only guarded.
+4. Objects to another tab only of the same place: the objects' box must meet the other project's clouds' box within 25 m; no cloud open there means it is asked for first — cost: copying onto a project before its cloud is open is refused.
+5. Copies take new ids, links between copies follow them, links to objects not copied go; a recording's frame or track and a task are let go; painted points are not copied (their indices belong to the scan) — cost: a copied tracked box is a plain box.
+6. Each copied label: the same id there, else the same name, else it is added — cost: none.
+7. For agents, copying objects and adding labels are Work's, replacing a list Full control's; the other project must let agents in too (always so: agents' settings are the user's) — cost: none.
+8. Two tabs side by side: not built (see the deferred minor above) — cost: none.
 
