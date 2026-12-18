@@ -175,23 +175,55 @@ test("the toolbar picks up tools, shows the one in hand, and names its keys", as
   expect(paths.every((length) => length > 10)).toBe(true);
 });
 
-test("tab titles stay on one line: where they do not all fit they are cut short, with the whole name on hover", async ({ page }) => {
+test("tabs keep their whole names: where they do not all fit the strip scrolls by its arrows and keeps the tab in front in sight", async ({ page }) => {
   await open(page);
+  const arrows = (tab: string) => page.locator("section", { has: page.getByTestId(`tab-${tab}`) }).getByRole("button", { name: /^Show the tabs to the (left|right)$/ });
+  // A stack whose tabs fit has no arrows; one with more tabs than it holds has both.
+  await expect(page.getByTestId("tab-measure")).toBeVisible();
+  await expect(arrows("files")).toHaveCount(2);
+  await expect(arrows("measure")).toHaveCount(0);
+
   // Every panel as a tab of one stack: more titles than its width holds.
   const layout = await topic<Layout>(page, "layout");
   const all = stacks(layout.dock.root);
   const home = all.find((s) => s.includes("look"))!;
-  for (const panel of all.flat().filter((p) => !home.includes(p))) await run(page, "layout.move", { panel, target: "look", side: "tab" });
-  const list = page.getByRole("tablist").filter({ has: page.getByTestId("tab-look") });
-  const tabs = list.getByRole("tab");
+  const moved = all.flat().filter((p) => !home.includes(p));
+  for (const panel of moved) await run(page, "layout.move", { panel, target: "look", side: "tab" });
+  const strip = page.getByRole("tablist").filter({ has: page.getByTestId("tab-look") });
+  const tabs = strip.getByRole("tab");
   await expect.poll(() => tabs.count()).toBeGreaterThan(5);
-  await list.screenshot({ path: test.info().outputPath("tabs.png") });
-  // No title runs onto a second line, under the line that marks the tab in front.
-  const wrapped = await tabs.evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent));
-  expect(wrapped).toEqual([]);
-  // The tabs keep inside their strip, each still wide enough to press.
-  expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-  const widths = await tabs.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
-  expect(Math.min(...widths)).toBeGreaterThanOrEqual(40);
-  for (const tab of await tabs.all()) await expect(tab).toHaveAttribute("title", (await tab.textContent())!);
+  const [left, right] = [page.getByRole("button", { name: "Show the tabs to the left" }), page.getByRole("button", { name: "Show the tabs to the right" })];
+  await expect(left).toBeVisible();
+  await expect(right).toBeVisible();
+  // No title is cut short or runs onto a second line.
+  const cut = await tabs.evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+  expect(cut).toEqual([]);
+
+  // The panel moved last is in front, at the far end: its tab is in sight and there is no further to go.
+  const last = page.getByTestId(`tab-${moved[moved.length - 1]}`);
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(right).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByTestId("tab-look")).not.toBeInViewport();
+  await strip.screenshot({ path: test.info().outputPath("tabs.png") });
+
+  // The left arrow goes back through them to the first.
+  for (let i = 0; i < 12 && (await left.getAttribute("aria-disabled")) !== "true"; i++) {
+    await left.click();
+    await page.waitForTimeout(350);
+  }
+  await expect(page.getByTestId("tab-look")).toBeInViewport({ ratio: 1 });
+  await expect(left).toHaveAttribute("aria-disabled", "true");
+  await expect(right).toHaveAttribute("aria-disabled", "false");
+  await expect(last).not.toBeInViewport();
+
+  // A panel brought to the front from elsewhere brings its tab into sight.
+  await page.getByTestId("tab-look").click();
+  await expect(page.getByTestId("tab-look")).toHaveAttribute("aria-selected", "true");
+  await run(page, "layout.activate", { panel: moved[moved.length - 1] });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  // With a panel closed, the button that opens it again has its place at the end, beside the arrows.
+  await run(page, "layout.close", { panel: "look" });
+  await expect(page.getByRole("button", { name: "Open a closed panel here" })).toBeInViewport({ ratio: 1 });
+  await expect(right).toBeInViewport({ ratio: 1 });
 });

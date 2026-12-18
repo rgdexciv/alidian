@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { create } from "zustand";
 import { Engine } from "@/engine/load";
 import { run, useTopic } from "@/engine/store";
@@ -154,6 +154,87 @@ function AddPanel({ into }: { into: string }) {
   );
 }
 
+/**
+ * The tabs of a stack, each with its whole name on one line. Where they do
+ * not all fit, the strip scrolls sideways: by the arrows at its ends, which
+ * are there only then, or by the wheel. The tab in front is kept in sight.
+ */
+function TabStrip({ shown, children }: { shown: string; children: ReactNode }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const before = useRef<HTMLButtonElement>(null);
+  const after = useRef<HTMLButtonElement>(null);
+  // Whether tabs lie hidden to the left and to the right; null while they all fit.
+  const [more, setMore] = useState<{ left: boolean; right: boolean } | null>(null);
+  const measure = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    // The arrows take room of their own: the tabs are measured against the strip without them.
+    const arrows = (before.current?.offsetWidth ?? 0) + (after.current?.offsetWidth ?? 0);
+    const next = el.scrollWidth > el.clientWidth + arrows + 1 ? { left: el.scrollLeft > 1, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1 } : null;
+    setMore((was) => (was && next ? (was.left === next.left && was.right === next.right ? was : next) : next));
+  }, []);
+  useEffect(() => {
+    const [el, tabs] = [scroller.current, inner.current];
+    if (!el || !tabs) return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    watch.observe(tabs);
+    measure();
+    return () => watch.disconnect();
+  }, [measure]);
+  const scrolls = more !== null;
+  useEffect(() => {
+    const el = scroller.current;
+    const tab = el?.querySelector<HTMLElement>(`[data-tab="${shown}"]`);
+    if (!el || !tab) return;
+    const [from, to] = [tab.offsetLeft, tab.offsetLeft + tab.offsetWidth];
+    if (from < el.scrollLeft) el.scrollLeft = from;
+    else if (to > el.scrollLeft + el.clientWidth) el.scrollLeft = to - el.clientWidth;
+  }, [shown, scrolls]);
+  const step = (dir: -1 | 1) => {
+    const el = scroller.current;
+    if (!el) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollBy({ left: dir * Math.max(80, el.clientWidth * 0.7), behavior: calm ? "auto" : "smooth" });
+  };
+  // An arrow at its end stays where it is, dimmed, so the strip does not jump and the keyboard keeps its place.
+  const arrow = (dir: -1 | 1, ref: RefObject<HTMLButtonElement | null>, on: boolean) => (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={dir < 0 ? "Show the tabs to the left" : "Show the tabs to the right"}
+      aria-disabled={!on}
+      className={`grid h-6 w-5 shrink-0 place-items-center rounded text-[var(--ink-dim)] transition-colors ${on ? "hover:bg-[var(--hover)] hover:text-[var(--ink)]" : "cursor-default opacity-30"} ${ring}`}
+      onClick={() => on && step(dir)}
+    >
+      <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+        <path d={dir < 0 ? "M5.5 1l-3 3 3 3" : "M2.5 1l3 3-3 3"} fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
+  return (
+    <>
+      {more ? arrow(-1, before, more.left) : null}
+      {/* A pixel lower than the strip, so the line under the tab in front lies on the strip's own. */}
+      <div
+        ref={scroller}
+        role="tablist"
+        className="relative -mb-px flex min-w-0 flex-1 self-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onScroll={measure}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+        }}
+      >
+        <div ref={inner} className="flex h-full w-max items-center gap-0.5">
+          {children}
+        </div>
+      </div>
+      {more ? arrow(1, after, more.right) : null}
+    </>
+  );
+}
+
 function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
   const title = useTitles();
   const shown = node.panels[node.active] ?? node.panels[0];
@@ -179,19 +260,18 @@ function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
   };
   return (
     <section aria-label={title(shown)} data-leaf={node.panels.join(" ")} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-[var(--line)] bg-[var(--panel)]">
-      <div role="tablist" className="flex h-8 shrink-0 items-center gap-0.5 border-b border-[var(--line)] px-1">
+      <div className="flex h-8 shrink-0 items-center gap-0.5 border-b border-[var(--line)] px-1">
+        <TabStrip shown={shown}>
         {node.panels.map((panel) => {
           const on = panel === shown;
           return (
-            // Tabs that do not all fit are cut short, the ones behind first; none runs onto a second line.
-            <div key={panel} className={`group relative flex h-full min-w-0 items-center ${on ? "shrink after:absolute after:inset-x-2 after:bottom-[-1px] after:h-px after:bg-[var(--ink)]" : "shrink-[100]"}`}>
+            <div key={panel} data-tab={panel} className={`group relative flex h-full shrink-0 items-center ${on ? "after:absolute after:inset-x-2 after:bottom-0 after:h-px after:bg-[var(--ink)]" : ""}`}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={on}
                 data-testid={`tab-${panel}`}
-                title={title(panel)}
-                className={`h-6 min-w-10 touch-none select-none truncate rounded px-2 text-[12px] font-medium tracking-[0.01em] transition-colors ${on ? "text-[var(--ink)]" : "text-[var(--ink-dim)] hover:text-[var(--ink)]"} hover:bg-[var(--hover)] ${ring}`}
+                className={`h-6 touch-none select-none whitespace-nowrap rounded px-2 text-[12px] font-medium tracking-[0.01em] transition-colors ${on ? "text-[var(--ink)]" : "text-[var(--ink-dim)] hover:text-[var(--ink)]"} hover:bg-[var(--hover)] ${ring}`}
                 onPointerDown={drag(panel)}
                 onClick={() => run("layout.activate", { panel })}
               >
@@ -210,6 +290,7 @@ function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
             </div>
           );
         })}
+        </TabStrip>
         <AddPanel into={node.panels[0]} />
       </div>
       <div role="tabpanel" className="flex min-h-0 flex-1 flex-col items-start gap-1.5 overflow-y-auto px-3 py-2.5" data-testid={`${shown}-panel`}>
