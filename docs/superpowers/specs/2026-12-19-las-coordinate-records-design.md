@@ -88,8 +88,15 @@ Convert button runs it with the file's stated system. It is also the manual
 path for files that state nothing or state it wrongly. A row in the Survey
 panel lists each open cloud with its file's system.
 
-**Agents.** The `crs` topic gains, per open file, what it states and what it
-was taken to be, so an agent can see a mismatch without reading the status line.
+**Agents.** There is no `crs` topic (corrected while building). Agents see
+what each file states, and what it was taken to be, in the Survey panel (the
+`panels` topic) and the status line.
+
+**Settled while building.** `crs.set` makes every open cloud meet the new
+system as if it had just opened, so a file stating another system stays
+unsettled instead of being relabelled. `crs.convert` is refused while any
+open cloud is unsettled. Esri WKT with no EPSG codes is read by its system
+names (`WGS_1984_UTM_Zone_51N`, `PRS_1992_Philippines_Zone_III`).
 
 **Exports.** Unchanged: a project with a system labels LAS exports with it; a
 project without one copies the file's own records.

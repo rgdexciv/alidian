@@ -32,7 +32,32 @@ Survey panel → Processing → **Coordinate system**:
    `PTM 3: 501673.684, 1589616.030, 63.047` (easting, northing, elevation).
    The answer is in the project's system, or WGS 84 without one.
 
-Agents use `crs.set`, `crs.convert` and `crs.point` (see `alidian_commands`).
+### What a LAS file says about itself
+
+Many LAS and LAZ files state their system in their own records (OGC WKT, or
+the older GeoTIFF keys). Alidian reads them when the cloud opens and says what
+they state, but never acts on them without a click: a re-exported file can
+carry a wrong record.
+
+- **Project with no system:** the panel's pickers are set to the file's system.
+  Press **Set** to use it.
+- **File states the project's system:** it is recorded, and the status line
+  says it matches.
+- **File states another system:** nothing moves. The panel names both systems
+  and offers **Convert from …** (the file is right: the cloud is converted to
+  the project's system) or **It is in …** (the record is wrong: the cloud stays
+  as it is). If the file does not state its heights, the Convert button says
+  which heights it assumes. Converting the project waits until this is settled.
+- **File states no system, or one Alidian does not know** (Luzon 1911, feet,
+  EGM96 heights): it is taken to be in the project's system, and the status
+  line says so.
+
+UP DREAM / Phil-LiDAR files carry no records: say their system with **Set**.
+
+Agents use `crs.set`, `crs.convert`, `crs.point` and `crs.file` (one open
+cloud's system: `{"name": "site.las", "horizontal": 3123, "vertical": 3855}`),
+see `alidian_commands`. They see what each file states in the Survey panel
+(the `panels` topic) and the status line.
 
 Exports say the system: a LAS file carries an OGC WKT record (the file's own
 coordinate records are replaced), a DXF has comment lines at the top, a
