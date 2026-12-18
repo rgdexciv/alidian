@@ -362,6 +362,9 @@ static TABLE: &[Doc] = &[
     d("recipe.delete", &[r("name", T, "The name of a recipe kept by the user.")], r#"{"name": "Mine"}"#),
     d("agents.allow", &[o("on", Bool, "Allow agents (true) or not (false); left out, it flips."), o("port", W, "The local port the server listens on for this tab, 1024 to 65535; left out, as it is.")], r#"{"on": true}"#),
     d("agents.level", &[r("level", T, "look (read and look only), work (everything but what removes or replaces) or full (everything).")], r#"{"level": "work"}"#),
+    d("agents.watch", &[o("on", Bool, "Show agents' work as it happens (true) or not (false); left out, it flips.")], r#"{"on": true}"#),
+    d("agents.follow", &[o("on", Bool, "Let the view follow agents' work (true) or not (false); left out, it flips. Either ends a pause.")], r#"{"on": true}"#),
+    d("agents.locate", &[r("step", W, "The step's number, as the agents topic lists it.")], r#"{"step": 12}"#),
     d("keys.capture", &[r("id", T, "The command that gets the next key pressed.")], r#"{"id": "view.fit"}"#),
 ];
 
@@ -452,7 +455,7 @@ pub fn effect(id: &str) -> Effect {
         Effect::Destroy
     } else if SETUP.contains(&id) {
         Effect::Edit
-    } else if VIEWS.contains(&id) || starts(&["query.", "view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume") {
+    } else if VIEWS.contains(&id) || starts(&["query.", "view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume" | "agents.watch" | "agents.follow" | "agents.locate") {
         Effect::View
     } else {
         Effect::Edit

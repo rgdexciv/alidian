@@ -325,6 +325,9 @@ static COMMANDS: &[Spec] = &[
     spec("agents.stop", "Stop every agent", "Agents", &[], true),
     spec("agents.resume", "Let agents carry on", "Agents", &[], true),
     spec("agents.clear", "Clear the list of agents' steps", "Agents", &[], true),
+    spec("agents.watch", "Show agents' work as it happens, or not", "Agents", &[], true),
+    spec("agents.follow", "Let the view follow agents' work, or not", "Agents", &[], true),
+    spec("agents.locate", "Go to where an agent's step worked", "Agents", &[], false),
 ];
 
 pub fn all() -> &'static [Spec] {
@@ -383,13 +386,20 @@ impl Session {
                     self.go(to);
                 }
             }
-            "view.zoom_in" => self.camera.zoom(0.8),
-            "view.zoom_out" => self.camera.zoom(1.25),
+            "view.zoom_in" => {
+                self.show_user_view();
+                self.camera.zoom(0.8);
+            }
+            "view.zoom_out" => {
+                self.show_user_view();
+                self.camera.zoom(1.25);
+            }
             "view.zoom" => {
                 let factor = number(args, "factor")? as f32;
                 if factor <= 0.0 {
                     return Err("The zoom factor must be above zero.".into());
                 }
+                self.show_user_view();
                 self.camera.zoom(factor);
             }
             "view.top" => self.look_from(Preset::Top),
@@ -400,6 +410,7 @@ impl Session {
             "view.left" => self.look_from(Preset::Left),
             "view.iso" => self.look_from(Preset::Iso),
             "view.toggle_ortho" => {
+                self.show_user_view();
                 self.camera.ortho = !self.camera.ortho;
                 self.view_moved();
             }
@@ -716,7 +727,7 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
-            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.recipe_command(id, args)) {
+            _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.show_command(id, args)).or_else(|| self.recipe_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),
             },

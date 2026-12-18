@@ -98,11 +98,14 @@ pub struct AgentSettings {
     pub port: u16,
     /// Recipes the user kept, besides the built-in ones.
     pub recipes: Vec<recipe::Recipe>,
+    /// Agents' work is shown as it happens, and the view follows it.
+    pub watch: bool,
+    pub follow: bool,
 }
 
 impl Default for AgentSettings {
     fn default() -> AgentSettings {
-        AgentSettings { allow: false, level: Level::Work, port: DEFAULT_PORT, recipes: Vec::new() }
+        AgentSettings { allow: false, level: Level::Work, port: DEFAULT_PORT, recipes: Vec::new(), watch: true, follow: true }
     }
 }
 
@@ -134,6 +137,12 @@ pub struct StepRow {
     /// What is said when the page finishes it well (the engine's words, not the page's).
     #[serde(skip)]
     pub done: String,
+    /// Where it worked, as a box in world coordinates, when it changed something that shows.
+    #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
+    pub focus: Option<[[f64; 3]; 2]>,
+    /// The objects it made or changed, to pulse again when it is located.
+    #[serde(skip)]
+    pub objects: Vec<crate::draw::ObjectId>,
 }
 
 /// Said of a step the page did not finish: its call was cancelled, or the
@@ -198,6 +207,20 @@ fn clean_name(name: &str) -> String {
         "An agent".to_string()
     } else {
         name
+    }
+}
+
+/// What the caption says an agent is doing when the engine said nothing of its own.
+fn caption_of(tool: &str, what: &str) -> String {
+    match tool {
+        "run" => what.strip_prefix("run ").and_then(crate::command::find).map_or_else(|| what.to_string(), |spec| spec.title.to_string()),
+        "pointer" if what.starts_with("drag") => "Drags in the view".into(),
+        "pointer" => "Clicks in the view".into(),
+        "key" => what.strip_prefix("press ").map_or_else(|| what.to_string(), |k| format!("Presses {k}")),
+        "look" => "Looks at the view".into(),
+        "save" => what.strip_prefix("save ").map_or_else(|| "Saves".to_string(), |k| format!("Saves the {k}")),
+        "open" => "Opens files from the Alidian folder".into(),
+        _ => what.to_string(),
     }
 }
 
@@ -287,6 +310,7 @@ impl Session {
         }
         self.agents.current = Some(agent.clone());
         let quiet = matches!(tool, "state" | "commands" | "read" | "answer" | "recipes" | "checkpoint");
+        let begin = self.show_begin();
         let before = self.message.clone();
         let (result, what) = match tool {
             "state" => (Ok(self.agent_state()), String::new()),
@@ -311,6 +335,7 @@ impl Session {
         };
         // Look, save and open list their own step when they start.
         let listed = matches!(tool, "look" | "save" | "open") && result.is_ok();
+        let mut step = None;
         if !quiet && !listed {
             let said = if self.message != before { self.message.clone() } else { String::new() };
             let answer = match &result {
@@ -318,8 +343,24 @@ impl Session {
                 Ok(_) => said,
                 Err(why) => why.clone(),
             };
-            let step = self.agent_step(&agent, tool, &what);
-            self.agent_done(step, result.is_ok(), &answer);
+            let n = self.agent_step(&agent, tool, &what);
+            self.agent_done(n, result.is_ok(), &answer);
+            step = Some(n);
+        }
+        if listed {
+            step = self.agents.steps.back().map(|r| r.id);
+        }
+        // Shown as it happens: what the call changed, and in the caption what it is doing.
+        let job = self.show.pending_job.take();
+        if let Some(n) = job.filter(|_| result.is_ok()) {
+            if let Some(step) = step {
+                self.show.job_steps.insert(n, step);
+            }
+        }
+        self.show_end(&agent, tool, Some(begin), step);
+        if !quiet && result.is_ok() {
+            let said = step.and_then(|n| self.agents.steps.iter().find(|r| r.id == n)).map(|r| if r.answer.is_empty() || r.answer == "Done." { caption_of(&r.tool, &r.what) } else { r.answer.clone() }).unwrap_or_default();
+            self.show_say(&agent, &said, job);
         }
         result
     }
@@ -332,7 +373,7 @@ impl Session {
     /// Start a step in the list; the page finishes the ones it carries out.
     pub fn agent_step(&mut self, agent: &str, tool: &str, what: &str) -> u64 {
         self.agents.next_step += 1;
-        let row = StepRow { id: self.agents.next_step, at: self.wall_ms(), agent: clean_name(agent), tool: tool.to_string(), what: what.chars().take(300).collect(), ok: None, answer: String::new(), done: String::new() };
+        let row = StepRow { id: self.agents.next_step, at: self.wall_ms(), agent: clean_name(agent), tool: tool.to_string(), what: what.chars().take(300).collect(), ok: None, answer: String::new(), done: String::new(), focus: None, objects: Vec::new() };
         self.agents.steps.push_back(row);
         while self.agents.steps.len() > STEPS_KEPT {
             self.agents.steps.pop_front();
@@ -346,6 +387,14 @@ impl Session {
     pub fn agent_opened(&mut self, step: u64, scene: u32) {
         if self.agents.opening.contains(&step) && self.scene(scene).is_some() {
             self.agents.opened.insert(scene);
+            // It materialises from its middle, as the agent's work.
+            if let Some(agent) = self.agents.steps.iter().find(|r| r.id == step).map(|r| r.agent.clone()) {
+                self.show_opened(&agent, scene);
+                let focus = self.scene_box(scene);
+                if let (Some((lo, hi)), Some(row)) = (focus, self.agents.steps.iter_mut().find(|r| r.id == step)) {
+                    row.focus = Some([lo.to_array(), hi.to_array()]);
+                }
+            }
         }
     }
 
@@ -408,6 +457,10 @@ impl Session {
     /// The page says whether its tab is hidden.
     pub fn agent_page(&mut self, hidden: bool) {
         self.agents.hidden = hidden;
+        // Nothing is shown to a tab out of sight; what comes after starts afresh.
+        if hidden {
+            self.show_reset();
+        }
         self.touch("agents");
     }
 
@@ -528,6 +581,34 @@ impl Session {
         if !["click", "double", "drag", "down", "move", "up"].contains(&action.as_str()) {
             return (Err("A pointer action is click, double, drag, down, move or up.".into()), what);
         }
+        // The view followed the agent's work since it last looked: the action
+        // acts on the view the agent saw, so it lands where it would with
+        // Watch off; the followed view comes back after.
+        let followed = self.show_agent_camera().map(|seen| {
+            let kept = (std::mem::replace(&mut self.camera, seen.clone()), self.glide.take());
+            (seen, kept)
+        });
+        let done = self.agent_pointer_act(args, &action);
+        if let Some((seen, (camera, glide))) = followed {
+            // An action that moved the view itself (the view cube, a double
+            // click that frames) is the agent's own move: it stays.
+            if self.camera == seen && self.glide.is_none() {
+                self.camera = camera;
+                self.glide = glide;
+            } else {
+                self.show.seen = None;
+                self.show.moved = false;
+            }
+            let (w, h) = self.canvas;
+            if w > 0.0 && h > 0.0 {
+                self.update(w / h, h);
+            }
+        }
+        done
+    }
+
+    fn agent_pointer_act(&mut self, args: &Value, action: &str) -> (Result<Value, String>, String) {
+        let what = format!("{action} the pointer");
         let (w, h) = self.canvas;
         if w > 0.0 && h > 0.0 {
             self.update(w / h, h);
@@ -562,7 +643,7 @@ impl Session {
             };
         }
         let press = |s: &mut Session, kind: PointerKind, x: f32, y: f32| s.pointer(PointerEvent { kind, x, y, button, mods });
-        match action.as_str() {
+        match action {
             "click" => {
                 press(self, PointerKind::Down, from.x, from.y);
                 press(self, PointerKind::Up, from.x, from.y);
@@ -587,6 +668,11 @@ impl Session {
                 }
                 press(self, PointerKind::Up, to.x, to.y);
             }
+        }
+        // The agent's pointer goes where it acted, and a click ripples.
+        if let Some(agent) = self.agents.current.clone() {
+            let (x, y) = to.as_ref().map_or((from.x, from.y), |t| (t.x, t.y));
+            self.show_click(&agent, x, y, view);
         }
         let what = match &to {
             Some(to) => format!("drag from {} to {}", from.said, to.said),
@@ -667,6 +753,7 @@ impl Session {
                     self.agents.connected.clear();
                     self.agents.opening.clear();
                     self.agents.busy = None;
+                    self.show_reset();
                 }
                 self.say(if on { "Agents are allowed in this tab." } else { "Agents are switched off." });
                 Ok(())

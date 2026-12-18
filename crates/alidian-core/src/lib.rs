@@ -28,6 +28,7 @@ pub mod scene;
 pub mod sequence;
 pub mod session;
 pub mod settings;
+pub mod show;
 pub mod synth;
 pub mod tool;
 pub mod toolbar;

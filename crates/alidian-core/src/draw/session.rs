@@ -159,10 +159,10 @@ const DOUBLE_CLICK_MS: f64 = 350.0;
 /// How far apart in pixels the two clicks of a double click may be.
 const DOUBLE_CLICK_PX: f32 = 6.0;
 
-const LINE: [u8; 4] = [242, 190, 70, 255];
-const POLY: [u8; 4] = [86, 204, 168, 255];
-const POLY_FILL: [u8; 4] = [86, 204, 168, 60];
-const BOX: [u8; 4] = [118, 168, 255, 255];
+pub(crate) const LINE: [u8; 4] = [242, 190, 70, 255];
+pub(crate) const POLY: [u8; 4] = [86, 204, 168, 255];
+pub(crate) const POLY_FILL: [u8; 4] = [86, 204, 168, 60];
+pub(crate) const BOX: [u8; 4] = [118, 168, 255, 255];
 const PICKED: [u8; 4] = [255, 255, 255, 255];
 const HANDLE: [u8; 4] = [255, 255, 255, 230];
 const MIDDLE: [u8; 4] = [255, 255, 255, 120];
@@ -1504,7 +1504,8 @@ impl Session {
         let mut pen = Pen::new(&port.camera, port.rect[3]);
         let d = &self.drawing;
         let editing = d.tool == Some(ToolKind::Edit);
-        for o in d.objects.iter().filter(|o| self.shown(o)) {
+        // What an agent is still drawing in is kept out of sight until its trace ends.
+        for o in d.objects.iter().filter(|o| self.shown(o) && !self.show_hides(&o.id)) {
             let picked = d.selected.contains(&o.id);
             let class = self.class_of(o);
             let mut colour = match (picked, class, &o.shape) {

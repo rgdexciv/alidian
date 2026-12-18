@@ -84,9 +84,20 @@ pub(crate) struct Drag {
 
 /// A camera move in progress.
 pub(crate) struct Glide {
-    from: Camera,
-    to: Camera,
-    elapsed: f32,
+    pub(crate) from: Camera,
+    pub(crate) to: Camera,
+    pub(crate) elapsed: f32,
+    /// How long it takes, and whether it eases in as well as out (the view
+    /// following an agent does; a jump between views only settles).
+    pub(crate) ms: f32,
+    pub(crate) both: bool,
+}
+
+impl Glide {
+    /// The view following an agent's work: slower, easing in and out.
+    pub(crate) fn follow(from: Camera, to: Camera, ms: f32) -> Glide {
+        Glide { from, to, elapsed: 0.0, ms, both: true }
+    }
 }
 
 /// How long a glide between views takes.
@@ -122,8 +133,12 @@ impl Session {
     /// Send the main camera somewhere: a short glide, or at once when motion
     /// is turned off.
     pub(crate) fn go(&mut self, to: Camera) {
+        // A move asked for (not the view following an agent): the user's
+        // own pauses following.
+        self.show_glide_started();
+        self.show_user_view();
         if self.motion {
-            self.glide = Some(Glide { from: self.camera.clone(), to, elapsed: 0.0 });
+            self.glide = Some(Glide { from: self.camera.clone(), to, elapsed: 0.0, ms: GLIDE_MS, both: false });
         } else {
             self.glide = None;
             self.camera = to;
@@ -139,16 +154,21 @@ impl Session {
         self.frames_advance(dt_ms);
         self.follow_step();
         self.work_tick(dt_ms);
+        self.show_tick(dt_ms);
         let Some(glide) = self.glide.as_mut() else {
             return;
         };
         if dt_ms.is_finite() && dt_ms > 0.0 {
             glide.elapsed += dt_ms;
         }
-        let t = glide.elapsed / GLIDE_MS;
+        let t = glide.elapsed / glide.ms.max(1.0);
         if t >= 1.0 {
             self.camera = glide.to.clone();
             self.glide = None;
+        } else if glide.both {
+            // Easing in and out.
+            let e = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+            self.camera = Camera::blend(&glide.from, &glide.to, e);
         } else {
             // Fast at first, settling at the end.
             self.camera = Camera::blend(&glide.from, &glide.to, 1.0 - (1.0 - t).powi(3));
@@ -232,8 +252,10 @@ impl Session {
         }
         match ev.kind {
             PointerKind::Down => {
-                // Taking hold of the view stops any glide where it is.
+                // Taking hold of the view stops any glide where it is, and
+                // the user's hand pauses the view following an agent.
                 self.glide = None;
+                self.show_user_view();
                 let Some(view) = views::hit(&self.rects(), ev.x, ev.y) else {
                     return;
                 };
@@ -336,6 +358,7 @@ impl Session {
         }
         let delta = delta.clamp(-2000.0, 2000.0);
         self.glide = None;
+        self.show_user_view();
         let rects = self.rects();
         let Some(view) = views::hit(&rects, x, y) else {
             return;

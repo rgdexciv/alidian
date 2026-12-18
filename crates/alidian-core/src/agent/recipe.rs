@@ -349,6 +349,13 @@ impl Session {
         let last = self.analyses.last_result;
         let before = self.agents.acting.replace(run.who.clone());
         let done = self.run(&next.run, &args);
+        // A step run for an agent is shown as its work.
+        let job = self.show.pending_job.take();
+        if let (true, Ok(_)) = (run.who.1, &done) {
+            let title = crate::command::find(&next.run).map_or(next.run.as_str(), |spec| spec.title);
+            self.show_say(&run.who.0, &format!("{}: step {n} of {}, {title}", run.recipe.name, run.recipe.steps.len()), job);
+        }
+        self.show_recipe_step();
         self.agents.acting = before;
         match done {
             Err(why) => self.recipe_end(Some(n), Some(why), false),

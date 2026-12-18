@@ -7,7 +7,7 @@
 
 pub mod history;
 
-pub use history::{History, StepInfo};
+pub use history::{History, StepInfo, Touched};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -177,4 +177,4 @@ pub mod project;
 mod session;
 
 pub use session::{DrawSettings, Drawing, Snap, SnapKind};
-pub(crate) use session::sides;
+pub(crate) use session::{corners, sides, BOX as BOX_RGBA, LINE as LINE_RGBA, POLY as POLY_RGBA, POLY_FILL as POLY_FILL_RGBA};

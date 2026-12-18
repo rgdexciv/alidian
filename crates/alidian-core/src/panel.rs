@@ -109,6 +109,8 @@ pub enum Widget {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         breaks: Vec<usize>,
     },
+    /// A line of text that does something when pressed: `title` says what.
+    Link { text: String, tone: &'static str, title: String, run: Run },
     /// A photo from the folder by its path, with lines over it in its pixels
     /// (`outlines`: points, rgb, selected) and a place marked.
     Photo { path: Option<String>, camera: String, outlines: Vec<Value>, mark: Option<[f64; 2]> },

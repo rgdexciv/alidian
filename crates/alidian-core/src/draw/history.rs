@@ -32,14 +32,59 @@ struct Step {
     tag: Option<String>,
 }
 
+/// What a change touched, as the show reads it: an object before and after
+/// (`None` where it did not exist), or the points of a scan whose code changed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Touched {
+    Object { before: Option<Object>, after: Option<Object> },
+    /// The points changed, at most `JOURNAL_POINTS` of them; `count` is how many did.
+    Points { scan: String, indices: Vec<u32>, count: usize },
+}
+
+/// Entries the journal keeps between two readings, and points one entry lists.
+pub const JOURNAL_MOST: usize = 50_000;
+pub const JOURNAL_POINTS: usize = 4_000_000;
+
 #[derive(Clone, Debug, Default)]
 pub struct History {
     steps: Vec<Step>,
     /// Steps before this one are done; the rest were undone.
     done: usize,
+    /// What changes touched since the session last read it (the show reads it).
+    journal: Vec<Touched>,
+}
+
+fn points_touched(scan: &str, before: &[(u32, u8)]) -> Touched {
+    Touched::Points { scan: scan.to_string(), indices: before.iter().take(JOURNAL_POINTS).map(|(i, _)| *i).collect(), count: before.len() }
+}
+
+/// What a change touches done (`forward`) or undone.
+fn touched_by(change: &Change, forward: bool) -> Touched {
+    match change {
+        Change::Object { before, after, .. } if forward => Touched::Object { before: before.clone(), after: after.clone() },
+        Change::Object { before, after, .. } => Touched::Object { before: after.clone(), after: before.clone() },
+        Change::Points { scan, before, .. } | Change::Codes { scan, before, .. } => points_touched(scan, before),
+    }
 }
 
 impl History {
+    /// Everything changes touched since the last call, oldest first.
+    pub fn take_journal(&mut self) -> Vec<Touched> {
+        std::mem::take(&mut self.journal)
+    }
+
+    fn note(&mut self, touched: Touched) {
+        if self.journal.len() >= JOURNAL_MOST {
+            // Nobody has read it for a long time: the oldest half goes.
+            self.journal.drain(..JOURNAL_MOST / 2);
+        }
+        self.journal.push(touched);
+    }
+
+    fn note_change(&mut self, change: &Change, forward: bool) {
+        self.note(touched_by(change, forward));
+    }
+
     /// Change the objects as one named step: each id is set to the object
     /// given, or taken out. A step that changes nothing is not recorded, and
     /// `false` says so. Steps that were undone can no longer be done again.
@@ -60,6 +105,9 @@ impl History {
         }
         if recorded.is_empty() {
             return false;
+        }
+        for change in &recorded {
+            self.note_change(change, true);
         }
         self.steps.truncate(self.done);
         self.steps.push(Step { name: name.to_string(), at, changes: recorded, tag });
@@ -87,6 +135,9 @@ impl History {
         }
         if recorded.is_empty() {
             return 0;
+        }
+        for change in &recorded {
+            self.note_change(change, true);
         }
         self.steps.truncate(self.done);
         self.steps.push(Step { name: name.to_string(), at, changes: recorded, tag });
@@ -117,6 +168,9 @@ impl History {
         }
         if recorded.is_empty() {
             return false;
+        }
+        for change in &recorded {
+            self.note_change(change, true);
         }
         self.steps.truncate(self.done);
         self.steps.push(Step { name: name.to_string(), at, changes: recorded, tag });
@@ -156,19 +210,26 @@ impl History {
     /// Undo the last step done; its name, or `None` when there is none.
     pub fn undo(&mut self, objects: &mut Objects) -> Option<String> {
         let step = self.steps.get(self.done.checked_sub(1)?)?;
+        let mut notes = Vec::with_capacity(step.changes.len());
         for change in step.changes.iter().rev() {
             match change {
                 Change::Object { id, before, .. } => objects.set(id, before.clone()),
                 Change::Points { scan, before, .. } | Change::Codes { scan, before, .. } => objects.painted.restore(scan, before),
             }
+            notes.push(touched_by(change, false));
+        }
+        let name = step.name.clone();
+        for note in notes {
+            self.note(note);
         }
         self.done -= 1;
-        Some(step.name.clone())
+        Some(name)
     }
 
     /// Do the last undone step again; its name, or `None` when there is none.
     pub fn redo(&mut self, objects: &mut Objects) -> Option<String> {
         let step = self.steps.get(self.done)?;
+        let mut notes = Vec::with_capacity(step.changes.len());
         for change in &step.changes {
             match change {
                 Change::Object { id, after, .. } => objects.set(id, after.clone()),
@@ -178,9 +239,14 @@ impl History {
                 }
                 Change::Codes { scan, after, .. } => objects.painted.restore(scan, after),
             }
+            notes.push(touched_by(change, true));
+        }
+        let name = step.name.clone();
+        for note in notes {
+            self.note(note);
         }
         self.done += 1;
-        Some(step.name.clone())
+        Some(name)
     }
 
     /// Undo steps until only those before `step` are done. Returns how many
@@ -207,5 +273,34 @@ impl History {
     /// Every step, oldest first.
     pub fn steps(&self) -> Vec<StepInfo> {
         self.steps.iter().enumerate().map(|(i, s)| StepInfo { name: s.name.clone(), at: s.at, undone: i >= self.done }).collect()
+    }
+}
+
+#[cfg(test)]
+mod journal {
+    use super::*;
+    use crate::draw::Shape;
+
+    fn line(id: &str) -> Object {
+        Object::new(ObjectId(id.into()), id.into(), Shape::Polyline { points: vec![[0.0; 3], [1.0, 0.0, 0.0]] }, None)
+    }
+
+    #[test]
+    fn every_change_is_noted_done_undone_and_redone() {
+        let mut h = History::default();
+        let mut objects = Objects::default();
+        assert!(h.apply(&mut objects, "Draw", 1, vec![(ObjectId("a".into()), Some(line("a")))]));
+        assert_eq!(h.take_journal(), vec![Touched::Object { before: None, after: Some(line("a")) }]);
+        assert!(h.take_journal().is_empty(), "read once");
+        h.apply_points(&mut objects, "Paint", 2, 3, vec![("scan".into(), 10, vec![1, 4])]);
+        assert_eq!(h.take_journal(), vec![Touched::Points { scan: "scan".into(), indices: vec![1, 4], count: 2 }]);
+        h.undo(&mut objects);
+        h.undo(&mut objects);
+        assert_eq!(h.take_journal(), vec![Touched::Points { scan: "scan".into(), indices: vec![1, 4], count: 2 }, Touched::Object { before: Some(line("a")), after: None }], "undoing notes the reverse");
+        h.redo(&mut objects);
+        assert_eq!(h.take_journal(), vec![Touched::Object { before: None, after: Some(line("a")) }]);
+        // A change that changes nothing notes nothing.
+        assert!(!h.apply(&mut objects, "Same", 3, vec![(ObjectId("a".into()), Some(line("a")))]));
+        assert!(h.take_journal().is_empty());
     }
 }

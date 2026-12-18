@@ -3,7 +3,7 @@
 
 use super::recipe;
 use super::Level;
-use crate::panel::{action, button, group, heading, option, run, text, toggle, with, Widget};
+use crate::panel::{action, button, group, heading, option, row, run, text, toggle, with, Widget};
 use crate::session::Session;
 use serde_json::{json, Value};
 
@@ -25,6 +25,13 @@ impl Session {
             (true, false) => text(format!("Connected: {}.", a.connected.join(", ")), "plain"),
         };
         out.push(who);
+        out.push(row("Watch agents work", vec![toggle("Watch agents work", a.settings.watch, run("agents.watch", Value::Null))]));
+        if a.settings.watch {
+            out.push(row("Follow with the view", vec![toggle("Follow with the view", a.settings.follow, run("agents.follow", Value::Null))]));
+            if self.show.paused && a.settings.follow {
+                out.push(text("Following waits: you took the view. Press Follow under the view, or switch following off and on.", "dim"));
+            }
+        }
         if let Some(busy) = &a.busy {
             out.push(text(busy.clone(), "warn"));
         }
@@ -47,7 +54,12 @@ impl Session {
                     Some(true) => "plain",
                 };
                 let answer = if row.answer.is_empty() { "…".to_string() } else { row.answer.clone() };
-                out.push(text(format!("{when} {}: {} — {answer}", row.agent, row.what), tone));
+                let said = format!("{when} {}: {} — {answer}", row.agent, row.what);
+                // A step that changed something that shows takes you there.
+                out.push(match row.focus {
+                    Some(_) => Widget::Link { text: said, tone, title: "Show where this happened".into(), run: run("agents.locate", json!({ "step": row.id })) },
+                    None => text(said, tone),
+                });
             }
             out.push(button("Clear the list", "Clear the list of agents' steps", run("agents.clear", Value::Null)));
         }

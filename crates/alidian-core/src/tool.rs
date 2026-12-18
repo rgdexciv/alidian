@@ -206,7 +206,7 @@ impl Session {
             return Overlay::default();
         }
         let mut over = self.measure_overlay(view);
-        for more in [self.clip_overlay(view), self.draw_overlay(view)] {
+        for more in [self.clip_overlay(view), self.draw_overlay(view), self.show_view_overlay(view)] {
             over.lines.extend(more.lines);
             over.tris.extend(more.tris);
         }

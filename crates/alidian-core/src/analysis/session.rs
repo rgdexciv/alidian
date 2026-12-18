@@ -209,9 +209,9 @@ pub struct Analyses {
     /// Waiting for the page: job number, scene, the job as JSON.
     queue: Vec<(u32, u32, String)>,
     /// Handed to a worker: job number to its scene and job.
-    running: BTreeMap<u32, (u32, Job)>,
+    pub(crate) running: BTreeMap<u32, (u32, Job)>,
     /// How far each running analysis has come, 0 to 1.
-    progress: BTreeMap<u32, f32>,
+    pub(crate) progress: BTreeMap<u32, f32>,
     pub(crate) follow: BTreeMap<u32, Follow>,
     pub results: Vec<AnalysisResult>,
     /// The last result's number: numbers are never used twice, even after a removal.
@@ -311,6 +311,9 @@ impl Session {
         a.running.insert(number, (scene, job));
         let who = self.process_who();
         self.agents.queued_by.insert(number, who);
+        if self.agents.current.is_some() {
+            self.show.pending_job = Some(number);
+        }
         Ok(number)
     }
 
@@ -579,10 +582,17 @@ impl Session {
     fn analysis_result(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>, tree: Option<Octree>) -> Result<(), String> {
         let last = self.analyses.last_result;
         self.agents.acting = self.agents.queued_by.remove(&job);
+        let kind = self.analyses.running.get(&job).map(|(_, j)| j.clone());
         let done = self.analysis_result_made(job, outcome, failure, tree);
         let made: Vec<(String, Value, String)> = self.analyses.results.iter().filter(|r| r.id > last).map(|r| (format!("result: {}", r.title), json!({ "result": r.id, "cloud": r.cloud }), r.message.clone())).collect();
+        let said = made.last().map(|m| m.2.clone());
         for (command, args, message) in made {
             self.note_step(&command, &args, &message);
+        }
+        // Shown as it happens when an agent asked for it.
+        self.show_result(job, kind.as_ref());
+        if let (Some((agent, true)), Some(said)) = (self.agents.acting.clone(), said) {
+            self.show_say(&agent, &said, None);
         }
         self.agents.acting = None;
         done
@@ -933,6 +943,8 @@ impl Session {
     }
 
     fn surface_show(&mut self, shown: Option<(u32, usize)>) {
+        // A surface an agent shows rises into place (one already shown stays).
+        self.show.surface = shown.is_some() && shown != self.analyses.shown;
         self.analyses.shown = shown;
         self.analyses.surface_rev = self.analyses.surface_rev.wrapping_add(1);
         self.touch_all(&["analysis", "scene"]);

@@ -349,19 +349,42 @@ impl<'a> Pen<'a> {
 
     /// A line of constant width on screen.
     pub fn segment(&mut self, a: Vec3, b: Vec3, rgba: [u8; 4]) {
+        self.segment_px(a, b, rgba, HALF_LINE_PX);
+    }
+
+    /// A line `half_px` pixels either side of its middle, at any distance.
+    pub fn segment_px(&mut self, a: Vec3, b: Vec3, rgba: [u8; 4], half_px: f32) {
         let along = b - a;
         let side = along.cross(self.camera.forward()).normalize_or(self.camera.right());
-        let (wa, wb) = (side * (HALF_LINE_PX * self.px(a)), side * (HALF_LINE_PX * self.px(b)));
+        let (wa, wb) = (side * (half_px * self.px(a)), side * (half_px * self.px(b)));
         self.tri([a - wa, a + wa, b + wb], rgba);
         self.tri([a - wa, b + wb, b - wb], rgba);
     }
 
     /// A small square that faces the view.
     pub fn handle(&mut self, at: Vec3, rgba: [u8; 4]) {
-        let r = HALF_HANDLE_PX * self.px(at);
+        self.square(at, rgba, HALF_HANDLE_PX);
+    }
+
+    fn square(&mut self, at: Vec3, rgba: [u8; 4], half_px: f32) {
+        let r = half_px * self.px(at);
         let (x, y) = (self.camera.right() * r, self.camera.up() * r);
         self.tri([at - x - y, at + x - y, at + x + y], rgba);
         self.tri([at - x - y, at + x + y, at - x + y], rgba);
+    }
+
+    /// A round dot `half_px` pixels across its middle, facing the view.
+    pub fn dot(&mut self, at: Vec3, rgba: [u8; 4], half_px: f32) {
+        const SIDES: usize = 12;
+        let r = half_px * self.px(at);
+        let (x, y) = (self.camera.right() * r, self.camera.up() * r);
+        let rim = |k: usize| {
+            let a = k as f32 / SIDES as f32 * std::f32::consts::TAU;
+            at + x * a.cos() + y * a.sin()
+        };
+        for k in 0..SIDES {
+            self.tri([at, rim(k), rim(k + 1)], rgba);
+        }
     }
 
     /// One measurement, finished or not. `closing` adds the pointer's place

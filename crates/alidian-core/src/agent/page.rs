@@ -147,6 +147,8 @@ impl Session {
     }
 
     pub(crate) fn agent_look(&mut self, args: &Value, agent: &str) -> (Result<Value, String>, String) {
+        // The view settles where it is going: what the agent sees is what it later clicks on.
+        self.show_look();
         let view = args.get("view").and_then(Value::as_u64).unwrap_or(0) as usize;
         let what = format!("look at view {view}");
         if self.viewports().get(view).is_none() {

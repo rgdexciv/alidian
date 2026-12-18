@@ -182,6 +182,8 @@ pub struct Session {
     pub(crate) survey: crate::analysis::panels::Survey,
     /// Agents: what the user allows, Stop, who is connected, their steps.
     pub(crate) agents: crate::agent::Agents,
+    /// Agents' work shown as it happens: effects, pointers, the caption.
+    pub(crate) show: crate::show::Show,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
     /// The last scene stamp given.
@@ -269,6 +271,7 @@ impl Session {
             georef: crate::analysis::georef::Controls::default(),
             survey: crate::analysis::panels::Survey::default(),
             agents: crate::agent::Agents { settings: defaults.agents.clone(), ..Default::default() },
+            show: crate::show::Show::default(),
             uploads: Vec::new(),
             evictions: Vec::new(),
             stamped: 0,
@@ -382,6 +385,8 @@ impl Session {
     /// per frame, before drawing. The canvas is `aspect` times `viewport_h`
     /// pixels wide and `viewport_h` tall.
     pub fn update(&mut self, aspect: f32, viewport_h: f32) {
+        // What the user changed since the last frame is not shown.
+        self.show_drop_user();
         self.recipe_tick();
         self.frame += 1;
         self.draw.clear();
@@ -723,6 +728,7 @@ impl Session {
             }
         }
         self.failed.retain(|k, _| split_key(*k).0 != scene);
+        self.show.touched.insert(scene);
         self.touch_all(&["scene", "look"]);
         Ok(())
     }
@@ -744,6 +750,8 @@ impl Session {
             self.uploads.retain(|&k| k != key);
             self.evictions.push(key);
         }
+        // Its points changed: shown as a wave when an agent changed them.
+        self.show.touched.insert(scene);
         self.touch("scene");
     }
 
