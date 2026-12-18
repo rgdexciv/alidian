@@ -269,3 +269,122 @@ fn the_panel_picks_a_system_and_its_buttons_send_it() {
     assert!(s.run("crs.choose", &json!({ "horizontal": "PRS92 (EPSG:4683)" })).unwrap_err().contains("metres"));
     assert!(s.run("crs.choose", &json!({ "horizontal": "Luzon 1911" })).is_err());
 }
+
+// --- What a file's own records say -------------------------------------------
+
+/// A UTM 51N project, its panel's text, and site.las stating `file` opened in it.
+fn utm_project_opening(file: Crs) -> (Session, u32) {
+    let mut s = Session::new();
+    s.run("crs.set", &json!({ "horizontal": 32651, "vertical": 3855 })).unwrap();
+    s.crs_file_records("site.las", &file.las_records());
+    let scene = s.scene_open("site.las", site().tree);
+    (s, scene)
+}
+
+#[test]
+fn a_file_that_states_the_project_system_is_recorded() {
+    let mut s = Session::new();
+    s.run("crs.set", &json!({ "horizontal": 3123, "vertical": 3855 })).unwrap();
+    s.crs_file_records("site.las", &ptm3().las_records());
+    s.scene_open("site.las", site().tree);
+    assert!(message(&s).contains("site.las says it is in PRS92 / Philippines zone 3 (EPSG:3123), EGM2008 heights (EPSG:3855), as the project."), "{}", message(&s));
+    assert_eq!(project(&s)["crs"]["files"]["site.las"], json!({ "horizontal": 3123, "vertical": 3855 }));
+    assert!(s.take_analyses().is_empty());
+}
+
+#[test]
+fn a_file_that_states_another_system_is_not_moved_until_asked() {
+    // site.las holds PTM zone 3 coordinates and says so; the project is in UTM 51N.
+    let (mut s, scene) = utm_project_opening(ptm3());
+    assert!(s.take_analyses().is_empty(), "nothing moves on its own");
+    let said = message(&s);
+    assert!(said.contains("site.las says it is in PRS92 / Philippines zone 3") && said.contains("but the project is in WGS 84 / UTM zone 51N") && said.contains("Nothing was moved"), "{said}");
+    assert!(project(&s)["crs"]["files"].get("site.las").is_none(), "not recorded until said");
+    // Converting the project is refused while it is unsettled.
+    let why = s.run("crs.convert", &json!({ "horizontal": 3123, "vertical": 3855 })).unwrap_err();
+    assert!(why.contains("site.las says it is in PRS92 / Philippines zone 3"), "{why}");
+    let panels = s.snapshot("panels");
+    assert!(panels.contains("Convert from PRS92 / Philippines zone 3") && panels.contains("It is in WGS 84 / UTM zone 51N"), "{panels}");
+    // The file is right: convert it.
+    s.run("crs.file", &json!({ "name": "site.las", "horizontal": 3123, "vertical": 3855 })).unwrap();
+    assert!(message(&s).contains("Converting site.las from PRS92 / Philippines zone 3"), "{}", message(&s));
+    assert!(s.run("crs.file", &json!({ "name": "site.las", "horizontal": 3123, "vertical": 3855 })).unwrap_err().contains("being converted"));
+    let converted = finish_conversions(&mut s);
+    assert_eq!(s.scene(scene).unwrap().tree.origin, converted[0].tree.origin);
+    // Alone, the view's origin went with it.
+    assert_eq!(s.origin(), converted[0].tree.origin);
+    assert!(near(s.origin(), crs::convert(SITE, ptm3(), utm()).unwrap(), 50.0), "{:?}", s.origin());
+    assert_eq!(project(&s)["crs"]["files"]["site.las"], json!({ "horizontal": 3123, "vertical": 3855 }));
+    assert!(s.snapshot("panels").contains("site.las: its file is in PRS92 / Philippines zone 3, shown converted."));
+    assert!(s.run("crs.file", &json!({ "name": "site.las", "horizontal": 32651, "vertical": 3855 })).unwrap_err().contains("was converted from"));
+}
+
+#[test]
+fn saying_it_is_in_the_project_system_settles_it() {
+    let (mut s, _) = utm_project_opening(ptm3());
+    s.run("crs.file", &json!({ "name": "site.las", "horizontal": 32651, "vertical": 3855 })).unwrap();
+    assert!(message(&s).contains("site.las is taken to be in the project's WGS 84 / UTM zone 51N"), "{}", message(&s));
+    assert!(s.take_analyses().is_empty());
+    assert_eq!(project(&s)["crs"]["files"]["site.las"], json!({ "horizontal": 32651, "vertical": 3855 }));
+    assert!(s.snapshot("panels").contains("site.las: in the project's system."));
+    s.run("crs.convert", &json!({ "horizontal": 3123, "vertical": 3855 })).unwrap();
+}
+
+#[test]
+fn heights_the_file_does_not_state_are_named_on_the_convert_button() {
+    let (s, _) = utm_project_opening(Crs::from_epsg(3123, 0).unwrap());
+    let panels = s.snapshot("panels");
+    assert!(panels.contains("heights taken as egm2008 heights (epsg:3855): the file does not say"), "{panels}");
+}
+
+#[test]
+fn a_file_stating_a_system_sets_the_pick_when_the_project_has_none() {
+    let mut s = Session::new();
+    s.crs_file_records("site.las", &Crs::from_epsg(32651, 0).unwrap().las_records());
+    s.scene_open("site.las", site().tree);
+    assert!(message(&s).contains("site.las says it is in WGS 84 / UTM zone 51N (EPSG:32651), heights not stated. Press Set"), "{}", message(&s));
+    assert_eq!(s.crs(), None, "nothing is set until Set is pressed");
+    assert!(s.snapshot("panels").contains("Say the coordinates are in WGS 84 / UTM zone 51N (EPSG:32651), EGM2008 heights"));
+    s.run("crs.set", &json!({ "horizontal": 32651, "vertical": 3855 })).unwrap();
+    assert_eq!(project(&s)["crs"]["files"]["site.las"], json!({ "horizontal": 32651, "vertical": 3855 }));
+}
+
+#[test]
+fn setting_the_project_system_leaves_a_file_stating_another_unsettled() {
+    let mut s = Session::new();
+    s.crs_file_records("site.las", &ptm3().las_records());
+    s.scene_open("site.las", site().tree);
+    s.run("crs.set", &json!({ "horizontal": 32651, "vertical": 3855 })).unwrap();
+    let said = message(&s);
+    assert!(said.contains("The project is in WGS 84 / UTM zone 51N") && said.contains("site.las says it is in PRS92 / Philippines zone 3"), "{said}");
+    assert!(project(&s)["crs"]["files"].get("site.las").is_none());
+}
+
+#[test]
+fn latitude_and_longitude_or_an_unknown_system_are_only_said() {
+    let mut s = Session::new();
+    s.crs_file_records("site.las", &Crs::from_epsg(4326, 3855).unwrap().las_records());
+    s.scene_open("site.las", site().tree);
+    assert!(message(&s).contains("latitude and longitude, and a project is in metres"), "{}", message(&s));
+    assert!(s.snapshot("panels").contains("Say the coordinates are in PRS92 / Philippines zone 3"), "the pick is left alone");
+    let luzon = alidian_core::io::Vlr { user: "LASF_Projection".into(), record: 2112, description: String::new(), data: br#"PROJCS["Luzon 1911 / Philippines zone III",UNIT["metre",1],AUTHORITY["EPSG","25393"]]"#.to_vec() };
+    s.crs_file_records("old.las", &[luzon]);
+    s.scene_open("old.las", site().tree);
+    assert!(message(&s).contains("old.las says it is in Luzon 1911 / Philippines zone III (EPSG:25393), which Alidian does not know."), "{}", message(&s));
+    // With a system, such a file is taken to be in it, and that is said.
+    s.run("crs.set", &json!({ "horizontal": 3123, "vertical": 3855 })).unwrap();
+    assert_eq!(project(&s)["crs"]["files"]["old.las"], json!({ "horizontal": 3123, "vertical": 3855 }));
+    s.crs_file_records("other.las", &[]);
+    s.scene_open("other.las", site().tree);
+    assert!(message(&s).contains("other.las names no coordinate system: it is taken to be in the project's PRS92 / Philippines zone 3"), "{}", message(&s));
+}
+
+#[test]
+fn crs_file_refusals() {
+    let (mut s, _) = opened();
+    assert!(s.run("crs.file", &json!({ "name": "site.las", "horizontal": 3123 })).unwrap_err().contains("crs.set"));
+    s.run("crs.set", &json!({ "horizontal": 3123, "vertical": 3855 })).unwrap();
+    assert!(s.run("crs.file", &json!({ "name": "other.las", "horizontal": 3123 })).unwrap_err().contains("No open cloud is called other.las"));
+    assert!(s.run("crs.file", &json!({ "name": "site.las" })).is_err());
+    assert!(s.run("crs.file", &json!({ "name": "site.las", "horizontal": 27700 })).unwrap_err().contains("not one of the systems"));
+}

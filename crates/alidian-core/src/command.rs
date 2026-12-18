@@ -237,6 +237,7 @@ static COMMANDS: &[Spec] = &[
     spec("crs.convert", "Convert the project to another coordinate system", "Survey", &[], false),
     spec("crs.point", "Convert one point between coordinate systems", "Survey", &[], false),
     spec("crs.choose", "Pick a coordinate system in the Survey panel", "Survey", &[], false),
+    spec("crs.file", "Say which coordinate system one open cloud's file is in", "Survey", &[], false),
     spec("view.hide_noise", "Hide or show points classed as noise", "View", &[], true),
     spec("review.comment", "Pin a review comment to the selection or the marked place", "Work", &[], true),
     spec("review.resolve", "Mark an issue resolved", "Work", &[], false),

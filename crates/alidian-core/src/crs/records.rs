@@ -299,7 +299,7 @@ const USER_DEFINED: u16 = 32767;
 const METRE: u16 = 9001;
 
 fn from_keys(data: &[u8]) -> Stated {
-    let words: Vec<u16> = data.chunks_exact(2).map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
+    let words: Vec<u16> = data.as_chunks::<2>().0.iter().map(|w| u16::from_le_bytes(*w)).collect();
     if words.len() < 4 || words[0] != 1 {
         return Stated::Nothing;
     }
@@ -308,7 +308,7 @@ fn from_keys(data: &[u8]) -> Stated {
         return Stated::Nothing;
     }
     // Only values held in the directory itself (location 0) are codes.
-    let key = |id: u16| words[4..4 + 4 * count].chunks_exact(4).find(|e| e[0] == id && e[1] == 0).map(|e| e[3]);
+    let key = |id: u16| words[4..4 + 4 * count].as_chunks::<4>().0.iter().find(|e| e[0] == id && e[1] == 0).map(|e| e[3]);
     let code = key(PROJECTED_KEY).or_else(|| key(GEOGRAPHIC_KEY));
     let horizontal = match code {
         Some(USER_DEFINED) => return Stated::Unknown("a system the file defines itself".into()),

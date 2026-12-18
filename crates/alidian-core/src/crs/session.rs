@@ -2,6 +2,7 @@
 //! the clouds, the drawing, measurements, clip boxes and control points to
 //! another, clouds opened later following the project, and the panel block.
 
+use super::records::{stated, Stated};
 use super::{convert, parse_angle, Crs, Horizontal, Vertical};
 use crate::analysis::session::Follow;
 use crate::analysis::Job;
@@ -17,8 +18,12 @@ use std::collections::BTreeMap;
 pub struct CrsState {
     /// The project's system; none when it was never said.
     pub system: Option<Crs>,
-    /// The system each cloud's file is in, by the cloud's name.
+    /// The system each cloud's file is in, by the cloud's name. An open
+    /// cloud missing here, in a project with a system, states another
+    /// system in its file: it waits for `crs.file`.
     pub files: BTreeMap<String, Crs>,
+    /// What each file's own records say, by the cloud's name.
+    pub stated: BTreeMap<String, Stated>,
     /// The panel's picks for Set and Convert.
     pub pick: Option<Crs>,
     /// Clouds being converted, to the system they will be in.
@@ -189,6 +194,7 @@ impl Session {
             "crs.convert" => self.crs_convert(args),
             "crs.point" => self.crs_point(args),
             "crs.choose" => self.crs_choose(args),
+            "crs.file" => self.crs_file(args),
             _ => return None,
         };
         if result.is_ok() {
@@ -227,13 +233,110 @@ impl Session {
                 self.say("The project has no coordinate system now: nothing was moved.");
             }
             Some(t) => {
-                for (_, name) in self.crs_open_clouds() {
-                    self.crs.files.insert(name, t);
-                }
                 self.crs.pick = Some(t);
-                self.say(&format!("The project is in {}: nothing was moved.", t.name()));
+                // Each open cloud meets the system as if opened now: a file
+                // stating another one is left for `crs.file`.
+                let mut notes = vec![format!("The project is in {}: nothing was moved.", t.name())];
+                for (_, name) in self.crs_open_clouds() {
+                    self.crs.files.remove(&name);
+                    let (recorded, note) = self.crs_meet(&name, t);
+                    if !recorded {
+                        notes.push(note);
+                    }
+                }
+                self.say(&notes.join(" "));
             }
         }
+        Ok(())
+    }
+
+    /// What a cloud's file says, as read when it opened.
+    fn crs_stated(&self, name: &str) -> Stated {
+        self.crs.stated.get(name).cloned().unwrap_or(Stated::Nothing)
+    }
+
+    /// The records a cloud's file holds, given before it opens: what they
+    /// say is offered or compared with the project's system when it does.
+    pub fn crs_file_records(&mut self, name: &str, records: &[crate::io::Vlr]) {
+        self.crs.stated.insert(name.to_string(), stated(records));
+    }
+
+    /// A cloud with no recorded system meets the project's: recorded when its
+    /// file states the same system, none, or one Alidian does not know; left
+    /// for `crs.file` when it states another. True when recorded, and the note.
+    fn crs_meet(&mut self, name: &str, system: Crs) -> (bool, String) {
+        let stated = self.crs_stated(name);
+        let note = match &stated {
+            Stated::Known(h, heights) if *h == system.horizontal && heights.vertical().is_none_or(|v| v == system.vertical) => format!("{name} says it is in {}, as the project.", stated.describe()),
+            Stated::Known(..) => {
+                return (false, format!("{name} says it is in {}, but the project is in {}. Nothing was moved: in the Survey panel, convert it if the file is right, or say it is in the project's system.", stated.describe(), system.name()));
+            }
+            Stated::Unknown(what) => format!("{name} says it is in {what}, which Alidian does not know: it is taken to be in the project's {}.", system.name()),
+            Stated::Nothing => format!("{name} names no coordinate system: it is taken to be in the project's {}.", system.name()),
+        };
+        self.crs.files.insert(name.to_string(), system);
+        (true, note)
+    }
+
+    /// A cloud opened in a project with no system: what its file says, with
+    /// the panel's pick set to it when a project could be in it.
+    fn crs_offer(&mut self, name: &str) -> Option<String> {
+        let stated = self.crs_stated(name);
+        match &stated {
+            Stated::Known(h, heights) if !h.geographic() => {
+                let pick = self.crs.pick.unwrap_or(FIRST_PICK);
+                self.crs.pick = Some(Crs::new(*h, heights.vertical().unwrap_or(pick.vertical)));
+                Some(format!("{name} says it is in {}. Press Set in the Survey panel to use it.", stated.describe()))
+            }
+            Stated::Known(..) => Some(format!("{name} says it is in {}: latitude and longitude, and a project is in metres. Pick the project's system in the Survey panel.", stated.describe())),
+            Stated::Unknown(what) => Some(format!("{name} says it is in {what}, which Alidian does not know.")),
+            Stated::Nothing => None,
+        }
+    }
+
+    /// Say which system one open cloud's file is in: recorded, and the cloud
+    /// converted to the project's system when it is another.
+    fn crs_file(&mut self, args: &Value) -> Result<(), String> {
+        let name = args.get("name").and_then(Value::as_str).ok_or("This needs the cloud's \"name\", as the Files panel shows it.")?.to_string();
+        let file = system_of(args)?.ok_or("Say which system the file is in, by its EPSG code.")?;
+        let system = self.crs.system.ok_or("Say which system the project is in first (crs.set): the cloud is then converted to it.")?;
+        let scene = self.crs_open_clouds().into_iter().find(|(_, n)| *n == name).map(|(id, _)| id).ok_or_else(|| format!("No open cloud is called {name}."))?;
+        if self.crs.converting.contains_key(&scene) {
+            return Err(format!("{name} is being converted: wait for it to finish."));
+        }
+        if let Some(was) = self.crs.files.get(&name).filter(|f| **f != system) {
+            return Err(format!("{name} was converted from {} already: close it and open it again to say another system.", was.name()));
+        }
+        if let Some(busy) = self.analyses.running_on(scene) {
+            return Err(format!("{name} is busy with {busy}: wait for it to finish."));
+        }
+        if file != system {
+            self.crs_convert_cloud(scene, file, system)?;
+        } else {
+            self.say(&format!("{name} is taken to be in the project's {}: nothing was moved.", system.name()));
+        }
+        self.crs.files.insert(name, file);
+        Ok(())
+    }
+
+    /// Queue a cloud's conversion from its file's system to the project's,
+    /// once every corner of it can be converted.
+    fn crs_convert_cloud(&mut self, scene: u32, file: Crs, system: Crs) -> Result<(), String> {
+        let (name, origin, tree_corners) = self.scene(scene).map(|s| (s.name.clone(), s.tree.origin, corners(&s.tree))).ok_or("That cloud is not open.")?;
+        if let Some(why) = tree_corners.iter().find_map(|c| convert(*c, file, system).err()) {
+            return Err(format!("{name} is in {} and cannot be converted to the project's {}: {why} It is shown as its file holds it.", file.name(), system.name()));
+        }
+        let alone = self.scenes().count() == 1;
+        let number = self.analysis_queue(scene, Job::Convert { from: file, to: system }).map_err(|why| format!("{name} could not be converted to the project's system: {why}"))?;
+        self.analyses.follow.insert(number, Follow::Convert);
+        self.crs.converting.insert(scene, system);
+        // The first cloud set the view's origin in its file's system.
+        if alone {
+            if let Ok(o) = convert(origin, file, system) {
+                self.origin_set(o.map(f64::floor));
+            }
+        }
+        self.say(&format!("Converting {name} from {} to the project's {}.", file.name(), system.name()));
         Ok(())
     }
 
@@ -248,6 +351,9 @@ impl Session {
             return Err("A recording's frames have no place on the map: close the recording before converting.".into());
         }
         let clouds = self.crs_open_clouds();
+        if let Some((_, name)) = clouds.iter().find(|(_, name)| !self.crs.files.contains_key(name)) {
+            return Err(format!("{name} says it is in {}: say which system it is in first (the Survey panel, or crs.file).", self.crs_stated(name).describe()));
+        }
         for (scene, name) in &clouds {
             if let Some(busy) = self.analyses.running_on(*scene) {
                 return Err(format!("{name} is busy with {busy}: wait for it to finish."));
@@ -322,41 +428,34 @@ impl Session {
         Ok(())
     }
 
-    /// A cloud opened in a project with a system: its file is in the system
-    /// recorded under its name (or the project's, now recorded), and it is
-    /// converted at once when that is not the project's.
+    /// A cloud opened. With no project system, what its file says is offered.
+    /// With one, a system recorded under its name is its file's, and it is
+    /// converted at once when that is not the project's; with none recorded,
+    /// it meets the project's system (`crs_meet`).
     pub(crate) fn crs_cloud_opened(&mut self, scene: u32) {
-        let Some(system) = self.crs.system else {
-            return;
-        };
         if self.opening_frame {
             return;
         }
-        let Some((name, origin, tree_corners)) = self.scene(scene).map(|s| (s.name.clone(), s.tree.origin, corners(&s.tree))) else {
+        let Some(name) = self.scene(scene).map(|s| s.name.clone()) else {
             return;
         };
-        let file = *self.crs.files.entry(name.clone()).or_insert(system);
-        if file == system {
-            return;
-        }
-        if let Some(why) = tree_corners.iter().find_map(|c| convert(*c, file, system).err()) {
-            self.say(&format!("{name} is in {} and cannot be converted to the project's {}: {why} It is shown as its file holds it.", file.name(), system.name()));
-            return;
-        }
-        let alone = self.scenes().count() == 1;
-        match self.analysis_queue(scene, Job::Convert { from: file, to: system }) {
-            Ok(number) => {
-                self.analyses.follow.insert(number, Follow::Convert);
-                self.crs.converting.insert(scene, system);
-                // The first cloud set the view's origin in its file's system.
-                if alone {
-                    if let Ok(o) = convert(origin, file, system) {
-                        self.origin_set(o.map(f64::floor));
-                    }
-                }
-                self.say(&format!("Converting {name} from {} to the project's {}.", file.name(), system.name()));
+        let Some(system) = self.crs.system else {
+            if let Some(note) = self.crs_offer(&name) {
+                self.say(&note);
             }
-            Err(why) => self.say(&format!("{name} could not be converted to the project's system: {why}")),
+            return;
+        };
+        match self.crs.files.get(&name).copied() {
+            Some(file) if file == system => {}
+            Some(file) => {
+                if let Err(why) = self.crs_convert_cloud(scene, file, system) {
+                    self.say(&why);
+                }
+            }
+            None => {
+                let (_, note) = self.crs_meet(&name, system);
+                self.say(&note);
+            }
         }
     }
 
@@ -425,6 +524,18 @@ impl Session {
             let name = self.scene(*scene).map(|s| s.name.clone()).unwrap_or_default();
             items.push(text(format!("Converting {name} to {}.", to.horizontal.name()), "dim"));
         }
+        if let Some(system) = self.crs.system {
+            for (scene, name) in self.crs_open_clouds() {
+                if self.crs.converting.contains_key(&scene) {
+                    continue;
+                }
+                match self.crs.files.get(&name) {
+                    Some(file) if *file == system => items.push(text(format!("{name}: in the project's system."), "dim")),
+                    Some(file) => items.push(text(format!("{name}: its file is in {}, shown converted.", file.horizontal.name()), "dim")),
+                    None => items.extend(self.crs_unresolved_items(&name, system)),
+                }
+            }
+        }
         items.push(labelled(Widget::Select { label: "System".into(), value: pick.horizontal.label(), options: Horizontal::PROJECTED.iter().map(|h| h.label()).collect(), run: with("crs.choose", json!({}), "horizontal") }));
         items.push(labelled(Widget::Select { label: "Heights".into(), value: pick.vertical.label().into(), options: vec![Vertical::Egm2008.label().into(), Vertical::Ellipsoidal.label().into()], run: with("crs.choose", json!({}), "vertical") }));
         let codes = json!({ "horizontal": pick.horizontal.epsg(), "vertical": pick.vertical.epsg().unwrap_or(0) });
@@ -445,6 +556,21 @@ impl Session {
             items.push(text(line.clone(), "plain"));
         }
         items.push(text("PRS92 to WGS 84 is EPSG:15708, good to about 5 cm. EGM2008 heights are close to mean sea level but not every survey's MSL: check them against a local benchmark.", "dim"));
+        items
+    }
+
+    /// A cloud whose file states another system than the project's: the
+    /// warning, and the two ways to settle it.
+    fn crs_unresolved_items(&self, name: &str, system: Crs) -> Vec<Widget> {
+        let stated = self.crs_stated(name);
+        let mut items = vec![text(format!("{name} says it is in {}. The project is in {}: nothing was moved.", stated.describe(), system.name()), "warn")];
+        let codes = |c: Crs| json!({ "name": name, "horizontal": c.horizontal.epsg(), "vertical": c.vertical.epsg().unwrap_or(0) });
+        if let Stated::Known(h, heights) = &stated {
+            let from = Crs::new(*h, heights.vertical().unwrap_or(system.vertical));
+            let assumed = if heights.vertical().is_none() { format!(" (heights taken as {}: the file does not say)", from.vertical.label().to_lowercase()) } else { String::new() };
+            items.push(button(&format!("Convert from {}", h.name()), &format!("The file is right: convert {name} from {}{assumed} to the project's {}", from.name(), system.name()), run("crs.file", codes(from))));
+        }
+        items.push(button(&format!("It is in {}", system.horizontal.name()), &format!("The file's record is wrong: {name} is in the project's {}, moving nothing", system.name()), run("crs.file", codes(system))));
         items
     }
 

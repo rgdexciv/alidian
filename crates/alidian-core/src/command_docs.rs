@@ -304,6 +304,15 @@ static TABLE: &[Doc] = &[
         ],
         r#"{"text": "PRS92: 14 22 28.61221, 121 00 55.86565, 15.386"}"#,
     ),
+    d(
+        "crs.file",
+        &[
+            r("name", T, "The open cloud, by its name as the Files panel shows it."),
+            r("horizontal", W, "The system its file is in, by EPSG code: 3121 to 3125, 32651, 4326 or 4683. When it is not the project's, the cloud is converted to the project's (the project needs a system: crs.set)."),
+            o("vertical", W, "3855 for EGM2008 heights; 0 or left out, ellipsoidal."),
+        ],
+        r#"{"name": "site.las", "horizontal": 32651, "vertical": 3855}"#,
+    ),
     d("crs.choose", &[o("horizontal", Any, "The system picked in the panel: an EPSG code or the option's text."), o("vertical", Any, "The heights picked: 3855 or 0, or the option's text.")], r#"{"horizontal": 3123}"#),
     d("measure.add", &[r("kind", T, "point, distance, path, area, height, angle or slope."), r("points", List, "Its points in world coordinates, each [x, y, z]: 1 for a point; 2 for a distance, height or slope; 3 for an angle (the corner in the middle); 2 or more for a path; 3 or more for an area."), o("name", T, "Its name; left out, the kind's next, such as Distance 3.")], r#"{"kind": "distance", "points": [[512000, 4649000, 100], [512003, 4649004, 100]]}"#),
     d("measure.delete", &[r("id", W, "The measurement's number, from the measure topic.")], r#"{"id": 1}"#),
