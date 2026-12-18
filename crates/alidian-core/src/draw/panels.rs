@@ -252,6 +252,21 @@ impl Session {
         }
 
         out.extend(self.drawn_list());
+        // Onto another project of the same place: last month's work onto this month's scan.
+        if !self.other_tabs.is_empty() && !d.objects.is_empty() {
+            out.push(heading("Copy to another project"));
+            let picked = d.selected.len();
+            for (id, name) in &self.other_tabs {
+                out.push(row(
+                    name,
+                    vec![
+                        unless(button(&format!("Selected ({picked})"), &format!("Copy the selected objects to {name}"), run("draw.copy_to", json!({ "id": id }))), picked == 0),
+                        button("All", &format!("Copy every drawn object to {name}"), run("draw.copy_to", json!({ "id": id, "which": "all" }))),
+                    ],
+                ));
+            }
+            out.push(text("Only onto a project whose clouds are in the same place: objects keep their coordinates.", "dim"));
+        }
         out
     }
 

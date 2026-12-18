@@ -1495,6 +1495,31 @@ impl Session {
         }
     }
 
+    /// Put copies of objects from another project here, as one step Undo
+    /// takes back: each gets an id of this project's, links between the copies
+    /// follow them (links to objects not copied go), and what tied them to
+    /// that project (a recording's frame or track, a task) is let go. `labels`
+    /// says which label each takes here. How many were put in.
+    pub(crate) fn objects_paste(&mut self, objects: Vec<Object>, labels: &std::collections::BTreeMap<String, String>, from: &str) -> Result<usize, String> {
+        let renamed: HashMap<ObjectId, ObjectId> = objects.iter().map(|o| (o.id.clone(), self.drawing.ids.next())).collect();
+        let mut changes = Vec::with_capacity(objects.len());
+        for o in objects {
+            let id = renamed[&o.id].clone();
+            let mut copy = Object::new(id.clone(), o.name, o.shape, None);
+            copy.label = o.label.and_then(|l| labels.get(&l).cloned());
+            copy.attrs = o.attrs;
+            copy.links = o.links.into_iter().filter_map(|l| Some(super::Link { kind: l.kind, to: renamed.get(&l.to)?.clone() })).collect();
+            changes.push((id, Some(copy)));
+        }
+        let n = changes.len();
+        if !self.step(&format!("Copy from {from}"), changes)? {
+            return Ok(0);
+        }
+        self.touch_all(&["draw", "labels"]);
+        self.say(&format!("Copied {n} object{} from {from}: Undo takes {} back.", if n == 1 { "" } else { "s" }, if n == 1 { "it" } else { "them" }));
+        Ok(n)
+    }
+
     /// Every drawn object, the one being drawn, the snap mark and the edit
     /// handles, for one view.
     pub fn draw_overlay(&self, view: usize) -> Overlay {

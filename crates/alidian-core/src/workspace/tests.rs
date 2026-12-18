@@ -675,3 +675,61 @@ fn a_label_list_is_taken_up_from_another_project() {
     assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
 }
 
+#[test]
+fn drawn_objects_are_copied_only_onto_a_project_of_the_same_place() {
+    let mut w = ws();
+    cloud(&mut w, "june.las", [0.0, 0.0, 0.0]);
+    w.run("label.class_add", &json!({ "geometry": "line" })).unwrap();
+    let own = w.session.labels.taxonomy.classes.last().unwrap().id.clone();
+    let edge = w.run("draw.add", &json!({ "shape": { "kind": "polyline", "points": [[1, 1, 0], [9, 1, 0]] }, "label": own })).unwrap()["id"].as_str().unwrap().to_string();
+    let car = w.run("draw.add", &json!({ "shape": { "kind": "cuboid", "center": [5, 5, 1], "size": [4, 2, 1.5] }, "label": "car" })).unwrap()["id"].as_str().unwrap().to_string();
+    w.run("draw.select", &json!({ "id": car })).unwrap();
+    // July: the same place.
+    w.run("project.new", &Value::Null).unwrap();
+    // No cloud there yet: refused, it cannot be checked.
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    let why = w.run("draw.copy_to", &json!({ "id": 2 })).unwrap_err();
+    assert!(why.contains("cloud first"), "{why}");
+    w.run("project.switch", &json!({ "id": 2 })).unwrap();
+    cloud(&mut w, "july.las", [0.5, 0.0, 0.0]);
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    // The selection only.
+    let said = w.run("draw.copy_to", &json!({ "id": 2 })).unwrap();
+    assert!(said["said"].as_str().unwrap().contains("Copied 1 object"), "{said}");
+    let july = w.session_of(2).unwrap();
+    assert_eq!(july.drawing.objects.len(), 1);
+    let copy = july.drawing.objects.iter().next().unwrap();
+    assert_ne!(copy.id.0, car, "a fresh id of its own project");
+    assert_eq!(copy.label.as_deref(), Some("car"));
+    // Then everything: the label July lacked comes along.
+    w.run("draw.copy_to", &json!({ "id": 2, "which": "all" })).unwrap();
+    let july = w.session_of(2).unwrap();
+    assert_eq!(july.drawing.objects.len(), 3);
+    assert!(july.labels.taxonomy.find(&own).is_some(), "the line's label was added");
+    assert!(july.drawing.objects.iter().all(|o| o.id.0 != edge && o.id.0 != car));
+    // Undo in July takes the copies back, the last step first.
+    w.run("project.switch", &json!({ "id": 2 })).unwrap();
+    w.run("edit.undo", &Value::Null).unwrap();
+    assert_eq!(objects(&w.session), 1);
+    // Another place: refused, nothing copied.
+    w.run("project.new", &Value::Null).unwrap();
+    cloud(&mut w, "autzen.las", [600_000.0, 0.0, 0.0]);
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    let why = w.run("draw.copy_to", &json!({ "id": 3, "which": "all" })).unwrap_err();
+    assert!(why.contains("not the same place") && why.contains("600 km"), "{why}");
+    assert_eq!(objects(w.session_of(3).unwrap()), 0);
+    // Nothing selected, a bad which, its own tab: refused.
+    w.run("draw.select_none", &Value::Null).unwrap();
+    assert!(w.run("draw.copy_to", &json!({ "id": 2 })).unwrap_err().contains("Select"));
+    assert!(w.run("draw.copy_to", &json!({ "id": 2, "which": "some" })).is_err());
+    assert!(w.run("draw.copy_to", &json!({ "id": 1, "which": "all" })).is_err());
+    // The Draw panel offers it.
+    let panel = serde_json::to_value(w.session.panels()).unwrap();
+    let draw = panel.as_array().unwrap().iter().find(|p| p["id"] == "draw").unwrap().to_string();
+    assert!(draw.contains("Copy to another project"), "{draw}");
+    // An agent copies at Work, from its own tab.
+    allow(&mut w, "work");
+    let done = call(&mut w, "Claude", "run", json!({ "id": "draw.copy_to", "args": { "id": 2, "which": "all" } }));
+    assert_eq!(done["ok"], true, "{done}");
+}
+

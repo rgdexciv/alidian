@@ -337,6 +337,7 @@ static COMMANDS: &[Spec] = &[
     spec("project.rename", "Name this project", "Projects", &[], false),
     spec("project.move", "Move a project's tab along the strip", "Projects", &[], false),
     spec("labels.copy_from", "Take up the labels of another project", "Labels", &[], false),
+    spec("draw.copy_to", "Copy drawn objects to another project of the same place", "Draw", &[], false),
     spec("project.tab_1", "Go to the first project", "Projects", &["Alt+Shift+1"], true),
     spec("project.tab_2", "Go to the second project", "Projects", &["Alt+Shift+2"], true),
     spec("project.tab_3", "Go to the third project", "Projects", &["Alt+Shift+3"], true),
@@ -743,7 +744,7 @@ impl Session {
             }
             "settings.reset" => self.apply_settings(Settings::default()),
             // The tabs are the workspace's: it carries these out once this call is over.
-            id if (id.starts_with("project.") || id == "labels.copy_from") && find(id).is_some() => {
+            id if (id.starts_with("project.") || id == "labels.copy_from" || id == "draw.copy_to") && find(id).is_some() => {
                 crate::command_docs::check(id, args)?;
                 // Only the user's own command or key changes tabs from here: an
                 // agent changes tabs by the tabs' own commands, and a recipe's

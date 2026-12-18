@@ -521,6 +521,12 @@ impl Workspace {
                 let said = self.labels_from(front, args)?;
                 Ok(json!({ "said": said }))
             }
+            "draw.copy_to" => {
+                let front = self.front;
+                let said = self.copy_objects(front, args)?;
+                self.session.say(&said);
+                Ok(json!({ "said": said }))
+            }
             "project.move" => {
                 let which = self.named(args, self.front)?;
                 let to = args.get("to").and_then(Value::as_u64).ok_or("This needs \"to\": the place along the strip, from 0.")? as usize;
@@ -541,7 +547,7 @@ impl Workspace {
 
     /// Commands the workspace carries out itself: the tabs', and taking up another project's labels.
     fn is_tabs_own(id: &str) -> bool {
-        (id.starts_with("project.") || id == "labels.copy_from") && crate::command::find(id).is_some()
+        (id.starts_with("project.") || id == "labels.copy_from" || id == "draw.copy_to") && crate::command::find(id).is_some()
     }
 
     /// Take up the labels of tab `from` in tab `into`. Says what was done.
@@ -564,6 +570,72 @@ impl Workspace {
         let said = self.session.message.clone();
         self.leave();
         done.map(|_| said)
+    }
+
+    /// Copy drawn objects of tab `from` to the tab `args` names, when its
+    /// clouds are in the same place. Says what was done.
+    fn copy_objects(&mut self, from: u32, args: &Value) -> Result<String, String> {
+        let to = args.get("id").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| self.tab(*n).is_some()).ok_or("There is no such project open: the tabs topic lists them.")?;
+        if to == from {
+            return Err("Those objects are in this project already.".into());
+        }
+        let all = match args.get("which").and_then(Value::as_str).unwrap_or("selected") {
+            "selected" => false,
+            "all" => true,
+            _ => return Err("Which objects: selected or all.".into()),
+        };
+        let (from_name, to_name) = (self.name_of(from), self.name_of(to));
+        let s = self.session_of(from).ok_or("That project is no longer open.")?;
+        let objects: Vec<crate::draw::Object> = s.drawing.objects.iter().filter(|o| all || s.drawing.selected.contains(&o.id)).cloned().collect();
+        if objects.is_empty() {
+            return Err(if all { "There is nothing drawn to copy.".into() } else { "Select the objects to copy, or copy all of them.".into() });
+        }
+        let classes: Vec<crate::annotate::LabelClass> = s.labels.taxonomy.classes.clone();
+        // Where the objects are, and where the other project's clouds are.
+        let lo_hi = objects.iter().flat_map(|o| crate::draw::corners(&o.shape)).fold(None, |b: Option<(glam::DVec3, glam::DVec3)>, p| Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))));
+        let (lo, hi) = lo_hi.ok_or("There is nothing drawn to copy.")?;
+        let target = self.session_of(to).ok_or("That project is no longer open.")?;
+        let clouds = target.scenes().filter_map(|(id, _)| target.scene_box(id)).fold(None, |b: Option<(glam::DVec3, glam::DVec3)>, (a, z)| Some(b.map_or((a, z), |(lo, hi)| (lo.min(a), hi.max(z)))));
+        let (clo, chi) = clouds.ok_or_else(|| format!("Open {to_name}'s cloud first: objects are copied only onto a project of the same place, and Alidian checks that by its clouds."))?;
+        // The same place: the objects' box meets the clouds' box, give or take 25 m.
+        let pad = glam::DVec3::splat(25.0);
+        let meets = (0..3).all(|k| lo[k] <= chi[k] + pad[k] && hi[k] >= clo[k] - pad[k]);
+        if !meets {
+            let gap = ((lo + hi) * 0.5 - (clo + chi) * 0.5).length();
+            let far = if gap >= 1000.0 { format!("{:.0} km", gap / 1000.0) } else { format!("{gap:.0} m") };
+            return Err(format!("{from_name} and {to_name} are not the same place: the objects are {far} from {to_name}'s clouds, so they were not copied."));
+        }
+        // Each label goes with its objects: the same id there, else the same name, else it is added.
+        let used: std::collections::BTreeSet<String> = objects.iter().filter_map(|o| o.label.clone()).collect();
+        let mut labels = BTreeMap::new();
+        let mut adding = Vec::new();
+        for id in used {
+            let Some(class) = classes.iter().find(|c| c.id == id) else {
+                continue;
+            };
+            let there = &target.labels.taxonomy;
+            match there.find(&id).map(|c| c.id.clone()).or_else(|| there.classes.iter().find(|c| c.name.eq_ignore_ascii_case(&class.name)).map(|c| c.id.clone())) {
+                Some(here) => {
+                    labels.insert(id, here);
+                }
+                None => {
+                    labels.insert(id.clone(), id);
+                    adding.push(class.clone());
+                }
+            }
+        }
+        if !self.enter(to) {
+            return Err("That project is no longer open.".into());
+        }
+        let done = (|| {
+            if !adding.is_empty() {
+                self.session.labels_take(adding, false, &from_name)?;
+            }
+            self.session.objects_paste(objects, &labels, &from_name)
+        })();
+        self.leave();
+        let n = done?;
+        Ok(format!("Copied {n} object{} to {to_name}.", if n == 1 { "" } else { "s" }))
     }
 
     /// Keep the project in front told which other projects are open (for the Labels panel).
@@ -697,6 +769,18 @@ impl Workspace {
         }
     }
 
+    /// The other project a command of an agent's reaches (`id`) lets agents in
+    /// too. Agents' settings are the user's and the same in every project;
+    /// this holds should that ever change.
+    fn agents_reach(&self, args: &Value) -> Result<(), String> {
+        let other = args.get("id").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+        match other.and_then(|id| self.session_of(id)) {
+            Some(s) if !s.agents.settings.allow => Err(crate::agent::NOT_ALLOWED.into()),
+            Some(s) if s.agents.stopped => Err(crate::agent::STOPPED.into()),
+            _ => Ok(()),
+        }
+    }
+
     /// A tab command an agent runs: it moves the agent, and the user's view only when they were looking at the agent's tab.
     fn agent_tab_command(&mut self, home: u32, key: &str, name: &str, id: &str, args: &Value) -> Value {
         let done = self.agent_tab_inner(home, key, id, args);
@@ -785,10 +869,17 @@ impl Workspace {
                 Ok("Moved.".into())
             }
             "project.close_cancel" => Err("Only the user answers that question.".into()),
+            "draw.copy_to" => {
+                // Adds to another project, as one step Undo takes back there.
+                needs(Effect::Edit, "copies objects to another project", "Work")?;
+                self.agents_reach(args)?;
+                self.copy_objects(home, args)
+            }
             "labels.copy_from" => {
                 // Replacing the list removes labels: Full control's.
                 let replace = args.get("mode").and_then(Value::as_str) == Some("replace");
                 needs(if replace { Effect::Destroy } else { Effect::Edit }, if replace { "replaces this project's label list" } else { "adds labels to this project" }, if replace { "Full control" } else { "Work" })?;
+                self.agents_reach(args)?;
                 self.labels_from(home, args)
             }
             _ => {

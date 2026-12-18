@@ -365,6 +365,7 @@ static TABLE: &[Doc] = &[
     d("agents.watch", &[o("on", Bool, "Show agents' work as it happens (true) or not (false); left out, it flips.")], r#"{"on": true}"#),
     d("agents.follow", &[o("on", Bool, "Let the view follow agents' work (true) or not (false); left out, it flips. Either ends a pause.")], r#"{"on": true}"#),
     d("agents.locate", &[r("step", W, "The step's number, as the agents topic lists it.")], r#"{"step": 12}"#),
+    d("draw.copy_to", &[r("id", W, "The other project's tab, by its id from alidian_status (projects): its clouds must be in the same place."), o("which", T, "selected (the default) or all.")], r#"{"id": 2, "which": "all"}"#),
     d("labels.copy_from", &[r("id", W, "The other project's tab, by its id from alidian_status (projects)."), o("mode", T, "add (the labels this list lacks; the default) or replace (use its list instead).")], r#"{"id": 2, "mode": "add"}"#),
     d("project.switch", &[r("id", W, "The project's tab, by its id from alidian_status (projects) or the tabs.")], r#"{"id": 2}"#),
     d("project.close", &[o("id", W, "The tab to close; left out, the one you are in."), o("force", Bool, "Close even with changes not saved to a file.")], r#"{"id": 2}"#),

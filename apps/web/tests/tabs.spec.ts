@@ -157,3 +157,28 @@ test("the labels of another project are taken up from the Labels panel", async (
   await expect.poll(labels).toBe(mine);
   await expect(page.getByTestId("message")).toContainText("Added 1 label");
 });
+
+test("drawn objects are copied to a project of the same place, not to another place", async ({ page }) => {
+  await ready(page);
+  await open(page, "june.las", lasHills(5_000));
+  await expect.poll(async () => (await clouds(page)).length).toBe(1);
+  await line(page, 10);
+  await line(page, 20);
+  await page.getByTestId("tab-new").click();
+  await open(page, "july.las", lasHills(5_000, [3, 0, 0]));
+  await expect.poll(async () => (await clouds(page)).length).toBe(1);
+  await page.getByTestId("tab-new").click();
+  await open(page, "elsewhere.las", lasHills(5_000, [400_000, 0, 0]));
+  await expect.poll(async () => (await clouds(page)).length).toBe(1);
+  await page.getByTestId("project-tab").first().click();
+  await run(page, "layout.show_draw");
+  const panel = page.getByTestId("draw-panel");
+  await panel.getByRole("button", { name: "Copy every drawn object to july" }).click();
+  await expect(page.getByTestId("message")).toContainText("Copied 2 objects");
+  await panel.getByRole("button", { name: "Copy every drawn object to elsewhere" }).click();
+  await expect(page.getByTestId("message")).toContainText("not the same place");
+  await page.getByTestId("project-tab").nth(1).click();
+  expect(await objects(page)).toBe(2);
+  await page.getByTestId("project-tab").nth(2).click();
+  expect(await objects(page)).toBe(0);
+});
