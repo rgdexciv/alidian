@@ -62,7 +62,12 @@ fn objects(s: &Session) -> usize {
 }
 
 fn call(w: &mut Workspace, agent: &str, tool: &str, args: Value) -> Value {
-    serde_json::from_str(&w.agent_call(tool, &args.to_string(), agent)).unwrap()
+    serde_json::from_str(&w.agent_call(tool, &args.to_string(), agent, "")).unwrap()
+}
+
+/// A call from one connection of alidian-mcp (`who`).
+fn call_as(w: &mut Workspace, agent: &str, who: &str, tool: &str, args: Value) -> Value {
+    serde_json::from_str(&w.agent_call(tool, &args.to_string(), agent, who)).unwrap()
 }
 
 fn allow(w: &mut Workspace, level: &str) {
@@ -601,5 +606,32 @@ fn a_project_file_opened_onto_a_fresh_cloud_is_that_clouds_work() {
     draw_line(&mut w, 3.0);
     assert!(w.project_open(&file, "cars.alidian"));
     assert_eq!(w.tab_ids().len(), 2);
+}
+
+#[test]
+fn two_agents_giving_the_same_name_are_still_two() {
+    let mut w = ws();
+    allow(&mut w, "work");
+    // Two Claude sessions: both say "claude-code", each its own connection.
+    let first = call_as(&mut w, "claude-code", "c0-1", "state", json!({}));
+    assert_eq!(first["value"]["project"]["id"], 1);
+    let made = call_as(&mut w, "claude-code", "c0-1", "run", json!({ "id": "project.new" }));
+    assert_eq!(made["ok"], true, "{made}");
+    assert_eq!(w.front(), 2, "the user was watching the first one's tab");
+    // The second session starts where the user is now, not where the first went.
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    assert_eq!(call_as(&mut w, "claude-code", "c3-1", "state", json!({}))["value"]["project"]["id"], 1);
+    assert_eq!(call_as(&mut w, "claude-code", "c0-1", "state", json!({}))["value"]["project"]["id"], 2);
+    // Its tab is the first one's own; the second may not close it at Work.
+    let no = call_as(&mut w, "claude-code", "c3-1", "run", json!({ "id": "project.close", "args": { "id": 2 } }));
+    assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
+    let yes = call_as(&mut w, "claude-code", "c0-1", "run", json!({ "id": "project.close" }));
+    assert_eq!(yes["ok"], true, "{yes}");
+    // Each shows by the name it gave.
+    call_as(&mut w, "claude-code", "c3-1", "run", json!({ "id": "view.top" }));
+    assert_eq!(tabs(&w)["tabs"][0]["agent"]["name"], "Claude Code");
+    // A connection id cannot carry anything but letters, digits and dashes.
+    call_as(&mut w, "x", "c9-\"<script>", "state", json!({}));
+    assert!(w.names.keys().all(|k| k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ':')));
 }
 

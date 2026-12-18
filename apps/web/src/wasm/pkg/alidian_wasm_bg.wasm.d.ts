@@ -5,7 +5,7 @@ export const __wbg_engine_free: (a: number, b: number) => void;
 export const __wbg_importer_free: (a: number, b: number) => void;
 export const __wbg_sequencer_free: (a: number, b: number) => void;
 export const engine_agent_busy: (a: number, b: number, c: number) => void;
-export const engine_agent_call: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+export const engine_agent_call: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
 export const engine_agent_connected: (a: number, b: number, c: number) => void;
 export const engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
 export const engine_agent_gate: (a: number) => [number, number];
@@ -64,7 +64,7 @@ export const engine_painted_codes: (a: number, b: number, c: number, d: number) 
 export const engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const engine_project_json: (a: number) => [number, number];
 export const engine_project_open: (a: number, b: number, c: number, d: number, e: number) => number;
-export const engine_project_open_agent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+export const engine_project_open_agent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
 export const engine_project_restore: (a: number, b: number, c: number) => number;
 export const engine_project_saved: (a: number, b: number, c: number, d: number) => void;
 export const engine_recipe_file: (a: number, b: number, c: number) => [number, number];

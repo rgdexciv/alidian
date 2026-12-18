@@ -683,9 +683,11 @@ impl Engine {
     /// carries out what the reply plans (a picture, an export, an opening).
     /// The tool, its arguments as JSON text and the agent's name: arguments
     /// over the tool's limit are refused by their length, before they are read.
-    pub fn agent_call(&mut self, tool: &str, args: &str, agent: &str) -> String {
+    /// `who` is the agent's connection as alidian-mcp tells it: agents are
+    /// told apart by it, not by the name they give.
+    pub fn agent_call(&mut self, tool: &str, args: &str, agent: &str, who: Option<String>) -> String {
         // Carried out in the agent's own project; a plan for the page says which.
-        self.ws.agent_call(tool, args, agent)
+        self.ws.agent_call(tool, args, agent, who.as_deref().unwrap_or(""))
     }
 
     /// The cloud `scene` came from the files of an agent's opening `step`.
@@ -757,8 +759,8 @@ impl Engine {
     }
 
     /// An agent opens a project file: into its own tab when empty, else a new tab it works in.
-    pub fn project_open_agent(&mut self, text: &str, file: &str, agent: &str) -> bool {
-        self.ws.project_open_agent(text, file, agent)
+    pub fn project_open_agent(&mut self, text: &str, file: &str, agent: &str, who: Option<String>) -> bool {
+        self.ws.project_open_agent(text, file, agent, who.as_deref().unwrap_or(""))
     }
 
     /// A project was saved to a file under this name: no unsaved changes now.

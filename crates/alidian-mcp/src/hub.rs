@@ -116,7 +116,13 @@ impl Hub {
         }
         let id = self.next_call.fetch_add(1, Ordering::SeqCst);
         let (acked, _) = watch::channel(0u32);
-        let message = json!({ "id": id, "agent": call.agent, "tool": call.tool, "args": call.args });
+        // The program's number at the hub (0 for the hub itself) and its session's: one agent connection.
+        let program = match &target {
+            Target::Local { .. } => 0,
+            Target::Peer { conn, .. } => *conn,
+        };
+        let who = format!("c{program}-{}", call.who.chars().filter(char::is_ascii_alphanumeric).take(20).collect::<String>());
+        let message = json!({ "id": id, "agent": call.agent, "who": who, "tool": call.tool, "args": call.args });
         lock(&self.calls).insert(id, Pending { target, last: Instant::now(), files: call.files, acked, back: None, said: 0.0 });
         if p.tx.send(text(&message)).is_err() {
             drop(page);
@@ -443,7 +449,7 @@ impl Hub {
             } else if let Some(c) = v.get("call") {
                 let id = c.get("id").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
                 let files = c.get("files").and_then(Value::as_array).map(|list| list.iter().filter_map(|f| Some((PathBuf::from(f.get(0)?.as_str()?), f.get(1)?.as_u64()?))).collect()).unwrap_or_default();
-                let call = Call { agent: c.get("agent").and_then(Value::as_str).unwrap_or("").to_string(), tool: c.get("tool").and_then(Value::as_str).unwrap_or("").to_string(), args: c.get("args").cloned().unwrap_or(Value::Null), files };
+                let call = Call { agent: c.get("agent").and_then(Value::as_str).unwrap_or("").to_string(), who: c.get("who").and_then(Value::as_str).unwrap_or("").to_string(), tool: c.get("tool").and_then(Value::as_str).unwrap_or("").to_string(), args: c.get("args").cloned().unwrap_or(Value::Null), files };
                 if let Err(error) = self.begin(call, Target::Peer { conn, id }) {
                     let _ = tx.send(text(&json!({ "fail": { "id": id, "error": error } })));
                 }
@@ -658,7 +664,7 @@ impl Peer {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (done, rx) = oneshot::channel();
         lock(&self.calls).insert(id, (done, progress));
-        let message = json!({ "call": { "id": id, "agent": call.agent, "tool": call.tool, "args": call.args, "files": files } });
+        let message = json!({ "call": { "id": id, "agent": call.agent, "who": call.who, "tool": call.tool, "args": call.args, "files": files } });
         if self.tx.send(PeerMsg::Text(message.to_string().into())).is_err() {
             lock(&self.calls).remove(&id);
             return Err(HUB_LOST.into());

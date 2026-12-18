@@ -445,3 +445,27 @@ test("a call cut short ends its step, and a reloaded tab is said before the next
   // Said once: the agent goes on.
   await agent.ok("alidian_read", { topic: "scene" });
 });
+
+test("two agents that give the same name are still two: each in its own project tab", async ({ page }) => {
+  test.setTimeout(180_000);
+  const first = await begin(page, {});
+  // A second session of the same program, the same client name (two Claude sessions both say so).
+  const second = new Client((first as unknown as { url: string }).url);
+  await second.start();
+  const where = async (agent: Client) => JSON.parse(await agent.ok("alidian_status")).project?.id;
+  expect(await where(first)).toBe(1);
+  // The first opens a project of its own and works there.
+  await first.ok("alidian_run", { id: "project.new" });
+  expect(await where(first)).toBe(2);
+  // The user goes back to the first tab: the second session starts there, not where the first went.
+  await run(page, "project.switch", { id: 1 });
+  expect(await where(second)).toBe(1);
+  expect(await where(first)).toBe(2);
+  // The second may not close the first's tab at Work.
+  await run(page, "agents.level", { level: "work" });
+  const refused = await second.tool("alidian_run", { id: "project.close", args: { id: 2 } });
+  expect(refused.error).toBe(true);
+  expect(refused.text).toContain("Full control");
+  await first.ok("alidian_run", { id: "project.close" });
+  await expect(page.getByTestId("project-tab")).toHaveCount(1);
+});

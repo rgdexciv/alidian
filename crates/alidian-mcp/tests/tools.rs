@@ -197,7 +197,7 @@ async fn setup(name: &str, port: u16) -> Setup {
 }
 
 fn ctx() -> Ctx {
-    Ctx { client: "Claude Code".into(), progress: Arc::new(|_, _| {}), cancel: Cancel::new() }
+    Ctx { client: "Claude Code".into(), session: 1, progress: Arc::new(|_, _| {}), cancel: Cancel::new() }
 }
 
 async fn call(t: &AlidianTools, name: &str, args: Value) -> Result<String, String> {
@@ -370,7 +370,7 @@ async fn wait_reports_progress_and_ends_when_idle() {
         let seen = seen.clone();
         Arc::new(move |v: f64, n: &str| seen.lock().unwrap().push((v, n.to_string())))
     };
-    let said = s.tools.call("alidian_wait", json!({}), Ctx { client: "A".into(), progress, cancel: Cancel::new() }).await.unwrap();
+    let said = s.tools.call("alidian_wait", json!({}), Ctx { client: "A".into(), session: 1, progress, cancel: Cancel::new() }).await.unwrap();
     assert!(matches!(&said[0], Content::Text(t) if t.contains("Nothing is running")));
     let seen = seen.lock().unwrap().clone();
     assert!(seen.iter().any(|(v, n)| (*v - 0.4).abs() < 1e-9 && n.contains("Classify 40%")), "{seen:?}");

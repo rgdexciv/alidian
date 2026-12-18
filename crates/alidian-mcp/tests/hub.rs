@@ -74,7 +74,7 @@ impl Page {
 }
 
 fn call(tool: &str, args: Value) -> Call {
-    Call { agent: "Test".into(), tool: tool.into(), args, files: Vec::new() }
+    Call { agent: "Test".into(), who: "1".into(), tool: tool.into(), args, files: Vec::new() }
 }
 
 fn quiet() -> Progress {
@@ -177,7 +177,7 @@ async fn a_file_is_sent_in_chunks_with_acks() {
     let answer = tokio::spawn({
         let link = link.clone();
         let path = path.clone();
-        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "big.las", "size": size }] }), files: vec![(path, size as u64)] }, Arc::new(|_, _| {}), Cancel::new()).await }
+        async move { link.call(Call { agent: "A".into(), who: "1".into(), tool: "open".into(), args: json!({ "files": [{ "name": "big.las", "size": size }] }), files: vec![(path, size as u64)] }, Arc::new(|_, _| {}), Cancel::new()).await }
     });
     let got = page.next().await.unwrap();
     let id = got["id"].clone();
@@ -211,7 +211,7 @@ async fn never_more_than_32_chunks_ahead() {
     page_ready(&link).await;
     let _answer = tokio::spawn({
         let link = link.clone();
-        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({}), files: vec![(path, size as u64)] }, Arc::new(|_, _| {}), Cancel::new()).await }
+        async move { link.call(Call { agent: "A".into(), who: "1".into(), tool: "open".into(), args: json!({}), files: vec![(path, size as u64)] }, Arc::new(|_, _| {}), Cancel::new()).await }
     });
     let got = page.next().await.unwrap();
     page.send(json!({ "id": got["id"], "send": true })).await;
@@ -308,15 +308,21 @@ async fn two_started_together_make_one_hub_and_one_peer_and_both_serve() {
     let mut page = Page::open(48110).await;
     page_ready(&a).await;
     page_ready(&b).await;
+    let mut whos = Vec::new();
     for link in [&a, &b] {
         let answer = tokio::spawn({
             let link = link.clone();
             async move { link.call(call("state", json!({})), Arc::new(|_, _| {}), Cancel::new()).await }
         });
         let got = page.next().await.unwrap();
+        // Both give the same name; each connection is told apart by its own id.
+        assert_eq!(got["agent"], "Test");
+        whos.push(got["who"].as_str().unwrap().to_string());
         page.send(json!({ "id": got["id"], "reply": { "ok": true, "value": got["agent"] } })).await;
         answer.await.unwrap().unwrap();
     }
+    assert!(whos.iter().all(|w| w.starts_with('c') && w.contains('-')), "{whos:?}");
+    assert_ne!(whos[0], whos[1], "two programs, two agents");
     a.stop();
     b.stop();
 }
@@ -574,7 +580,7 @@ async fn sending_a_file_reports_progress() {
         let path = path.clone();
         let seen = seen.clone();
         let progress: Progress = Arc::new(move |v, note: &str| seen.lock().unwrap().push((v, note.to_string())));
-        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "big.las", "size": size }] }), files: vec![(path, size as u64)] }, progress, Cancel::new()).await }
+        async move { link.call(Call { agent: "A".into(), who: "1".into(), tool: "open".into(), args: json!({ "files": [{ "name": "big.las", "size": size }] }), files: vec![(path, size as u64)] }, progress, Cancel::new()).await }
     });
     let got = page.next().await.unwrap();
     let id = got["id"].clone();
@@ -625,7 +631,7 @@ async fn a_file_that_changed_size_since_it_was_listed_fails_the_call_and_never_s
     page_ready(&link).await;
     let answer = tokio::spawn({
         let link = link.clone();
-        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "grew.las", "size": listed }] }), files: vec![(path, listed as u64)] }, quiet(), Cancel::new()).await }
+        async move { link.call(Call { agent: "A".into(), who: "1".into(), tool: "open".into(), args: json!({ "files": [{ "name": "grew.las", "size": listed }] }), files: vec![(path, listed as u64)] }, quiet(), Cancel::new()).await }
     });
     let got = page.next().await.unwrap();
     let id = got["id"].clone();
@@ -693,7 +699,7 @@ async fn a_call_with_files_reports_sending_then_reading_and_never_goes_down() {
         let link = link.clone();
         let seen = seen.clone();
         let progress: Progress = Arc::new(move |v, note: &str| seen.lock().unwrap().push((v, note.to_string())));
-        async move { link.call(Call { agent: "A".into(), tool: "open".into(), args: json!({ "files": [{ "name": "scan.las", "size": size }] }), files: vec![(path, size as u64)] }, progress, Cancel::new()).await }
+        async move { link.call(Call { agent: "A".into(), who: "1".into(), tool: "open".into(), args: json!({ "files": [{ "name": "scan.las", "size": size }] }), files: vec![(path, size as u64)] }, progress, Cancel::new()).await }
     });
     let got = page.next().await.unwrap();
     let id = got["id"].clone();

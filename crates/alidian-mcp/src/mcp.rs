@@ -34,6 +34,8 @@ impl Content {
 pub struct Ctx {
     /// The agent's name, as its client gave it.
     pub client: String,
+    /// Its MCP session's number in this program: one agent connection.
+    pub session: u64,
     pub progress: Progress,
     pub cancel: Cancel,
 }
@@ -57,11 +59,21 @@ pub trait Tools: Send + Sync {
 pub struct McpSession {
     client: Mutex<String>,
     running: Mutex<HashMap<String, Cancel>>,
+    /// This connection's own number in the program.
+    id: u64,
 }
+
+/// Sessions made so far in this program.
+static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl McpSession {
     pub fn new() -> Arc<McpSession> {
-        Arc::new(McpSession::default())
+        Arc::new(McpSession { id: SESSIONS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, ..McpSession::default() })
+    }
+
+    /// This connection's own number in the program.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// Cancel a call still running, by its request id written as JSON.
@@ -170,7 +182,7 @@ impl Server {
                         }
                     })
                 };
-                let ctx = Ctx { client: session.client(), progress, cancel };
+                let ctx = Ctx { client: session.client(), session: session.id(), progress, cancel };
                 let tools = self.tools.clone();
                 let session = session.clone();
                 tokio::spawn(async move {

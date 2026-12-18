@@ -15,8 +15,10 @@ export class Engine {
      * carries out what the reply plans (a picture, an export, an opening).
      * The tool, its arguments as JSON text and the agent's name: arguments
      * over the tool's limit are refused by their length, before they are read.
+     * `who` is the agent's connection as alidian-mcp tells it: agents are
+     * told apart by it, not by the name they give.
      */
-    agent_call(tool: string, args: string, agent: string): string;
+    agent_call(tool: string, args: string, agent: string, who?: string | null): string;
     /**
      * The agents alidian-mcp says are connected; none when its socket closes.
      */
@@ -240,7 +242,7 @@ export class Engine {
     /**
      * An agent opens a project file: into its own tab when empty, else a new tab it works in.
      */
-    project_open_agent(text: string, file: string, agent: string): boolean;
+    project_open_agent(text: string, file: string, agent: string, who?: string | null): boolean;
     /**
      * Restore the project kept in this browser before tabs, with an empty history.
      */
@@ -513,7 +515,7 @@ export interface InitOutput {
     readonly __wbg_importer_free: (a: number, b: number) => void;
     readonly __wbg_sequencer_free: (a: number, b: number) => void;
     readonly engine_agent_busy: (a: number, b: number, c: number) => void;
-    readonly engine_agent_call: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly engine_agent_call: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number];
     readonly engine_agent_connected: (a: number, b: number, c: number) => void;
     readonly engine_agent_done: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_agent_gate: (a: number) => [number, number];
@@ -572,7 +574,7 @@ export interface InitOutput {
     readonly engine_pointer: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly engine_project_json: (a: number) => [number, number];
     readonly engine_project_open: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly engine_project_open_agent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
+    readonly engine_project_open_agent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
     readonly engine_project_restore: (a: number, b: number, c: number) => number;
     readonly engine_project_saved: (a: number, b: number, c: number, d: number) => void;
     readonly engine_recipe_file: (a: number, b: number, c: number) => [number, number];

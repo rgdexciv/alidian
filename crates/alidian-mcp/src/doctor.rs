@@ -49,7 +49,7 @@ pub async fn doctor(config: &Arc<Config>) -> Vec<(bool, String)> {
         Some(p) if p.protocol != 0 && p.protocol != PROTOCOL => out.push((false, format!("The Alidian tab speaks link protocol {}, this alidian-mcp {PROTOCOL}: update the older one.", p.protocol))),
         Some(p) => {
             out.push((true, format!("An Alidian tab is connected (Alidian {}{}).", p.version, if p.hidden { ", hidden: it keeps working" } else { "" })));
-            let call = Call { agent: "alidian-mcp doctor".into(), tool: "state".into(), args: json!({}), files: Vec::new() };
+            let call = Call { agent: "alidian-mcp doctor".into(), who: "doctor".into(), tool: "state".into(), args: json!({}), files: Vec::new() };
             match tokio::time::timeout(Duration::from_secs(5), link.call(call, no_progress(), Cancel::new())).await {
                 Err(_) => out.push((false, "The Alidian tab did not answer within 5 seconds.".into())),
                 Ok(Err(why)) => out.push((false, why)),

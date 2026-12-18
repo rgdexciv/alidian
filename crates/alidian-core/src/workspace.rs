@@ -156,8 +156,11 @@ pub struct Workspace {
     next_number: u32,
     /// Bumped when another project comes in front: every topic reads anew.
     epoch: u32,
-    /// The tab each agent works in.
+    /// The tab each agent works in, by its connection (`who`, from
+    /// alidian-mcp: two agents giving the same name are still two), and the
+    /// name each connection gave.
     homes: BTreeMap<String, u32>,
+    names: BTreeMap<String, String>,
     /// A tab with unsaved changes the user asked to close.
     confirm: Option<u32>,
     /// Tabs closed since the page last asked.
@@ -179,7 +182,7 @@ impl Workspace {
         let session = Session::new();
         let blank = hash(&session.project_json());
         let tab = Tab::new(1, 1, blank, session.project_rev());
-        Workspace { session, parked: Vec::new(), tabs: vec![tab], front: 1, at: 1, stack: Vec::new(), next_id: 2, next_number: 2, epoch: 0, homes: BTreeMap::new(), confirm: None, closed: Vec::new(), own: None, clock: 0.0, seed: 0 }
+        Workspace { session, parked: Vec::new(), tabs: vec![tab], front: 1, at: 1, stack: Vec::new(), next_id: 2, next_number: 2, epoch: 0, homes: BTreeMap::new(), names: BTreeMap::new(), confirm: None, closed: Vec::new(), own: None, clock: 0.0, seed: 0 }
     }
 
     // --- which project ---------------------------------------------------------
@@ -319,6 +322,7 @@ impl Workspace {
         }
         if names.is_empty() {
             self.homes.clear();
+            self.names.clear();
         }
         self.own = None;
         self.share();
@@ -576,31 +580,50 @@ impl Workspace {
     // --- agents -------------------------------------------------------------------------
 
     /// The tab an agent works in: where it was, or the one in front at its first call.
-    fn home_of(&mut self, agent: &str) -> u32 {
-        match self.homes.get(agent).copied().filter(|id| self.tab(*id).is_some()) {
+    fn home_of(&mut self, key: &str) -> u32 {
+        match self.homes.get(key).copied().filter(|id| self.tab(*id).is_some()) {
             Some(id) => id,
             None => {
-                self.homes.insert(agent.to_string(), self.front);
+                self.homes.insert(key.to_string(), self.front);
                 self.front
             }
         }
     }
 
-    /// One call from an agent, carried out in the agent's own tab. The reply
-    /// as JSON text; a call the page finishes says which project it is for.
-    pub fn agent_call(&mut self, tool: &str, args: &str, agent: &str) -> String {
+    /// How an agent is known here: by its connection when alidian-mcp says
+    /// which (`who`), else by its name; its name is kept for showing.
+    fn agent_key(&mut self, agent: &str, who: &str) -> (String, String) {
         let name = crate::agent::clean_name(agent);
-        let home = self.home_of(&name);
+        let who: String = who.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(48).collect();
+        let key = if who.is_empty() { format!("name:{name}") } else { format!("who:{who}") };
+        if self.names.len() < 64 || self.names.contains_key(&key) {
+            self.names.insert(key.clone(), name.clone());
+        }
+        (key, name)
+    }
+
+    /// An agent's name, by how it is known here.
+    fn agent_name(&self, key: &str) -> String {
+        self.names.get(key).cloned().unwrap_or_else(|| key.trim_start_matches("name:").to_string())
+    }
+
+    /// One call from an agent, carried out in the agent's own tab. `who` is
+    /// its connection, as alidian-mcp tells it ("" when not told: then its
+    /// name). The reply as JSON text; a call the page finishes says which
+    /// project it is for.
+    pub fn agent_call(&mut self, tool: &str, args: &str, agent: &str, who: &str) -> String {
+        let (key, name) = self.agent_key(agent, who);
+        let home = self.home_of(&key);
         let parsed: Option<Value> = serde_json::from_str(args).ok();
         let command = parsed.as_ref().filter(|_| tool == "run").and_then(|a| a.get("id")).and_then(Value::as_str).filter(|id| id.starts_with("project.") && crate::command::find(id).is_some()).map(str::to_string);
         let clock = self.clock;
         if let Some(t) = self.tab_mut(home) {
-            t.agent = Some(name.clone());
+            t.agent = Some(key.clone());
             t.agent_at = clock;
         }
         if let Some(id) = command {
             let given = parsed.as_ref().and_then(|a| a.get("args")).cloned().unwrap_or(Value::Null);
-            return self.agent_tab_command(home, &name, &id, &given).to_string();
+            return self.agent_tab_command(home, &key, &name, &id, &given).to_string();
         }
         self.enter(home);
         // A project behind is brought up to date first: its views, the parts it wants.
@@ -632,13 +655,13 @@ impl Workspace {
     }
 
     /// A tab command an agent runs: it moves the agent, and the user's view only when they were looking at the agent's tab.
-    fn agent_tab_command(&mut self, home: u32, agent: &str, id: &str, args: &Value) -> Value {
-        let done = self.agent_tab_inner(home, agent, id, args);
+    fn agent_tab_command(&mut self, home: u32, key: &str, name: &str, id: &str, args: &Value) -> Value {
+        let done = self.agent_tab_inner(home, key, id, args);
         // Listed as the agent's step, in the tab it is in now.
-        let now = self.home_of(agent);
+        let now = self.home_of(key);
         let rev = self.session_of(now).map_or(0, Session::project_rev);
         self.enter(now);
-        let step = self.session.agent_step(agent, "run", &format!("run {id}"));
+        let step = self.session.agent_step(name, "run", &format!("run {id}"));
         let answer = match &done {
             Ok(said) => said.clone(),
             Err(why) => why.clone(),
@@ -652,7 +675,8 @@ impl Workspace {
         }
     }
 
-    fn agent_tab_inner(&mut self, home: u32, agent: &str, id: &str, args: &Value) -> Result<String, String> {
+    fn agent_tab_inner(&mut self, home: u32, key: &str, id: &str, args: &Value) -> Result<String, String> {
+        let agent = key;
         let (settings, stopped) = self.session_of(home).map(|s| (s.agents.settings.clone(), s.agents.stopped)).ok_or("That project is no longer open.")?;
         if !settings.allow {
             return Err(crate::agent::NOT_ALLOWED.into());
@@ -762,8 +786,9 @@ impl Workspace {
                 let s = self.session_of(t.id);
                 let agent = t.agent.as_ref().filter(|a| self.homes.get(*a) == Some(&t.id) && s.is_some_and(|s| s.agents.settings.allow && !s.agents.connected.is_empty())).map(|a| {
                     let busy = self.clock - t.agent_at < AGENT_BUSY_MS || s.is_some_and(Session::agent_at_work);
-                    let rgb = crate::show::agent_rgb(a);
-                    json!({ "name": crate::show::shown_name(a), "rgb": format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]), "busy": busy })
+                    let name = self.agent_name(a);
+                    let rgb = crate::show::agent_rgb(&name);
+                    json!({ "name": crate::show::shown_name(&name), "rgb": format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]), "busy": busy })
                 });
                 json!({
                     "id": t.id,
@@ -923,8 +948,8 @@ impl Workspace {
     /// nothing, else into a new tab it then works in (brought in front only
     /// when the user was looking at the agent's tab). False, said, when it
     /// cannot be read.
-    pub fn project_open_agent(&mut self, text: &str, file: &str, agent: &str) -> bool {
-        let name = crate::agent::clean_name(agent);
+    pub fn project_open_agent(&mut self, text: &str, file: &str, agent: &str, who: &str) -> bool {
+        let (name, _) = self.agent_key(agent, who);
         let home = self.home_of(&name);
         let watched = home == self.front;
         let into = if self.blank(home) {

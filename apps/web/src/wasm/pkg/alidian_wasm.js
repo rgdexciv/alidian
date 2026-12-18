@@ -27,16 +27,19 @@ export class Engine {
      * carries out what the reply plans (a picture, an export, an opening).
      * The tool, its arguments as JSON text and the agent's name: arguments
      * over the tool's limit are refused by their length, before they are read.
+     * `who` is the agent's connection as alidian-mcp tells it: agents are
+     * told apart by it, not by the name they give.
      * @param {string} tool
      * @param {string} args
      * @param {string} agent
+     * @param {string | null} [who]
      * @returns {string}
      */
-    agent_call(tool, args, agent) {
-        let deferred4_0;
-        let deferred4_1;
+    agent_call(tool, args, agent, who) {
+        let deferred5_0;
+        let deferred5_1;
         try {
-            let ptr0, len0, ptr1, len1, ptr2, len2;
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
             try {
                 ptr0 = passStringToWasm0(tool, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
                 len0 = WASM_VECTOR_LEN;
@@ -44,18 +47,21 @@ export class Engine {
                 len1 = WASM_VECTOR_LEN;
                 ptr2 = passStringToWasm0(agent, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
                 len2 = WASM_VECTOR_LEN;
+                ptr3 = isLikeNone(who) ? 0 : passStringToWasm0(who, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len3 = WASM_VECTOR_LEN;
             } catch (e) {
+                if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
                 if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
                 if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
                 if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
                 throw e;
             }
-            const ret = wasm.engine_agent_call(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
-            deferred4_0 = ret[0];
-            deferred4_1 = ret[1];
+            const ret = wasm.engine_agent_call(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            deferred5_0 = ret[0];
+            deferred5_1 = ret[1];
             return getStringFromWasm0(ret[0], ret[1]);
         } finally {
-            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
         }
     }
     /**
@@ -823,10 +829,11 @@ export class Engine {
      * @param {string} text
      * @param {string} file
      * @param {string} agent
+     * @param {string | null} [who]
      * @returns {boolean}
      */
-    project_open_agent(text, file, agent) {
-        let ptr0, len0, ptr1, len1, ptr2, len2;
+    project_open_agent(text, file, agent, who) {
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
         try {
             ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len0 = WASM_VECTOR_LEN;
@@ -834,13 +841,16 @@ export class Engine {
             len1 = WASM_VECTOR_LEN;
             ptr2 = passStringToWasm0(agent, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             len2 = WASM_VECTOR_LEN;
+            ptr3 = isLikeNone(who) ? 0 : passStringToWasm0(who, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len3 = WASM_VECTOR_LEN;
         } catch (e) {
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
             if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
             if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.engine_project_open_agent(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        const ret = wasm.engine_project_open_agent(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
         return ret !== 0;
     }
     /**

@@ -190,7 +190,7 @@ export function startAgent(engine: Engine, bridgeOf: (project: number) => Bridge
   };
 
   /** Hand files that arrived to the importer, or the engine, as the plan says. */
-  const openArrived = async (id: number, reply: Reply, files: File[], names: string[], agent: string) => {
+  const openArrived = async (id: number, reply: Reply, files: File[], names: string[], agent: string, who: string | undefined) => {
     const plan = reply.value ?? {};
     const step = plan.step;
     const project = projectOf.get(id) ?? engine.front();
@@ -215,7 +215,7 @@ export function startAgent(engine: Engine, bridgeOf: (project: number) => Bridge
     if (kind === "cloud") bridge.openMany(files, false, Boolean(plan.fresh), step);
     else if (kind === "orthophoto") bridge.openMany(files, true);
     else if (kind === "folder") bridge.openFolder(files, names);
-    else if (kind === "project") ok = engine.project_open_agent(await files[0].text(), files[0].name, agent);
+    else if (kind === "project") ok = engine.project_open_agent(await files[0].text(), files[0].name, agent, who);
     else if (kind === "labels") {
       const text = await files[0].text();
       ok = inProject(project, () => engine.labels_open(text));
@@ -234,12 +234,13 @@ export function startAgent(engine: Engine, bridgeOf: (project: number) => Bridge
   const fileBytes = (file: { text?: string; base64?: string }) =>
     typeof file.base64 === "string" ? Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0)) : new TextEncoder().encode(String(file.text ?? ""));
 
-  const call = async (message: { id: number; agent: string; tool: string; args: unknown }) => {
+  /** `who`: the agent's connection, as alidian-mcp tells it; agents are told apart by it, not by their names. */
+  const call = async (message: { id: number; agent: string; who?: string; tool: string; args: unknown }) => {
     const { id } = message;
     let reply: Reply;
     try {
       // The engine checks the arguments' size before it reads them.
-      reply = JSON.parse(engine.agent_call(message.tool, JSON.stringify(message.args ?? null), String(message.agent ?? "")));
+      reply = JSON.parse(engine.agent_call(message.tool, JSON.stringify(message.args ?? null), String(message.agent ?? ""), typeof message.who === "string" ? message.who : undefined));
     } catch (why) {
       failed(id, undefined, why);
       return;
@@ -313,7 +314,7 @@ export function startAgent(engine: Engine, bridgeOf: (project: number) => Bridge
               at += f.size;
               return new File([part], f.name.split("/").pop() || f.name, { lastModified: f.modified });
             });
-            void openArrived(id, reply, files, listed.map((f) => f.name), String(message.agent ?? "")).catch((why) => failed(id, step, why));
+            void openArrived(id, reply, files, listed.map((f) => f.name), String(message.agent ?? ""), typeof message.who === "string" ? message.who : undefined).catch((why) => failed(id, step, why));
           };
           receiving.set(id, { sizes: listed.map((f) => f.size), names: listed.map((f) => f.name), parts: [], got: 0, step, done: arrived });
           send({ id, send: true });
@@ -402,7 +403,7 @@ export function startAgent(engine: Engine, bridgeOf: (project: number) => Bridge
       } else if (m.tick) pulse();
       else if (typeof m.busy === "string") engine.agent_busy(m.busy);
       else if (typeof m.id === "number" && m.cancel) endEarly(m.id);
-      else if (typeof m.id === "number" && typeof m.tool === "string") void call(m as { id: number; agent: string; tool: string; args: unknown });
+      else if (typeof m.id === "number" && typeof m.tool === "string") void call(m as { id: number; agent: string; who?: string; tool: string; args: unknown });
     };
     ws.onclose = () => {
       if (socket === ws) socket = null;

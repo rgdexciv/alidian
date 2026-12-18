@@ -85,6 +85,10 @@ pub fn no_progress() -> Progress {
 #[derive(Clone, Debug)]
 pub struct Call {
     pub agent: String,
+    /// Which connection made it, in this program (its MCP session): with the
+    /// hub's number for the program, the page tells agents apart by it, not
+    /// by the name they give (two Claude sessions both say "claude-code").
+    pub who: String,
     pub tool: String,
     pub args: Value,
     pub files: Vec<(PathBuf, u64)>,

@@ -120,7 +120,7 @@ impl AlidianTools {
 
     /// As engine_with, with the project's revision the reply came with.
     async fn engine_rev(&self, ctx: &Ctx, tool: &str, args: Value, files: Vec<(PathBuf, u64)>) -> Result<(Value, Option<PathBuf>, Option<u64>), String> {
-        let call = Call { agent: Self::agent(ctx), tool: tool.into(), args, files };
+        let call = Call { agent: Self::agent(ctx), who: ctx.session.to_string(), tool: tool.into(), args, files };
         let Reply { value, file } = self.link.call(call, ctx.progress.clone(), ctx.cancel.clone()).await?;
         let rev = value.get("rev").and_then(Value::as_u64);
         if let Some(rev) = rev {
@@ -146,7 +146,7 @@ impl AlidianTools {
     /// the project as it is now (the user, a reload or another agent may
     /// have changed it), not as this program last saw it.
     async fn checkpoint_first(&self, ctx: &Ctx, note: &str) -> Result<(), String> {
-        let quiet = Ctx { client: ctx.client.clone(), progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
+        let quiet = Ctx { client: ctx.client.clone(), session: ctx.session, progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
         let (_, _, now) = self.engine_rev(&quiet, "state", json!({}), Vec::new()).await?;
         let saved = self.revs.lock().map(|r| r.1).unwrap_or(None);
         if now.is_some() && now == saved {
@@ -156,7 +156,7 @@ impl AlidianTools {
     }
 
     async fn checkpoint_now(&self, ctx: &Ctx, note: &str) -> Result<Option<Value>, String> {
-        let quiet = Ctx { client: ctx.client.clone(), progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
+        let quiet = Ctx { client: ctx.client.clone(), session: ctx.session, progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
         let (cp, back, rev) = self.engine_rev(&quiet, "checkpoint", json!({}), Vec::new()).await?;
         // A large project comes as bytes, in a file of this program's own.
         let project = match back {
@@ -364,7 +364,7 @@ impl AlidianTools {
     /// Poll Alidian until nothing runs, or the time is up.
     async fn wait(&self, ctx: &Ctx, seconds: u64, for_recipe: bool) -> Result<Value, String> {
         let until = Instant::now() + Duration::from_secs(seconds);
-        let quiet = Ctx { client: ctx.client.clone(), progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
+        let quiet = Ctx { client: ctx.client.clone(), session: ctx.session, progress: Arc::new(|_, _| {}), cancel: ctx.cancel.clone() };
         loop {
             let state = self.engine(&quiet, "state", json!({})).await?;
             if state["stopped"] == true {
@@ -729,5 +729,5 @@ impl Tools for AlidianTools {
 /// For tests and the program: a progress that does nothing, a cancel never set.
 pub fn plain_ctx(client: &str) -> Ctx {
     let progress: Progress = Arc::new(|_, _| {});
-    Ctx { client: client.into(), progress, cancel: Cancel::new() }
+    Ctx { client: client.into(), session: 0, progress, cancel: Cancel::new() }
 }
