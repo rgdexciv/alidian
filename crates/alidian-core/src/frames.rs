@@ -156,7 +156,10 @@ impl Session {
             return u32::MAX;
         }
         let name = format!("{} frame {}", rec.name, index + 1);
+        // A frame of a recording: the player decides where the view goes.
+        self.opening_frame = true;
         let scene = self.scene_open(&name, tree);
+        self.opening_frame = false;
         if scene != u32::MAX {
             if let Some(rec) = self.recording.as_mut() {
                 rec.open.insert(index, scene);

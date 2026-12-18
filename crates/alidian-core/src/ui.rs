@@ -58,6 +58,8 @@ pub struct Job {
     pub note: String,
     /// The scene the file became, while it is open.
     pub scene: Option<u32>,
+    /// The file's size in bytes, when the page said.
+    pub bytes: u64,
     /// How a text file's columns were read, and the roles chosen for the next reading.
     pub layout: Option<crate::io::TextLayout>,
     pub columns: Vec<String>,
@@ -236,12 +238,34 @@ impl Session {
     /// A file has started to be read. Returns the job's id.
     pub fn job_begin(&mut self, name: &str) -> u32 {
         self.next_job += 1;
-        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new(), note: String::new(), scene: None, layout: None, columns: Vec::new() });
+        self.jobs.push(Job { id: self.next_job, name: name.to_string(), state: JobState::Reading, progress: 0.0, points: 0, format: String::new(), warnings: Vec::new(), message: String::new(), note: String::new(), scene: None, bytes: 0, layout: None, columns: Vec::new() });
         self.touch("jobs");
         // Whoever opens a file wants to see it being read.
         self.dock.show("files");
         self.touch("layout");
         self.next_job
+    }
+
+    /// Begin reading a file of `bytes` bytes, unless it is open here already
+    /// (the same name and size): then it is brought into view and said, and
+    /// nothing is read.
+    pub fn job_begin_file(&mut self, name: &str, bytes: u64) -> Option<u32> {
+        if bytes > 0 {
+            let reading = self.jobs.iter().any(|j| j.state == JobState::Reading && j.name == name && j.bytes == bytes);
+            let open = self.scenes().find(|(_, s)| s.name == name && s.bytes == bytes).map(|(id, _)| id);
+            if reading || open.is_some() {
+                self.say(&format!("{name} is open here already{}", if reading { ": it is being read." } else { "." }));
+                if let Some(scene) = open {
+                    self.scene_frame(scene);
+                }
+                return None;
+            }
+        }
+        let id = self.job_begin(name);
+        if let Some(job) = self.job_mut(id) {
+            job.bytes = bytes;
+        }
+        Some(id)
     }
 
     fn job_mut(&mut self, id: u32) -> Option<&mut Job> {
@@ -258,6 +282,9 @@ impl Session {
 
     /// The file became scene `scene`.
     pub fn job_ready(&mut self, id: u32, scene: u32, points: u64, format: &str, warnings: Vec<String>) {
+        if let Some(bytes) = self.jobs.iter().find(|job| job.id == id).map(|job| job.bytes) {
+            self.scene_bytes_set(scene, bytes);
+        }
         if let Some(job) = self.job_mut(id) {
             job.scene = (scene != u32::MAX).then_some(scene);
             job.state = JobState::Ready;

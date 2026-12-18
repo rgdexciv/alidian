@@ -116,10 +116,17 @@ pub struct Show {
     pub(crate) following: bool,
     /// An analysis an agent's call just asked for: its progress goes in the caption.
     pub(crate) pending_job: Option<u32>,
+    /// The project is in a tab behind: nothing of it is shown.
+    pub(crate) behind: bool,
+}
+
+/// The colour an agent is shown in, when no other agent has it.
+pub(crate) fn agent_rgb(name: &str) -> [u8; 3] {
+    COLOURS[(hash(name) % COLOURS.len() as u64) as usize]
 }
 
 /// A name as the pointer shows it: "claude-code" reads "Claude Code".
-fn shown_name(name: &str) -> String {
+pub(crate) fn shown_name(name: &str) -> String {
     if name.chars().any(char::is_uppercase) || !name.contains(['-', '_']) {
         return name.to_string();
     }
@@ -165,7 +172,18 @@ impl Session {
     /// Effects are made: agents allowed, Watch on, the tab in sight.
     pub(crate) fn show_live(&self) -> bool {
         let a = &self.agents;
-        a.settings.allow && a.settings.watch && !a.hidden
+        a.settings.allow && a.settings.watch && !a.hidden && !self.show.behind
+    }
+
+    /// The project went to a tab behind (its show ends), or came in front.
+    pub(crate) fn show_behind(&mut self, behind: bool) {
+        if behind {
+            self.show_reset();
+            self.glide = None;
+            self.drag = None;
+        }
+        self.show.behind = behind;
+        self.show.rev = self.show.rev.wrapping_add(1);
     }
 
     /// The call being carried out is an agent's (or its analysis's result, or its recipe's step).

@@ -328,6 +328,20 @@ static COMMANDS: &[Spec] = &[
     spec("agents.watch", "Show agents' work as it happens, or not", "Agents", &[], true),
     spec("agents.follow", "Let the view follow agents' work, or not", "Agents", &[], true),
     spec("agents.locate", "Go to where an agent's step worked", "Agents", &[], false),
+    spec("project.new", "Open a new project in a tab", "Projects", &[], true),
+    spec("project.close", "Close this project's tab", "Projects", &[], true),
+    spec("project.close_cancel", "Keep the project open", "Projects", &[], false),
+    spec("project.next", "Go to the next project's tab", "Projects", &[], true),
+    spec("project.previous", "Go to the previous project's tab", "Projects", &[], true),
+    spec("project.switch", "Go to a project's tab", "Projects", &[], false),
+    spec("project.rename", "Name this project", "Projects", &[], false),
+    spec("project.move", "Move a project's tab along the strip", "Projects", &[], false),
+    spec("project.tab_1", "Go to the first project", "Projects", &["Alt+Shift+1"], true),
+    spec("project.tab_2", "Go to the second project", "Projects", &["Alt+Shift+2"], true),
+    spec("project.tab_3", "Go to the third project", "Projects", &["Alt+Shift+3"], true),
+    spec("project.tab_4", "Go to the fourth project", "Projects", &["Alt+Shift+4"], true),
+    spec("project.tab_5", "Go to the fifth project", "Projects", &["Alt+Shift+5"], true),
+    spec("project.tab_6", "Go to the sixth project", "Projects", &["Alt+Shift+6"], true),
 ];
 
 pub fn all() -> &'static [Spec] {
@@ -727,6 +741,11 @@ impl Session {
                 self.keys_changed();
             }
             "settings.reset" => self.apply_settings(Settings::default()),
+            // The tabs are the workspace's: it carries these out once this call is over.
+            id if id.starts_with("project.") && find(id).is_some() => {
+                crate::command_docs::check(id, args)?;
+                self.tab_requests.push((id.to_string(), args.clone()));
+            }
             _ => match self.clip_command(id, args).or_else(|| self.layout_command(id, args)).or_else(|| self.panel_command(id, args)).or_else(|| self.frame_command(id, args)).or_else(|| self.draw_command(id, args)).or_else(|| self.work_command(id, args)).or_else(|| self.review_command(id, args)).or_else(|| self.analysis_command(id, args)).or_else(|| self.georef_command(id, args)).or_else(|| self.survey_command(id, args)).or_else(|| self.lines_command(id, args)).or_else(|| self.engineering_command(id, args)).or_else(|| self.inspection_command(id, args)).or_else(|| self.extraction_command(id, args)).or_else(|| self.tracking_command(id, args)).or_else(|| self.label_files_command(id, args)).or_else(|| self.label_command(id, args)).or_else(|| self.track_command(id, args)).or_else(|| self.prelabel_command(id, args)).or_else(|| self.agents_command(id, args)).or_else(|| self.show_command(id, args)).or_else(|| self.recipe_command(id, args)) {
                 Some(result) => result?,
                 None => return Err(format!("There is no command \"{id}\".")),

@@ -1,0 +1,498 @@
+//! Project tabs, from the engine's side: each tab is a whole project, what is
+//! the user's own is the same in all of them, agents stay in their own tab,
+//! and nothing is lost by switching.
+
+use super::*;
+use crate::io::MemSource;
+use crate::octree::{self, BuildOpts};
+use serde_json::{json, Value};
+
+const W: f32 = 1200.0;
+const H: f32 = 800.0;
+
+fn ws() -> Workspace {
+    let mut w = Workspace::new();
+    w.seed(7, 9);
+    w.session.resize(W, H);
+    w.session.min_px = 0.0;
+    w.run("view.motion", &json!({ "on": false })).unwrap();
+    w
+}
+
+/// A square of points 10 m wide with its corner at `at`, opened in the project in `session`, every part loaded.
+fn cloud(w: &mut Workspace, name: &str, at: [f64; 3]) -> u32 {
+    let mut points = Vec::new();
+    for y in 0..11 {
+        for x in 0..11 {
+            points.push([at[0] + f64::from(x), at[1] + f64::from(y), at[2]]);
+        }
+    }
+    let mut src = MemSource::new(points);
+    let built = octree::build(&mut src, &BuildOpts::default(), &mut |_| {}).unwrap();
+    let s = &mut w.session;
+    let scene = s.scene_open(name, built.tree.clone());
+    for _ in 0..100 {
+        s.update(W / H, H);
+        let wanted: Vec<(u32, u32)> = s.node_wanted().into_iter().filter(|(sc, _)| *sc == scene).collect();
+        if wanted.is_empty() {
+            break;
+        }
+        for (_, node) in wanted {
+            s.node_load(scene, node, built.chunks[node as usize].clone());
+        }
+    }
+    scene
+}
+
+fn tabs(w: &Workspace) -> Value {
+    serde_json::from_str(&w.tabs_snapshot()).unwrap()
+}
+
+fn names(w: &Workspace) -> Vec<String> {
+    tabs(w)["tabs"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+}
+
+fn draw_line(w: &mut Workspace, x: f64) -> String {
+    let made = w.run("draw.add", &json!({ "shape": { "kind": "polyline", "points": [[x, 0.0, 0.0], [x + 5.0, 0.0, 0.0]] } })).unwrap();
+    made["id"].as_str().unwrap().to_string()
+}
+
+fn objects(s: &Session) -> usize {
+    s.drawing.objects.len()
+}
+
+fn call(w: &mut Workspace, agent: &str, tool: &str, args: Value) -> Value {
+    serde_json::from_str(&w.agent_call(tool, &args.to_string(), agent)).unwrap()
+}
+
+fn allow(w: &mut Workspace, level: &str) {
+    w.run("agents.allow", &json!({ "on": true })).unwrap();
+    w.run("agents.level", &json!({ "level": level })).unwrap();
+    w.agent_connected(vec!["Claude".into()]);
+}
+
+/// Let `ms` pass in frames.
+fn wait(w: &mut Workspace, ms: f32) {
+    let mut left = ms;
+    while left > 0.0 {
+        let dt = left.min(50.0);
+        w.session.advance(dt);
+        w.session.update(W / H, H);
+        w.tick(dt, W / H, H);
+        left -= dt;
+    }
+}
+
+#[test]
+fn it_starts_with_one_empty_project_and_opens_up_to_six() {
+    let mut w = ws();
+    assert_eq!(names(&w), ["Project 1"]);
+    assert_eq!(tabs(&w)["tabs"][0]["dirty"], false);
+    let made = w.run("project.new", &Value::Null).unwrap();
+    assert_eq!(made["id"], 2);
+    assert_eq!(w.front(), 2, "the new project comes in front");
+    assert_eq!(names(&w), ["Project 1", "Project 2"]);
+    for _ in 0..4 {
+        w.run("project.new", &Value::Null).unwrap();
+    }
+    let why = w.run("project.new", &Value::Null).unwrap_err();
+    assert!(why.contains("6 projects"), "{why}");
+    assert_eq!(tabs(&w)["can_add"], false);
+}
+
+#[test]
+fn each_tab_is_a_whole_project_and_switching_loses_nothing() {
+    let mut w = ws();
+    cloud(&mut w, "bridge.las", [0.0, 0.0, 0.0]);
+    let line = draw_line(&mut w, 1.0);
+    draw_line(&mut w, 2.0);
+    w.run("edit.undo", &Value::Null).unwrap();
+    w.run("units.set", &json!({ "length": "ft" })).ok();
+    let camera = w.session.camera.clone();
+    w.run("project.new", &Value::Null).unwrap();
+    assert_eq!(objects(&w.session), 0, "the new project has nothing drawn");
+    assert_eq!(w.session.scenes().count(), 0, "and no cloud");
+    cloud(&mut w, "stadium.las", [637_000.0, 851_000.0, 400.0]);
+    draw_line(&mut w, 637_001.0);
+    assert_eq!(names(&w), ["bridge", "stadium"], "each is named after its cloud");
+    // Back: everything as it was left, the undone step still to be done again.
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    assert_eq!(w.front(), 1);
+    assert_eq!(objects(&w.session), 1);
+    assert!(w.session.drawing.objects.get(&crate::draw::ObjectId(line)).is_some());
+    assert_eq!(w.session.camera, camera, "the view is where it was");
+    w.run("edit.redo", &Value::Null).unwrap();
+    assert_eq!(objects(&w.session), 2, "the history came along");
+    assert_eq!(w.session.scenes().next().unwrap().1.name, "bridge.las");
+    // The other project's cloud is its own, at full precision: it is the zero of its own project.
+    w.run("project.next", &Value::Null).unwrap();
+    assert_eq!(w.session.origin()[0], 637_000.0);
+    assert_eq!(objects(&w.session), 1);
+}
+
+#[test]
+fn ids_made_in_two_projects_never_clash() {
+    let mut w = ws();
+    let a = draw_line(&mut w, 1.0);
+    w.run("project.new", &Value::Null).unwrap();
+    let b = draw_line(&mut w, 1.0);
+    assert_ne!(a, b);
+    assert_ne!(a.split('-').next(), b.split('-').next(), "each project's ids start their own way");
+}
+
+#[test]
+fn what_is_the_users_own_is_the_same_in_every_tab() {
+    let mut w = ws();
+    w.run("project.new", &Value::Null).unwrap();
+    // In tab 2: the user's own, and this project's look.
+    w.run("look.theme", &json!({ "name": "light" })).unwrap();
+    w.run("who.set", &json!({ "name": "Rey" })).ok();
+    w.run("look.point_size", &json!({ "px": 5 })).unwrap();
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    assert_eq!(w.session.theme, "light", "the theme is the user's");
+    assert_eq!(w.session.point_px(), 2.0, "the point size is the project's");
+    w.run("project.switch", &json!({ "id": 2 })).unwrap();
+    assert_eq!(w.session.point_px(), 5.0);
+    // A new project starts looking like the one in front.
+    w.run("project.new", &Value::Null).unwrap();
+    assert_eq!(w.session.point_px(), 5.0);
+    assert_eq!(w.session.theme, "light");
+}
+
+#[test]
+fn every_topic_reads_anew_when_another_project_comes_in_front() {
+    let mut w = ws();
+    w.run("project.new", &Value::Null).unwrap();
+    let before: Vec<u32> = crate::ui::TOPICS.iter().map(|t| w.revision(t)).collect();
+    let strip = w.revision("tabs");
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    for (topic, was) in crate::ui::TOPICS.iter().zip(before) {
+        assert_ne!(w.revision(topic), was, "{topic}");
+    }
+    assert_ne!(w.revision("tabs"), strip, "the strip shows another tab in front");
+    assert_eq!(w.snapshot("tabs"), w.tabs_snapshot());
+}
+
+#[test]
+fn entering_a_project_works_in_it_and_leaving_puts_the_front_back() {
+    let mut w = ws();
+    let line = draw_line(&mut w, 1.0);
+    w.run("project.new", &Value::Null).unwrap();
+    assert!(w.enter(1));
+    assert_eq!((w.at(), w.front()), (1, 2));
+    assert_eq!(objects(&w.session), 1);
+    w.session.run("draw.select", &json!({ "id": line })).unwrap();
+    // Entered again from within, and out again.
+    assert!(w.enter(2));
+    assert_eq!(objects(&w.session), 0);
+    w.leave();
+    assert_eq!(w.at(), 1);
+    w.leave();
+    assert_eq!((w.at(), w.front()), (2, 2));
+    assert_eq!(objects(&w.session), 0);
+    assert!(!w.enter(9), "no such project");
+    assert_eq!(w.at(), 2, "nothing changed");
+    // Tabs do not change while a project is entered.
+    w.enter(1);
+    assert!(w.run("project.switch", &json!({ "id": 1 })).is_err());
+    w.leave();
+}
+
+#[test]
+fn a_project_with_unsaved_changes_shows_it_and_asks_before_closing() {
+    let mut w = ws();
+    draw_line(&mut w, 1.0);
+    wait(&mut w, 600.0);
+    assert_eq!(tabs(&w)["tabs"][0]["dirty"], true);
+    let asked = w.run("project.close", &Value::Null).unwrap();
+    assert_eq!(asked["asked"], true);
+    assert_eq!(tabs(&w)["confirm"]["id"], 1);
+    assert_eq!(w.tab_ids(), [1], "still open");
+    w.run("project.close_cancel", &Value::Null).unwrap();
+    assert!(tabs(&w)["confirm"].is_null());
+    // Saved to a file: no mark, and it closes without a question.
+    w.project_saved("job.alidian");
+    assert_eq!(tabs(&w)["tabs"][0]["dirty"], false);
+    draw_line(&mut w, 2.0);
+    w.run("project.close", &json!({ "force": true })).unwrap();
+    // The last project closes into an empty one.
+    assert_eq!(w.tab_ids().len(), 1);
+    assert_ne!(w.front(), 1);
+    assert_eq!(objects(&w.session), 0);
+    assert_eq!(w.take_closed_tabs(), [1]);
+    assert!(w.take_closed_tabs().is_empty());
+}
+
+#[test]
+fn closing_the_tab_in_front_brings_its_neighbour() {
+    let mut w = ws();
+    for _ in 0..2 {
+        w.run("project.new", &Value::Null).unwrap();
+    }
+    w.run("project.switch", &json!({ "id": 2 })).unwrap();
+    w.run("project.close", &Value::Null).unwrap();
+    assert_eq!(w.tab_ids(), [1, 3]);
+    assert_eq!(w.front(), 3, "the tab after it");
+    w.run("project.close", &Value::Null).unwrap();
+    assert_eq!(w.front(), 1, "or the one before");
+    // A tab behind closes without the front changing.
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("project.close", &json!({ "id": 1 })).unwrap();
+    assert_eq!(w.tab_ids(), [4]);
+    assert_eq!(w.front(), 4);
+}
+
+#[test]
+fn tabs_are_named_moved_and_reached_by_keys() {
+    let mut w = ws();
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("project.rename", &json!({ "name": "  North   bank  " })).unwrap();
+    assert_eq!(names(&w), ["Project 1", "Project 2", "North bank"]);
+    w.run("project.rename", &json!({ "id": 3, "name": "" })).unwrap();
+    assert_eq!(names(&w)[2], "Project 3", "an empty name is the automatic one again");
+    w.run("project.move", &json!({ "id": 3, "to": 0 })).unwrap();
+    assert_eq!(w.tab_ids(), [3, 1, 2]);
+    // Alt+Shift+2 is the second tab along the strip, through the keymap.
+    assert!(w.key("2", "Digit2", crate::keymap::ALT | crate::keymap::SHIFT, false));
+    assert_eq!(w.front(), 1);
+    assert!(w.key("6", "Digit6", crate::keymap::ALT | crate::keymap::SHIFT, false));
+    assert_eq!(w.front(), 1, "there is no sixth tab");
+    let status: Value = serde_json::from_str(&w.session.snapshot("status")).unwrap();
+    assert!(status["message"].as_str().unwrap().contains("no tab 6"), "{status}");
+    w.run("project.previous", &Value::Null).unwrap();
+    assert_eq!(w.front(), 3);
+    w.run("project.previous", &Value::Null).unwrap();
+    assert_eq!(w.front(), 2, "round the end");
+}
+
+#[test]
+fn a_project_file_opens_in_the_empty_tab_or_one_of_its_own() {
+    let mut w = ws();
+    draw_line(&mut w, 1.0);
+    let file = w.session.project_json();
+    // A workspace of its own for opening it.
+    let mut w = ws();
+    assert!(w.project_open(&file, "bridge survey.alidian"));
+    assert_eq!(w.tab_ids(), [1], "the empty tab takes it");
+    assert_eq!(names(&w), ["bridge survey"]);
+    assert_eq!(objects(&w.session), 1);
+    assert_eq!(tabs(&w)["tabs"][0]["dirty"], false, "just opened: nothing unsaved");
+    // The same file again: brought in front, not opened twice.
+    w.run("project.new", &Value::Null).unwrap();
+    draw_line(&mut w, 3.0);
+    assert!(w.project_open(&file, "bridge survey.alidian"));
+    assert_eq!(w.tab_ids().len(), 2);
+    assert_eq!(w.front(), 1);
+    // Another file opens in a tab of its own, beside what is open.
+    let mut other = ws();
+    draw_line(&mut other, 9.0);
+    draw_line(&mut other, 10.0);
+    let second = other.session.project_json();
+    assert!(w.project_open(&second, "stadium.alidian"));
+    assert_eq!(names(&w), ["bridge survey", "Project 2", "stadium"]);
+    assert_eq!(objects(&w.session), 2);
+    // A file that cannot be read leaves no tab behind and says why.
+    assert!(!w.project_open("not a project", "bad.alidian"));
+    assert_eq!(w.tab_ids().len(), 3);
+    assert_eq!(w.front(), 3);
+    assert!(w.take_closed_tabs().is_empty());
+}
+
+#[test]
+fn an_agent_stays_in_its_own_tab_when_the_user_switches() {
+    let mut w = ws();
+    allow(&mut w, "work");
+    let state = call(&mut w, "Claude", "state", json!({}));
+    assert_eq!(state["value"]["project"]["id"], 1);
+    assert_eq!(state["value"]["projects"].as_array().unwrap().len(), 1);
+    // The user opens another project and works there.
+    w.run("project.new", &Value::Null).unwrap();
+    draw_line(&mut w, 50.0);
+    let made = call(&mut w, "Claude", "run", json!({ "id": "draw.add", "args": { "shape": { "kind": "polyline", "points": [[0, 0, 0], [5, 0, 0]] } } }));
+    assert_eq!(made["ok"], true, "{made}");
+    assert_eq!((w.front(), w.at()), (2, 2), "the user's tab is still in front");
+    assert_eq!(objects(&w.session), 1, "the agent's line is not in the user's project");
+    assert_eq!(objects(w.session_of(1).unwrap()), 1, "it is in the agent's");
+    // The strip shows the agent at work in its tab.
+    let strip = tabs(&w);
+    assert_eq!(strip["tabs"][0]["agent"]["name"], "Claude");
+    assert_eq!(strip["tabs"][0]["agent"]["busy"], true);
+    assert!(strip["tabs"][1]["agent"].is_null());
+    // A call the page finishes says which project it is for.
+    let look = call(&mut w, "Claude", "look", json!({}));
+    assert_eq!(look["value"]["project"], 1, "{look}");
+    // Nothing of the agent's work is shown in a tab behind.
+    assert!(w.session_of(1).unwrap().show.effects.is_empty());
+}
+
+#[test]
+fn an_agent_moves_between_tabs_only_by_the_tabs_own_commands() {
+    let mut w = ws();
+    allow(&mut w, "look");
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    // At Look only it may go to another tab, not open or close one.
+    let no = call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    assert_eq!(no["ok"], false);
+    assert!(no["error"].as_str().unwrap().contains("Work"), "{no}");
+    let moved = call(&mut w, "Claude", "run", json!({ "id": "project.switch", "args": { "id": 2 } }));
+    assert_eq!(moved["ok"], true, "{moved}");
+    assert_eq!(moved["value"]["value"]["project"], 2);
+    assert_eq!(w.front(), 2, "the user was looking at the agent's tab: the view goes along");
+    // The user goes elsewhere; the agent's next move does not drag them.
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    w.run("agents.level", &json!({ "level": "work" })).unwrap();
+    let made = call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    assert_eq!(made["ok"], true, "{made}");
+    assert_eq!(w.front(), 1);
+    assert_eq!(call(&mut w, "Claude", "state", json!({}))["value"]["project"]["id"], 3);
+    // It may close the tab it opened, not the user's.
+    let no = call(&mut w, "Claude", "run", json!({ "id": "project.close", "args": { "id": 1 } }));
+    assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
+    let closed = call(&mut w, "Claude", "run", json!({ "id": "project.close" }));
+    assert_eq!(closed["ok"], true, "{closed}");
+    assert_eq!(w.tab_ids(), [1, 2]);
+    assert_eq!(call(&mut w, "Claude", "state", json!({}))["value"]["project"]["id"], 1, "it is where the user is now");
+    // Its steps are listed.
+    let steps = w.session.agents.steps.iter().filter(|r| r.what.starts_with("run project.")).count();
+    assert!(steps >= 1);
+    let bad = call(&mut w, "Claude", "run", json!({ "id": "project.switch", "args": { "id": 77 } }));
+    assert_eq!(bad["ok"], false);
+}
+
+#[test]
+fn stop_and_the_level_reach_an_agent_in_a_tab_behind_at_once() {
+    let mut w = ws();
+    allow(&mut w, "work");
+    call(&mut w, "Claude", "state", json!({}));
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("agents.stop", &Value::Null).unwrap();
+    let stopped = call(&mut w, "Claude", "run", json!({ "id": "view.top" }));
+    assert!(stopped["error"].as_str().unwrap().contains("Stopped"), "{stopped}");
+    w.run("agents.resume", &Value::Null).unwrap();
+    w.run("agents.level", &json!({ "level": "look" })).unwrap();
+    let held = call(&mut w, "Claude", "run", json!({ "id": "draw.add", "args": { "shape": { "kind": "polyline", "points": [[0, 0, 0], [5, 0, 0]] } } }));
+    assert!(held["error"].as_str().unwrap().contains("Look only"), "{held}");
+    w.run("agents.allow", &json!({ "on": false })).unwrap();
+    assert!(call(&mut w, "Claude", "state", json!({}))["error"].as_str().unwrap().contains("Allow agents"));
+}
+
+#[test]
+fn tabs_are_kept_and_come_back() {
+    let mut w = ws();
+    cloud(&mut w, "bridge.las", [0.0, 0.0, 0.0]);
+    draw_line(&mut w, 1.0);
+    w.run("look.point_size", &json!({ "px": 6 })).unwrap();
+    w.run("project.new", &Value::Null).unwrap();
+    w.run("project.rename", &json!({ "name": "Stadium" })).unwrap();
+    draw_line(&mut w, 2.0);
+    draw_line(&mut w, 3.0);
+    assert!(w.keep_wanted().is_empty(), "not while it is still changing");
+    wait(&mut w, 600.0);
+    let mut wanted = w.keep_wanted();
+    wanted.sort_unstable();
+    assert_eq!(wanted, [1, 2]);
+    let kept: Vec<String> = wanted.iter().map(|id| w.kept(*id)).collect();
+    assert!(w.keep_wanted().is_empty(), "kept");
+    let list = w.tabs_kept();
+    assert!(w.kept(9).is_empty());
+
+    // Another visit.
+    let mut again = ws();
+    for text in &kept {
+        assert!(again.tab_restore(text));
+    }
+    again.tabs_restored(&list);
+    assert_eq!(again.tab_ids(), [1, 2]);
+    assert_eq!(again.front(), 2);
+    assert_eq!(names(&again), ["bridge", "Stadium"], "a tab is named after the cloud it had");
+    assert_eq!(objects(&again.session), 2);
+    assert_eq!(objects(again.session_of(1).unwrap()), 1);
+    assert_eq!(again.session_of(1).unwrap().point_px(), 6.0, "its look came back");
+    let strip = tabs(&again);
+    assert_eq!(strip["tabs"][0]["wanted"], json!(["bridge.las"]), "it says which cloud to open again");
+    assert_eq!(strip["tabs"][0]["dirty"], true, "what was unsaved still is");
+    assert!(again.keep_wanted().is_empty(), "nothing to keep again yet");
+    // A new tab gets an id no kept one has.
+    assert_eq!(again.run("project.new", &Value::Null).unwrap()["id"], 3);
+    assert!(!again.tab_restore("{}"));
+    assert!(!again.tab_restore("not json"));
+}
+
+#[test]
+fn a_tab_behind_gives_back_its_points_and_reads_them_again_in_front() {
+    let mut w = ws();
+    cloud(&mut w, "bridge.las", [0.0, 0.0, 0.0]);
+    let held = w.session.cpu_bytes();
+    assert!(held > 0);
+    w.run("project.new", &Value::Null).unwrap();
+    wait(&mut w, 5_000.0);
+    assert_eq!(w.session_of(1).unwrap().cpu_bytes(), held, "not yet");
+    wait(&mut w, SLEEP_AFTER_MS as f32);
+    assert_eq!(w.session_of(1).unwrap().cpu_bytes(), 0, "given back");
+    assert_eq!(w.session_of(1).unwrap().scenes().count(), 1, "its cloud is still open");
+    w.run("project.switch", &json!({ "id": 1 })).unwrap();
+    w.session.update(W / H, H);
+    assert!(!w.session.node_wanted().is_empty(), "its parts are asked for again");
+}
+
+#[test]
+fn a_tab_an_agent_works_in_keeps_its_points() {
+    let mut w = ws();
+    allow(&mut w, "work");
+    cloud(&mut w, "bridge.las", [0.0, 0.0, 0.0]);
+    let held = w.session.cpu_bytes();
+    call(&mut w, "Claude", "state", json!({}));
+    w.run("project.new", &Value::Null).unwrap();
+    for _ in 0..4 {
+        wait(&mut w, 20_000.0);
+        call(&mut w, "Claude", "state", json!({}));
+    }
+    assert_eq!(w.session_of(1).unwrap().cpu_bytes(), held);
+}
+
+#[test]
+fn a_cloud_opened_out_of_view_is_brought_into_view() {
+    let mut w = ws();
+    cloud(&mut w, "bridge.las", [0.0, 0.0, 0.0]);
+    let before = w.session.camera.clone();
+    // Far away: it is framed alone, and said to be far.
+    cloud(&mut w, "stadium.las", [600_000.0, 0.0, 0.0]);
+    assert_ne!(w.session.camera, before);
+    assert!((w.session.camera.target.x - 600_005.0).abs() < 1.0, "{}", w.session.camera.target);
+    let status: Value = serde_json::from_str(&w.session.snapshot("status")).unwrap();
+    assert!(status["message"].as_str().unwrap().contains("600 km"), "{status}");
+    // Near and out of view: framed together with what is open.
+    let mut w = ws();
+    cloud(&mut w, "a.las", [0.0, 0.0, 0.0]);
+    cloud(&mut w, "b.las", [25.0, 0.0, 0.0]);
+    assert!((w.session.camera.target.x - 17.5).abs() < 0.5, "both in view: {}", w.session.camera.target);
+    // In view already: the view stays.
+    let here = w.session.camera.clone();
+    cloud(&mut w, "c.las", [12.0, 2.0, 0.0]);
+    assert_eq!(w.session.camera, here);
+}
+
+#[test]
+fn a_file_open_already_is_not_read_again() {
+    let mut w = ws();
+    let job = w.session.job_begin_file("bridge.las", 1234).unwrap();
+    assert!(w.session.job_begin_file("bridge.las", 1234).is_none(), "while it is being read");
+    let scene = cloud(&mut w, "bridge.las", [0.0, 0.0, 0.0]);
+    w.session.job_ready(job, scene, 121, "LAS", Vec::new());
+    assert!(w.session.job_begin_file("bridge.las", 1234).is_none(), "once it is open");
+    let status: Value = serde_json::from_str(&w.session.snapshot("status")).unwrap();
+    assert!(status["message"].as_str().unwrap().contains("open here already"), "{status}");
+    assert!(w.session.job_begin_file("bridge.las", 999).is_some(), "another file of the same name");
+    assert!(w.session.job_begin_file("other.las", 1234).is_some());
+    // Its card dismissed, it is still known, and still has a Close button.
+    w.session.run("job.dismiss", &json!({ "id": job })).unwrap();
+    assert!(w.session.job_begin_file("bridge.las", 1234).is_none());
+    let panels = serde_json::to_value(w.session.panels()).unwrap();
+    let files = panels.as_array().unwrap().iter().find(|p| p["id"] == "files").unwrap().to_string();
+    assert!(files.contains("\"testid\":\"cloud\"") && files.contains("Close bridge.las"), "{files}");
+    // In another project it opens.
+    w.run("project.new", &Value::Null).unwrap();
+    assert!(w.session.job_begin_file("bridge.las", 1234).is_some());
+}

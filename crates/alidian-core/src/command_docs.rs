@@ -365,6 +365,10 @@ static TABLE: &[Doc] = &[
     d("agents.watch", &[o("on", Bool, "Show agents' work as it happens (true) or not (false); left out, it flips.")], r#"{"on": true}"#),
     d("agents.follow", &[o("on", Bool, "Let the view follow agents' work (true) or not (false); left out, it flips. Either ends a pause.")], r#"{"on": true}"#),
     d("agents.locate", &[r("step", W, "The step's number, as the agents topic lists it.")], r#"{"step": 12}"#),
+    d("project.switch", &[r("id", W, "The project's tab, by its id from alidian_status (projects) or the tabs.")], r#"{"id": 2}"#),
+    d("project.close", &[o("id", W, "The tab to close; left out, the one you are in."), o("force", Bool, "Close even with changes not saved to a file.")], r#"{"id": 2}"#),
+    d("project.rename", &[r("name", T, "The project's name on its tab; empty, it is named after its first cloud."), o("id", W, "The tab; left out, the one you are in.")], r#"{"name": "Bridge survey"}"#),
+    d("project.move", &[r("id", W, "The tab to move."), r("to", W, "Its new place along the strip, from 0.")], r#"{"id": 2, "to": 0}"#),
     d("keys.capture", &[r("id", T, "The command that gets the next key pressed.")], r#"{"id": "view.fit"}"#),
 ];
 
@@ -451,11 +455,11 @@ pub fn effect(id: &str) -> Effect {
     const SETUP: &[&str] = &["units.set", "import.large_above", "view.budget", "layout.save", "recipe.record"];
     let ends = |tails: &[&str]| tails.iter().any(|tail| id.ends_with(tail));
     let starts = |heads: &[&str]| heads.iter().any(|head| id.starts_with(head));
-    if ends(&[".delete", ".clear", ".remove", ".reset", "_delete", ".reject_all"]) || DESTROYS.contains(&id) || id == "agents.level" || id == "agents.allow" {
+    if ends(&[".delete", ".clear", ".remove", ".reset", "_delete", ".reject_all"]) || DESTROYS.contains(&id) || id == "agents.level" || id == "agents.allow" || id == "project.close" {
         Effect::Destroy
     } else if SETUP.contains(&id) {
         Effect::Edit
-    } else if VIEWS.contains(&id) || starts(&["query.", "view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume" | "agents.watch" | "agents.follow" | "agents.locate") {
+    } else if VIEWS.contains(&id) || starts(&["query.", "view.", "nav.", "look.", "color.", "layout.", "palette.", "snap.", "ramp.draft_", "label.key_", "export.", "frame.", "survey."]) || matches!(id, "agents.stop" | "agents.resume" | "agents.watch" | "agents.follow" | "agents.locate" | "project.switch" | "project.next" | "project.previous" | "project.close_cancel") || id.starts_with("project.tab_") {
         Effect::View
     } else {
         Effect::Edit

@@ -146,6 +146,19 @@ impl Session {
         }
     }
 
+    /// As `go`, for a move the program makes itself (a cloud just opened is
+    /// brought into view): it is not the user taking the view.
+    pub(crate) fn go_itself(&mut self, to: Camera) {
+        self.show_glide_started();
+        if self.motion {
+            self.glide = Some(Glide { from: self.camera.clone(), to, elapsed: 0.0, ms: GLIDE_MS, both: false });
+        } else {
+            self.glide = None;
+            self.camera = to;
+            self.view_moved();
+        }
+    }
+
     /// Let `dt_ms` milliseconds pass.
     pub fn advance(&mut self, dt_ms: f32) {
         if dt_ms.is_finite() && dt_ms > 0.0 {

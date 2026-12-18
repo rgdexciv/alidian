@@ -420,6 +420,13 @@ impl Session {
             }
             out.push(Widget::Card { title: job.name.clone(), testid: "job", state: state.to_string(), items });
         }
+        // Every open cloud can be closed here, also one whose card was
+        // dismissed or that an agent opened; a recording's frames come and go with it.
+        let frames: Vec<u32> = self.recording.as_ref().map(|r| r.open.values().copied().collect()).unwrap_or_default();
+        for (id, scene) in self.scenes().filter(|(id, _)| !frames.contains(id) && !self.jobs.iter().any(|job| job.scene == Some(*id))) {
+            let items = vec![text(format!("{} points", group_thousands(scene.tree.total)), "dim"), group(format!("Actions for {}", scene.name), vec![button("Close", &format!("Close {}", scene.name), run("scene.close", json!({ "id": id })))])];
+            out.push(Widget::Card { title: scene.name.clone(), testid: "cloud", state: "ready".to_string(), items });
+        }
         let scenes: Vec<(u32, String)> = self.scenes().map(|(id, s)| (id, s.name.clone())).collect();
         out.push(action(if self.jobs.is_empty() && scenes.is_empty() { "Choose a file" } else { "Open another file" }, "open", Value::Null, scenes.is_empty()));
         out.push(text("LAS, LAZ, PLY, PCD, E57, or text (XYZ, TXT, CSV, PTS). A file can also be dropped anywhere on the window.", "dim"));

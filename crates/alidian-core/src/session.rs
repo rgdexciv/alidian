@@ -58,7 +58,14 @@ pub struct Scene {
     /// Given when the scene opens and again when it moves: work begun on it
     /// before then no longer fits it (its slot may hold another file since).
     pub(crate) stamp: u64,
+    /// The size of the file it was read from, in bytes, when known: with its
+    /// name, how a file already open is told.
+    pub(crate) bytes: u64,
 }
+
+/// A cloud this far from the ones open is better off in a tab of its own:
+/// positions are kept as 32-bit numbers from one shared zero.
+pub const FAR_M: f32 = 50_000.0;
 
 /// A loaded node as the renderer needs it.
 pub struct NodeView<'a> {
@@ -184,6 +191,10 @@ pub struct Session {
     pub(crate) agents: crate::agent::Agents,
     /// Agents' work shown as it happens: effects, pointers, the caption.
     pub(crate) show: crate::show::Show,
+    /// Tab commands run here (by a key, or the command list) for the workspace to carry out.
+    pub(crate) tab_requests: Vec<(String, serde_json::Value)>,
+    /// A recording's frame is being opened as a cloud: the view is the player's.
+    pub(crate) opening_frame: bool,
     uploads: Vec<u32>,
     evictions: Vec<u32>,
     /// The last scene stamp given.
@@ -272,6 +283,8 @@ impl Session {
             survey: crate::analysis::panels::Survey::default(),
             agents: crate::agent::Agents { settings: defaults.agents.clone(), ..Default::default() },
             show: crate::show::Show::default(),
+            tab_requests: Vec::new(),
+            opening_frame: false,
             uploads: Vec::new(),
             evictions: Vec::new(),
             stamped: 0,
@@ -291,19 +304,70 @@ impl Session {
             None => return u32::MAX,
         };
         let first = self.scenes.iter().all(Option::is_none);
+        let others = self.scene_bounds();
         let origin = *self.origin.get_or_insert(tree.origin);
         let shift = [0, 1, 2].map(|k| (tree.origin[k] - origin[k]) as f32);
-        if first && !tree.nodes.is_empty() {
-            self.camera.fit(Vec3::from(tree.min) + Vec3::from(shift), Vec3::from(tree.max) + Vec3::from(shift));
+        let (lo, hi) = (Vec3::from(tree.min) + Vec3::from(shift), Vec3::from(tree.max) + Vec3::from(shift));
+        let holds_points = !tree.nodes.is_empty();
+        if first && holds_points {
+            self.camera.fit(lo, hi);
         }
         self.stamped += 1;
-        self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new(), stamp: self.stamped });
+        self.scenes[slot] = Some(Scene { name: name.to_string(), tree, shift, loaded: HashMap::new(), pending: HashSet::new(), selected: Vec::new(), stamp: self.stamped, bytes: 0 });
+        if !first && holds_points && !self.opening_frame {
+            self.scene_arrived(name, lo, hi, others);
+        }
         // A new cloud in the slot is nobody's until the page says an agent opened it.
         self.agents.opened.remove(&(slot as u32));
         self.pick_mode();
         self.touch_all(&["scene", "look"]);
         self.analysis_cloud_opened(slot as u32);
         slot as u32
+    }
+
+    /// A cloud opened beside others: it is brought into view when the view
+    /// does not show it (with the others when they are near, alone when far),
+    /// and one very far from the others is said to be.
+    fn scene_arrived(&mut self, name: &str, lo: Vec3, hi: Vec3, others: Option<([f32; 3], [f32; 3])>) {
+        if !(lo.is_finite() && hi.is_finite()) {
+            return;
+        }
+        let mut frame = (lo, hi);
+        if let Some((a, b)) = others {
+            let (a, b) = (Vec3::from(a), Vec3::from(b));
+            let apart = ((lo + hi) * 0.5 - (a + b) * 0.5).length();
+            if apart > FAR_M {
+                self.say(&format!("{name} is {:.0} km from what is open here. In a project of its own (the + beside the tabs) it keeps its full precision.", apart / 1000.0));
+            }
+            let (all_lo, all_hi) = (lo.min(a), hi.max(b));
+            if (all_hi - all_lo).length() <= 4.0 * (hi - lo).length().max((b - a).length()) {
+                frame = (all_lo, all_hi);
+            }
+        }
+        let o = glam::DVec3::from(self.origin());
+        if self.follow_goal(o + lo.as_dvec3(), o + hi.as_dvec3()).is_some() {
+            let mut to = self.camera.clone();
+            to.fit(frame.0, frame.1);
+            self.go_itself(to);
+        }
+    }
+
+    /// Say how large the file a cloud was read from is.
+    pub(crate) fn scene_bytes_set(&mut self, id: u32, bytes: u64) {
+        if let Some(Some(s)) = self.scenes.get_mut(id as usize) {
+            s.bytes = bytes;
+        }
+    }
+
+    /// Bring one cloud into view.
+    pub(crate) fn scene_frame(&mut self, id: u32) {
+        let Some(s) = self.scene(id).filter(|s| !s.tree.nodes.is_empty()) else {
+            return;
+        };
+        let (lo, hi) = (Vec3::from(s.tree.min) + Vec3::from(s.shift), Vec3::from(s.tree.max) + Vec3::from(s.shift));
+        let mut to = self.camera.clone();
+        to.fit(lo, hi);
+        self.go_itself(to);
     }
 
     pub fn scene_close(&mut self, id: u32) {
@@ -833,6 +897,23 @@ impl Session {
     }
 
     // --- memory -------------------------------------------------------------
+
+    /// Give back every point held (the project is in a tab behind): its
+    /// clouds stay open, and their parts are read again when they are drawn.
+    pub(crate) fn sleep_points(&mut self) {
+        for (id, slot) in self.scenes.iter_mut().enumerate() {
+            let Some(scene) = slot else {
+                continue;
+            };
+            for (node, _) in scene.loaded.drain() {
+                self.evictions.push(key_of(id as u32, node));
+            }
+            scene.selected.clear();
+        }
+        self.uploads.clear();
+        self.candidates.clear();
+        self.cpu_bytes = 0;
+    }
 
     pub fn cpu_bytes(&self) -> usize {
         self.cpu_bytes

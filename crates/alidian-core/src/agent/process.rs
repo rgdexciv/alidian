@@ -23,7 +23,7 @@ pub(crate) const SELF_LOGGED: [&str; 5] = ["measure.add", "measure.finish", "dra
 /// not only the view or the user's own setup (keys, agents, ramps, name,
 /// units, how files are read, the point budget, saved layouts).
 pub(crate) fn logged(id: &str) -> bool {
-    let setup = ["keys.", "agents.", "ramp."].iter().any(|head| id.starts_with(head)) || (id.starts_with("recipe.") && id != "recipe.run") || matches!(id, "who.set" | "settings.reset" | "units.set" | "import.large_above" | "view.budget" | "layout.save");
+    let setup = ["keys.", "agents.", "ramp.", "project."].iter().any(|head| id.starts_with(head)) || (id.starts_with("recipe.") && id != "recipe.run") || matches!(id, "who.set" | "settings.reset" | "units.set" | "import.large_above" | "view.budget" | "layout.save");
     !setup && !SELF_LOGGED.contains(&id) && crate::command_docs::effect(id) != crate::command_docs::Effect::View
 }
 

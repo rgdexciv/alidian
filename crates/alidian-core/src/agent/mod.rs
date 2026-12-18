@@ -41,8 +41,8 @@ fn args_limit(tool: &str) -> usize {
 /// The tools of the engine, as an agent names them.
 pub const TOOLS: [&str; 13] = ["state", "commands", "read", "run", "pointer", "key", "answer", "recipes", "look", "save", "open", "checkpoint", "restore"];
 
-const NOT_ALLOWED: &str = "Agents are not allowed in this Alidian tab: the user can switch on Allow agents in the Agents panel.";
-const STOPPED: &str = "Stopped by the user in the Agents panel: nothing more is done until they press Resume.";
+pub(crate) const NOT_ALLOWED: &str = "Agents are not allowed in this Alidian tab: the user can switch on Allow agents in the Agents panel.";
+pub(crate) const STOPPED: &str = "Stopped by the user in the Agents panel: nothing more is done until they press Resume.";
 
 /// How much agents may do: the user's choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,7 +201,7 @@ fn depth(v: &Value) -> usize {
 }
 
 /// A name an agent gives itself, as kept: trimmed, single spaces, 40 characters at most.
-fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
     if name.is_empty() {
         "An agent".to_string()
