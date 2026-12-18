@@ -581,11 +581,15 @@ impl Session {
     /// whoever asked for it.
     fn analysis_result(&mut self, job: u32, outcome: Option<Outcome>, failure: Option<&str>, tree: Option<Octree>) -> Result<(), String> {
         let last = self.analyses.last_result;
+        // What changed before this result is not its own.
+        self.show_forget();
         self.agents.acting = self.agents.queued_by.remove(&job);
         let kind = self.analyses.running.get(&job).map(|(_, j)| j.clone());
+        let before = self.message.clone();
         let done = self.analysis_result_made(job, outcome, failure, tree);
         let made: Vec<(String, Value, String)> = self.analyses.results.iter().filter(|r| r.id > last).map(|r| (format!("result: {}", r.title), json!({ "result": r.id, "cloud": r.cloud }), r.message.clone())).collect();
-        let said = made.last().map(|m| m.2.clone());
+        // What the caption says: the result's message, or what the engine said (a painting, say).
+        let said = made.last().map(|m| m.2.clone()).or_else(|| (self.message != before).then(|| self.message.clone()));
         for (command, args, message) in made {
             self.note_step(&command, &args, &message);
         }

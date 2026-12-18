@@ -207,6 +207,10 @@ impl Fresh {
     pub fn holds(&self, index: u32) -> bool {
         self.indices.binary_search(&index).is_ok()
     }
+
+    pub fn len(&self) -> usize {
+        self.indices.len()
+    }
 }
 
 #[cfg(test)]

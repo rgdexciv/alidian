@@ -34,6 +34,18 @@ uniform float u_slab_half[4];
 uniform float u_slab_keep[4];
 uniform vec3 u_height;        // lowest, highest, and keep (0 for no height clip)
 
+// An agent's work shown as it happens: a front running out from a middle
+// (all relative to the eye). Off when u_fx_on is 0.
+uniform int u_fx_on;
+uniform int u_fx_target;      // 0 every point in the box, 1 points with the painted bit, 2 classes in the mask
+uniform vec3 u_fx_center;
+uniform vec4 u_fx_front;      // how far the front has gone, its half width, the fade, pixels grown on it
+uniform vec3 u_fx_glow;
+uniform vec4 u_fx_ahead;      // the colour points ahead are pulled toward, and how far
+uniform vec3 u_fx_min;
+uniform vec3 u_fx_max;
+uniform uint u_fx_mask[8];
+
 out vec3 v_color;
 
 bool clipped(vec3 rel) {
@@ -73,7 +85,6 @@ void main() {
   if (u_world_size > 0.0) {
     size = clamp(u_world_size * u_px_per_unit / max(clip.w, 1e-4), u_point_px, u_max_px);
   }
-  gl_PointSize = size;
 
   if (u_mode == 0) {
     v_color = a_rgba.rgb;
@@ -96,4 +107,31 @@ void main() {
     // Sample at texel centres so the two ends are the two end colours.
     v_color = texture(u_ramp, vec2(t * (255.0 / 256.0) + 0.5 / 256.0, 0.5)).rgb;
   }
+
+  if (u_fx_on == 1) {
+    bool touched = all(greaterThanEqual(rel, u_fx_min)) && all(lessThanEqual(rel, u_fx_max));
+    if (touched && u_fx_target == 1) {
+      touched = (a_aux & 0x80000000u) != 0u;
+    } else if (touched && u_fx_target == 2) {
+      uint c = (a_aux >> 16) & 0xFFu;
+      touched = ((u_fx_mask[int(c >> 5u)] >> (c & 31u)) & 1u) == 1u;
+    }
+    if (touched) {
+      float width = max(u_fx_front.y, 1e-4);
+      float gap = distance(rel, u_fx_center) - u_fx_front.x;
+      vec3 shown = v_color;
+      if (gap > width) {
+        // Not reached yet.
+        shown = mix(v_color, u_fx_ahead.rgb, u_fx_ahead.a);
+      } else {
+        // On the front, glowing; just behind it, a little of the glow left.
+        float on = 1.0 - clamp(abs(gap) / width, 0.0, 1.0);
+        float trail = gap < 0.0 ? exp(gap / (width * 3.0)) * 0.35 : 0.0;
+        shown = mix(v_color, u_fx_glow, max(on, trail) * 0.9);
+        size += on * u_fx_front.w * u_fx_front.z;
+      }
+      v_color = mix(v_color, shown, u_fx_front.z);
+    }
+  }
+  gl_PointSize = size;
 }

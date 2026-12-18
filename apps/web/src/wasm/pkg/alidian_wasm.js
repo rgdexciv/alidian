@@ -331,6 +331,13 @@ export class Engine {
         wasm.engine_frame(this.__wbg_ptr, time_ms);
     }
     /**
+     * Draw one frame with no effect of an agent's work in it, for a picture.
+     * @param {number} time_ms
+     */
+    frame_clean(time_ms) {
+        wasm.engine_frame_clean(this.__wbg_ptr, time_ms);
+    }
+    /**
      * @param {number} index
      */
     frame_failed(index) {
@@ -970,6 +977,56 @@ export class Engine {
         var v2 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v2;
+    }
+    /**
+     * Each frame's numbers for the agents' pointers and the caption (see `Session::show_hud`).
+     * @returns {Float32Array}
+     */
+    show_hud() {
+        const ret = wasm.engine_show_hud(this.__wbg_ptr);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Changes when `show_text` would.
+     * @returns {number}
+     */
+    show_rev() {
+        const ret = wasm.engine_show_rev(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * What the show holds now, as JSON, for tests and the console.
+     * @returns {string}
+     */
+    show_state() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_show_state(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The agents' names and colours, and what the caption says, as JSON.
+     * @returns {string}
+     */
+    show_text() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.engine_show_text(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
     }
     /**
      * The content of a panel topic as JSON.
@@ -2097,6 +2154,9 @@ function __wbg_get_imports() {
         __wbg_uniform1i_778a02a48ecdceed: function(arg0, arg1, arg2) {
             arg0.uniform1i(arg1, arg2);
         },
+        __wbg_uniform1uiv_3d7fd7a40e20d3c6: function(arg0, arg1, arg2, arg3) {
+            arg0.uniform1uiv(arg1, getArrayU32FromWasm0(arg2, arg3));
+        },
         __wbg_uniform2f_6bd82d6e7f81060b: function(arg0, arg1, arg2, arg3) {
             arg0.uniform2f(arg1, arg2, arg3);
         },
@@ -2120,6 +2180,12 @@ function __wbg_get_imports() {
         },
         __wbg_uniform3fv_58fa948c65cb5f6c: function(arg0, arg1, arg2, arg3) {
             arg0.uniform3fv(arg1, getArrayF32FromWasm0(arg2, arg3));
+        },
+        __wbg_uniform4f_14a3638afe93aa8f: function(arg0, arg1, arg2, arg3, arg4, arg5) {
+            arg0.uniform4f(arg1, arg2, arg3, arg4, arg5);
+        },
+        __wbg_uniform4f_5c31fb6dab645ad8: function(arg0, arg1, arg2, arg3, arg4, arg5) {
+            arg0.uniform4f(arg1, arg2, arg3, arg4, arg5);
         },
         __wbg_uniformMatrix4fv_cd0ba72d1d780759: function(arg0, arg1, arg2, arg3, arg4) {
             arg0.uniformMatrix4fv(arg1, arg2 !== 0, getArrayF32FromWasm0(arg3, arg4));

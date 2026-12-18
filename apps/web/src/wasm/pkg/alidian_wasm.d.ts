@@ -98,6 +98,10 @@ export class Engine {
      * Draw one frame. `time_ms` is the animation-frame timestamp.
      */
     frame(time_ms: number): void;
+    /**
+     * Draw one frame with no effect of an agent's work in it, for a picture.
+     */
+    frame_clean(time_ms: number): void;
     frame_failed(index: number): void;
     /**
      * The tree of a frame, from `Sequencer.frame`. Returns its scene.
@@ -270,6 +274,22 @@ export class Engine {
      * read and were set back; the page keeps the old text when there are.
      */
     settings_load(json: string): string[];
+    /**
+     * Each frame's numbers for the agents' pointers and the caption (see `Session::show_hud`).
+     */
+    show_hud(): Float32Array;
+    /**
+     * Changes when `show_text` would.
+     */
+    show_rev(): number;
+    /**
+     * What the show holds now, as JSON, for tests and the console.
+     */
+    show_state(): string;
+    /**
+     * The agents' names and colours, and what the caption says, as JSON.
+     */
+    show_text(): string;
     /**
      * The content of a panel topic as JSON.
      */
@@ -457,6 +477,7 @@ export interface InitOutput {
     readonly engine_drawing_geojson: (a: number) => [number, number];
     readonly engine_drawing_obj: (a: number) => [number, number];
     readonly engine_frame: (a: number, b: number) => void;
+    readonly engine_frame_clean: (a: number, b: number) => void;
     readonly engine_frame_failed: (a: number, b: number) => void;
     readonly engine_frame_ready: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly engine_frames_wanted: (a: number) => [number, number];
@@ -503,6 +524,10 @@ export interface InitOutput {
     readonly engine_set_epoch: (a: number, b: number) => void;
     readonly engine_set_time_zone: (a: number, b: number) => void;
     readonly engine_settings_load: (a: number, b: number, c: number) => [number, number];
+    readonly engine_show_hud: (a: number) => [number, number];
+    readonly engine_show_rev: (a: number) => number;
+    readonly engine_show_state: (a: number) => [number, number];
+    readonly engine_show_text: (a: number) => [number, number];
     readonly engine_snapshot: (a: number, b: number, c: number) => [number, number];
     readonly engine_stats: (a: number) => [number, number];
     readonly engine_take_analyses: (a: number) => [number, number];

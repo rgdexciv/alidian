@@ -53,8 +53,9 @@ pub struct Engine {
     /// The clip revision the uploaded nodes were filtered with, and whether
     /// any clip was being applied on the CPU then.
     clip_rev: u32,
-    /// The painted labels' colours as last uploaded.
+    /// The painted labels' colours, and the points an agent just painted, as last uploaded.
     label_rev: u64,
+    fresh_rev: u64,
     cpu_clipped: bool,
 }
 
@@ -110,6 +111,7 @@ impl Engine {
             surface_key: 0,
             clip_rev: 0,
             label_rev: 0,
+            fresh_rev: 0,
             cpu_clipped: false,
         })
     }
@@ -139,6 +141,33 @@ impl Engine {
         self.height = h;
         self.renderer.resize(w, h);
         self.session.resize(w as f32, h as f32);
+    }
+
+    /// Draw one frame with no effect of an agent's work in it, for a picture.
+    pub fn frame_clean(&mut self, time_ms: f64) {
+        self.session.show_clean(true);
+        self.frame(time_ms);
+        self.session.show_clean(false);
+    }
+
+    /// Each frame's numbers for the agents' pointers and the caption (see `Session::show_hud`).
+    pub fn show_hud(&self) -> Vec<f32> {
+        self.session.show_hud()
+    }
+
+    /// The agents' names and colours, and what the caption says, as JSON.
+    pub fn show_text(&self) -> String {
+        self.session.show_text()
+    }
+
+    /// Changes when `show_text` would.
+    pub fn show_rev(&self) -> u32 {
+        self.session.show_rev()
+    }
+
+    /// What the show holds now, as JSON, for tests and the console.
+    pub fn show_state(&self) -> String {
+        self.session.show_state()
     }
 
     /// Draw one frame. `time_ms` is the animation-frame timestamp.
@@ -187,9 +216,13 @@ impl Engine {
         }
         // Painted labels and deviations are coloured as points go to the
         // GPU: when they change, or the mode does, the nodes go over again.
+        // Points an agent just painted carry a bit the show's front looks for:
+        // they go over again with the colours, once.
         let label_rev = self.session.painted_rev();
-        if label_rev != self.label_rev {
+        let fresh_rev = self.session.fresh_rev();
+        if label_rev != self.label_rev || fresh_rev != self.fresh_rev {
             self.label_rev = label_rev;
+            self.fresh_rev = fresh_rev;
             for key in self.session.loaded_keys() {
                 self.upload_node(key);
             }
@@ -218,6 +251,8 @@ impl Engine {
         // of the project drawn over the empty view (see `view_overlay`).
         let overs: Vec<Overlay> = (0..session.viewports().len()).map(|index| session.view_overlay(index)).collect();
         let cube = session.cube_rect().filter(|_| has_cloud).map(|rect| (rect, gizmo::cube_camera(&session.camera), gizmo::view_cube(&session.camera, session.cube_hover())));
+        let fx = if bench { Default::default() } else { session.point_fx() };
+        let rise = session.surface_rise();
 
         let views: Vec<ViewDraw<'_>> = session
             .viewports()
@@ -245,12 +280,14 @@ impl Engine {
                         far,
                         ortho: port.camera.ortho,
                         clip: if bench { Default::default() } else { session.gpu_clips(port.camera.eye()) },
+                        fx,
                     },
                     keys: if bench { &self.bench_keys } else { &port.draw },
                     sizes: if bench { &[] } else { &port.sizes },
                     under: grids[index].as_ref(),
                     over: overs.get(index).filter(|o| !o.tris.is_empty() || !o.lines.is_empty()),
                     surface: !bench,
+                    rise,
                     inset: cube.as_ref().filter(|_| index == 0).map(|(rect, camera, overlay)| Inset { rect: *rect, view_rot: camera.view_rot(), proj: camera.proj(1.0), overlay }),
                 }
             })
@@ -276,6 +313,7 @@ impl Engine {
         if let Some(painted) = self.session.painted_rgba(key, &rgba) {
             rgba = painted;
         }
+        self.session.fresh_bits(key, &mut aux);
         if self.session.needs_cpu_clip() {
             // Leave out the points that outlines and other CPU-side clips hide.
             if let Some(origin) = self.session.scene(alidian_core::session::split_key(key).0).map(|s| s.tree.origin) {

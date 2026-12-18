@@ -597,3 +597,38 @@ test that failed first (ledger `.superpowers/minors-2026-12-17/progress.md`).
 - C: filled to 0 bytes twice during engine test builds; WSL stopped and would not start until it was shut down and space came back. The room is taken while WSL runs under memory pressure and returns when it stops. The old debug build cache (10 GB) was deleted before the rename's builds.
 - The first tab fix cut titles to a letter or two ("Fil…", "M…"); it was replaced the same day by the scrolling strip.
 - The rename put seven letters where the LAS header had room for five: saving a cloud as LAS stopped. Four browser tests caught it before it was pushed.
+
+## Watch mode (2026-12-18)
+
+Design `docs/superpowers/specs/2026-12-18-watch-mode-design.md`, plan
+`docs/superpowers/plans/2026-12-18-watch-mode.md`. The owner dropped Replay and
+handed over every other call.
+
+### Rulings (16)
+
+1. Changes are noticed in one place, the drawing history's journal, plus clouds whose points changed (`drop_parts`, `scene_replace`), measurements and a surface shown — not command by command — cost: none; every command that changes the drawing goes through the history already.
+2. The journal is read at the end of each agent scope (call, analysis result, recipe step, opening) and dropped at the next frame otherwise: the user's own work is never shown — cost: none.
+3. The project changes at once; the show is paint only (overlay geometry, point-shader uniforms, a surface uniform, page elements). An object is hidden only from `draw_overlay` while it traces — picking, marks, exports and topics see it — cost: an agent's object is out of sight for at most about 2.4 s.
+4. Effects start once the view has arrived, at least 180 ms apart, and never more than 1.5 s after the work; past that they overlap — cost: a burst of work plays in parallel.
+5. More than 24 objects in one step grow together without pulses; more than 40,000 line pieces in one step are shown at once with no effect — cost: a huge step has no trace.
+6. The view follows in a 650 ms ease-in-out glide, sliding at the same distance when the work fits, framing it (1.2 times its size around) when it does not or is under 2.5% of the view — cost: none found.
+7. Pressing in the view, the wheel, the view's own commands and a glide the user asks for pause following while an agent has been active in the last 6 s; Follow (chip or switch) ends the pause — cost: a press in the view while an agent works stops following until Follow.
+8. An agent's own view move (a view command or key) holds following off for 2.5 s — cost: work in that time is not followed.
+9. Correctness: a look finishes any follow glide first and keeps the camera it saw; a pointer action after the view followed acts on that camera, then the followed view comes back (unless the action moved the view itself). Tested: the same clicks make the same line with Watch on and off — cost: none.
+10. Pictures (an agent's look, picture and report; the user's picture) are drawn with `frame_clean`: no effect, nothing hidden — cost: one frame without effects on screen while a picture is taken.
+11. Painted points are marked by bit 31 of the aux word (return numbers are cut to 7 bits to keep it free); over 3 M painted points in one step, or a journal cut short, the whole cloud is swept instead — cost: all loaded parts go to the GPU again when a paint is shown (they already do in the Label colour mode).
+12. Analysis results that change points sweep the whole cloud: noise (denoise) flashes red on classes 7 and 18 only; moves and georeferencing make the cloud appear; everything else is a white wave over the cloud, ahead dimmed — cost: the wave does not tell which points changed.
+13. One pointer per agent, up to four (the longest idle makes room), coloured from six by its name, the name shown as given except a lower-case one with dashes ("claude-code" reads "Claude Code") — cost: none.
+14. The caption says the engine's own message for the step, else the command's title; it sits at the top of the view (at the bottom it ran into the status line) and fades 6 s after the agent's last call — cost: none.
+15. Watch and Follow are settings, on by default, kept with the others; agents cannot change them (`agents.*` is the user's) — cost: none.
+16. Reduced motion: no glides (the view jumps), no traces, waves or rises; work glows and fades — cost: none.
+
+### Deferred minors (6)
+
+1. The point front's ring is drawn at the cloud's lowest height, so on steep ground it floats below the surface.
+2. A paint's glow colour is its first point's label's; a merge painting several labels at once glows in one.
+3. The pointer of an agent that works in a side view is placed in the main view.
+4. Contours made by an agent are hidden while they grow; a drawing with tens of thousands of contour pieces skips the effect entirely (ruling 5).
+5. No browser test drives a real agent's analysis through the show; the engine's tests do, and the wave was checked by eye.
+6. Locating a step pulses its objects but not its painted points.
+

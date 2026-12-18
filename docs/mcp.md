@@ -75,6 +75,36 @@ The Agents panel decides, and you can change it at any time:
 - A recipe you kept can be saved as a file from the Agents panel (**Save as
   file**). A recipe is at most 64 KB, and the recipes kept at most 1 MB together.
 
+## Watching an agent work
+
+With **Watch agents work** on (it is, unless you switch it off in the Agents
+panel), you see an agent's work in the view as it happens:
+
+- Its pointer, in a colour of its own and with its name, goes where it works
+  and rides the tip of whatever it is drawing. A click ripples.
+- What it makes draws itself in: a box traces its bottom, its uprights, then
+  its top; lines and polygons grow from their first corner; many lines made at
+  once (contours) grow together. Something changed pulses; something removed
+  fades out in red.
+- Points it paints glow in their label's colour as a front runs out from their
+  middle. A cloud it classifies is swept by a wave with a ring on the ground;
+  noise it finds flashes red. A cloud it opens appears from its middle, and a
+  terrain surface it shows rises into place.
+- A caption at the top of the view says what it is doing, with a progress bar
+  while its analysis runs.
+- The view follows the work (**Follow with the view**). Press in the view or
+  turn the wheel and it stops following; **Follow** in the caption hands it
+  back. An agent that moves the view itself is not fought.
+- A step in the Agents panel that changed something is a link: it takes the
+  view there and its work pulses again.
+
+The project changes at once; what you see is only paint. The agent is never
+slowed down, nothing is shown while the tab is hidden, and with reduced motion
+set in your system the work glows instead of tracing. Pictures an agent takes
+are drawn without any of it, and a click an agent makes after the view
+followed acts on the view the agent last looked at, so its work is the same
+with Watch on or off.
+
 ## Files
 
 Agents read and write files only inside the **Alidian folder** in your home
@@ -147,6 +177,8 @@ sites are refused unless you allow one with `--http-origin`.
   same port in the Agents panel.
 
 ## Settings
+
+Watch agents work and Follow with the view are kept with your settings.
 
 | Option | Meaning | Default |
 |---|---|---|

@@ -186,13 +186,14 @@ impl Points {
         }
     }
 
-    /// `intensity | class << 16 | return << 24` per point.
+    /// `intensity | class << 16 | return << 24` per point. Bit 31 is left
+    /// for the show to mark points an agent just painted.
     pub fn gpu_aux(&self) -> Vec<u32> {
         (0..self.pos.len())
             .map(|i| {
                 let intensity = u32::from(self.intensity.get(i).copied().unwrap_or(0));
                 let class = u32::from(self.class.get(i).copied().unwrap_or(0));
-                let ret = u32::from(self.ret.get(i).copied().unwrap_or(0));
+                let ret = u32::from(self.ret.get(i).copied().unwrap_or(0) & 0x7F);
                 intensity | class << 16 | ret << 24
             })
             .collect()

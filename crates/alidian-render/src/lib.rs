@@ -12,6 +12,7 @@ mod surface;
 
 use alidian_core::clip::GpuClips;
 use alidian_core::gizmo::Overlay;
+use alidian_core::show::PointFx;
 use edl::EdlPass;
 use glam::{Mat4, Vec3};
 use glow::HasContext;
@@ -46,6 +47,8 @@ pub struct FrameParams {
     pub ortho: bool,
     /// Clips the shader applies, relative to this view's eye.
     pub clip: GpuClips,
+    /// An agent's work running through the points, in session coordinates.
+    pub fx: PointFx,
 }
 
 /// A small view of its own drawn on top of a view, such as the view cube.
@@ -71,8 +74,9 @@ pub struct ViewDraw<'a> {
     pub under: Option<&'a Overlay>,
     /// Drawn last and never hidden by the cloud: measurements and drawings.
     pub over: Option<&'a Overlay>,
-    /// Whether the surface (a grid shown in the view) is drawn here.
+    /// Whether the surface (a grid shown in the view) is drawn here, and how far it has risen into place.
     pub surface: bool,
+    pub rise: f32,
     pub inset: Option<Inset<'a>>,
 }
 
@@ -239,7 +243,7 @@ impl Renderer {
                 stats.points += drawn.points;
                 stats.draws += drawn.draws;
                 if view.surface {
-                    passes.surface.draw(gl, &(view.frame.proj * view.frame.view_rot), view.frame.eye);
+                    passes.surface.draw(gl, &(view.frame.proj * view.frame.view_rot), view.frame.eye, view.rise);
                 }
                 if let Some(under) = view.under {
                     gl.enable(glow::BLEND);

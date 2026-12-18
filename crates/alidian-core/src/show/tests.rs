@@ -110,7 +110,8 @@ fn the_users_own_work_is_not_shown() {
     assert!(drawn(&s) > 0, "the user's box shows at once");
     assert_eq!(shown_over(&s), 0);
     assert!(s.show.effects.is_empty());
-    // What the user did is dropped before an agent's next call: it is not shown as the agent's.
+    // What the user did is not shown as the agent's, even with no frame between.
+    s.run("draw.add", &json!({ "shape": { "kind": "cuboid", "center": at(3.0, 3.0, 1.0), "size": [4.0, 2.0, 1.5] } })).unwrap();
     add_box(&mut s, 5.0, 5.0);
     assert_eq!(s.show.effects.len(), 1, "only the agent's box");
 }
@@ -122,7 +123,9 @@ fn nothing_is_shown_with_watch_off_or_the_tab_hidden() {
     add_box(&mut s, 10.0, 10.0);
     assert!(drawn(&s) > 0 && s.show.effects.is_empty());
     assert_eq!(s.show_hud()[0], 0.0, "no pointer");
+    let rev = s.show_rev();
     s.run("agents.watch", &json!({ "on": true })).unwrap();
+    assert_ne!(s.show_rev(), rev, "the page is told Watch is back");
     s.agent_page(true);
     add_box(&mut s, 12.0, 10.0);
     assert!(s.show.effects.is_empty(), "a hidden tab shows nothing");

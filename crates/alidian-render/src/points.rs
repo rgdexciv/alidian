@@ -33,6 +33,19 @@ struct Node {
 
 type Uniform = Option<glow::UniformLocation>;
 
+/// Where the point shader takes an agent's front from.
+struct FxUniforms {
+    on: Uniform,
+    target: Uniform,
+    center: Uniform,
+    front: Uniform,
+    glow: Uniform,
+    ahead: Uniform,
+    min: Uniform,
+    max: Uniform,
+    mask: Uniform,
+}
+
 pub(crate) struct PointPass {
     program: glow::Program,
     u_view_proj: Uniform,
@@ -57,6 +70,7 @@ pub(crate) struct PointPass {
     u_slab_half: Uniform,
     u_slab_keep: Uniform,
     u_height: Uniform,
+    fx: FxUniforms,
     ramp: glow::Texture,
     classes: glow::Texture,
     nodes: BTreeMap<u32, Node>,
@@ -105,6 +119,17 @@ impl PointPass {
             u_slab_half: uniform("u_slab_half[0]"),
             u_slab_keep: uniform("u_slab_keep[0]"),
             u_height: uniform("u_height"),
+            fx: FxUniforms {
+                on: uniform("u_fx_on"),
+                target: uniform("u_fx_target"),
+                center: uniform("u_fx_center"),
+                front: uniform("u_fx_front"),
+                glow: uniform("u_fx_glow"),
+                ahead: uniform("u_fx_ahead"),
+                min: uniform("u_fx_min"),
+                max: uniform("u_fx_max"),
+                mask: uniform("u_fx_mask[0]"),
+            },
             ramp: unsafe { table(gl, true)? },
             classes: unsafe { table(gl, false)? },
             nodes: BTreeMap::new(),
@@ -224,6 +249,22 @@ impl PointPass {
             match frame.clip.height {
                 Some((range, inside)) => gl.uniform_3_f32(self.u_height.as_ref(), range[0], range[1], keep(inside)),
                 None => gl.uniform_3_f32(self.u_height.as_ref(), 0.0, 0.0, 0.0),
+            }
+            let fx = &frame.fx;
+            let f = &self.fx;
+            gl.uniform_1_i32(f.on.as_ref(), i32::from(fx.on));
+            if fx.on {
+                // Made relative to the eye, as the points are.
+                let rel = |p: [f32; 3]| [p[0] - frame.eye.x, p[1] - frame.eye.y, p[2] - frame.eye.z];
+                let (c, lo, hi) = (rel(fx.center), rel(fx.min), rel(fx.max));
+                gl.uniform_1_i32(f.target.as_ref(), fx.target);
+                gl.uniform_3_f32(f.center.as_ref(), c[0], c[1], c[2]);
+                gl.uniform_4_f32(f.front.as_ref(), fx.front, fx.width, fx.fade, fx.grow_px);
+                gl.uniform_3_f32(f.glow.as_ref(), fx.glow[0], fx.glow[1], fx.glow[2]);
+                gl.uniform_4_f32(f.ahead.as_ref(), fx.ahead_rgb[0], fx.ahead_rgb[1], fx.ahead_rgb[2], fx.ahead);
+                gl.uniform_3_f32(f.min.as_ref(), lo[0], lo[1], lo[2]);
+                gl.uniform_3_f32(f.max.as_ref(), hi[0], hi[1], hi[2]);
+                gl.uniform_1_u32_slice(f.mask.as_ref(), &fx.mask);
             }
             for (i, key) in keys.iter().enumerate() {
                 let Some(node) = self.nodes.get(key) else {

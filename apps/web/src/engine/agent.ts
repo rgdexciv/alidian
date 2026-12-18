@@ -38,13 +38,13 @@ function stage(): HTMLCanvasElement | null {
   return document.querySelector<HTMLCanvasElement>('[data-testid="stage"]');
 }
 
-/** The canvas drawn once at `scale` times its size, copied before the browser clears it. */
+/** The canvas drawn once at `scale` times its size, copied before the browser clears it. It is drawn clean: no effect of an agent's work at play in it. */
 function capture(engine: Engine, scale: number): HTMLCanvasElement | null {
   const canvas = stage();
   if (!canvas) return null;
   const dpr = window.devicePixelRatio || 1;
   engine.resize(canvas.clientWidth, canvas.clientHeight, dpr * scale);
-  engine.frame(performance.now());
+  engine.frame_clean(performance.now());
   const copy = document.createElement("canvas");
   copy.width = canvas.width;
   copy.height = canvas.height;

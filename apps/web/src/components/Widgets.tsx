@@ -75,9 +75,10 @@ function picture(scale: number): string | null {
   const stage = document.querySelector<HTMLCanvasElement>('[data-testid="stage"]');
   if (!engine || !stage) return null;
   const dpr = window.devicePixelRatio || 1;
-  // Draw once at the wanted size and read the picture before the browser clears it.
+  // Draw once at the wanted size, with no effect of an agent's work in it, and
+  // read the picture before the browser clears it.
   engine.resize(stage.clientWidth, stage.clientHeight, dpr * scale);
-  engine.frame(performance.now());
+  engine.frame_clean(performance.now());
   const url = stage.toDataURL("image/png");
   engine.resize(stage.clientWidth, stage.clientHeight, dpr);
   engine.frame(performance.now());
@@ -228,6 +229,15 @@ function One({ widget: w }: { widget: Widget }) {
         <div role="group" aria-label={w.label} className="flex flex-wrap gap-1 self-stretch">
           <Widgets items={w.items ?? []} />
         </div>
+      );
+    case "link":
+      return (
+        <button type="button" title={w.title || undefined} className={`group -mx-1 flex items-start gap-1.5 self-stretch rounded px-1 py-0.5 text-left text-[11.5px] transition-colors hover:bg-[var(--hover)] ${ring} ${TONE[w.tone ?? "plain"] ?? ""}`} onClick={() => fire(w.run)} data-testid="link">
+          <span className="min-w-0 flex-1">{w.text}</span>
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" className="mt-[3px] shrink-0 opacity-40 transition-opacity group-hover:opacity-100">
+            <path d="M8 1.5 L8 4.5 M8 11.5 L8 14.5 M1.5 8 L4.5 8 M11.5 8 L14.5 8 M8 5.5 A2.5 2.5 0 1 1 8 10.5 A2.5 2.5 0 1 1 8 5.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </button>
       );
     case "button":
       return (

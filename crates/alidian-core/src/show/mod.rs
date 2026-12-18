@@ -187,8 +187,10 @@ impl Session {
 
     // --- scopes ------------------------------------------------------------------------
 
-    /// Note how things stand as an agent's call begins.
-    pub(crate) fn show_begin(&self) -> Begin {
+    /// Note how things stand as an agent's call begins. What changed before
+    /// it (the user's work since the last frame) is not the agent's: it goes.
+    pub(crate) fn show_begin(&mut self) -> Begin {
+        self.show_forget();
         Begin {
             camera: self.camera.clone(),
             glide_to: self.glide.as_ref().map(|g| g.to.clone()),
@@ -198,9 +200,13 @@ impl Session {
 
     /// What the user did since the last frame is not shown: it is read and dropped.
     pub(crate) fn show_drop_user(&mut self) {
-        if self.by_agent() {
-            return;
+        if !self.by_agent() {
+            self.show_forget();
         }
+    }
+
+    /// Drop what has changed so far, unshown.
+    pub(crate) fn show_forget(&mut self) {
         let _ = self.drawing.history.take_journal();
         self.show.touched.clear();
         self.show.surface = false;
@@ -840,6 +846,22 @@ impl Session {
         self.show.rev
     }
 
+    /// What the show holds now, for tests and the console.
+    pub fn show_state(&self) -> String {
+        let fx = self.point_fx();
+        json!({
+            "effects": self.show.effects.len(),
+            "point": fx.on.then(|| json!({ "target": fx.target, "front": fx.front, "width": fx.width, "fade": fx.fade, "ahead": fx.ahead })),
+            "fresh": self.show.fresh.as_ref().map_or(0, |f| f.len()),
+            "fresh_rev": self.show.fresh_rev,
+            "rise": self.surface_rise(),
+            "paused": self.show.paused,
+            "following": self.show.following,
+            "cursors": self.show.cursors.len(),
+        })
+        .to_string()
+    }
+
     /// An agent clicked: its pointer goes there and ripples.
     pub(crate) fn show_click(&mut self, agent: &str, x: f32, y: f32, view: usize) {
         if !self.show_live() {
@@ -876,6 +898,8 @@ impl Session {
                 if !on {
                     self.show_reset();
                 }
+                // The page shows or hides its pointers and caption with it.
+                self.show.rev = self.show.rev.wrapping_add(1);
                 self.say(if on { "Agents' work is shown as it happens." } else { "Agents' work is no longer shown as it happens." });
                 Ok(())
             }
