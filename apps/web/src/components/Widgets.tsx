@@ -50,6 +50,10 @@ export interface Widget {
   primary?: boolean;
   /** A field that sends with every key, not only when left. */
   live?: boolean;
+  /** A fold: how many things it holds, what its title adds, and whether it is open. */
+  count?: number;
+  note?: string;
+  open?: boolean;
   run?: Run;
 }
 
@@ -330,6 +334,33 @@ function One({ widget: w }: { widget: Widget }) {
           <Widgets items={w.items ?? []} />
         </div>
       );
+    case "fold": {
+      // A group that opens and closes: a title row with its count, then what it lists.
+      const named = `${w.label}, ${w.count}${w.note ? `, ${w.note}` : ""}`;
+      return (
+        <section className="-my-0.5 flex flex-col self-stretch" data-testid="fold" data-open={w.open ? "true" : "false"}>
+          <button type="button" aria-expanded={w.open === true} aria-label={named} className={`flex h-7 w-full items-center gap-1.5 rounded px-1 text-left text-[11.5px] transition-colors duration-100 hover:bg-[var(--hover)] ${ring}`} onClick={() => fire(w.run)}>
+            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true" className={`shrink-0 text-[var(--ink-dim)] transition-transform duration-100 ${w.open ? "rotate-90" : ""}`}>
+              <path d="M2.5 1l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${w.rgb ? "" : "border border-[var(--line-strong)]"}`} style={w.rgb ? { background: hex(w.rgb) } : undefined} />
+            <span className="min-w-0 flex-1 truncate text-[var(--ink)]">{w.label}</span>
+            {w.note ? <span className="shrink-0 text-[var(--ink)]">{w.note}</span> : null}
+            {w.note ? (
+              <span aria-hidden="true" className="shrink-0 text-[var(--ink-dim)]">
+                {"·"}
+              </span>
+            ) : null}
+            <span className="shrink-0 tabular-nums text-[var(--ink-dim)]">{w.count}</span>
+          </button>
+          {w.open ? (
+            <div role="group" aria-label={w.label} className="flex flex-wrap gap-1 pb-1.5 pl-[18px] pt-1">
+              <Widgets items={w.items ?? []} />
+            </div>
+          ) : null}
+        </section>
+      );
+    }
     case "plot":
       return <Plot w={w as unknown as PlotWidget} />;
     case "photo":

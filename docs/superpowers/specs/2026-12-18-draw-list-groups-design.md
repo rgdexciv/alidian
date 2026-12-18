@@ -1,6 +1,6 @@
 # Draw panel: the list of drawn objects, grouped by label — design
 
-Date: 2026-12-18. Status: waiting for the owner's approval.
+Date: 2026-12-18. Status: approved by the owner on 2026-12-18 ("build it"), and built.
 
 ## Why
 
