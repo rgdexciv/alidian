@@ -648,6 +648,11 @@ impl Importer {
         Ok(js_sys::Uint8Array::from(&bytes[..]))
     }
 
+    /// The file's coordinate system records as JSON, for `Engine.crs_file_records`.
+    pub fn crs_records(&self) -> String {
+        serde_json::to_string(&self.crs).unwrap_or_else(|_| "[]".into())
+    }
+
     /// What the reader had to say about the file.
     pub fn warnings(&self) -> Vec<String> {
         match &self.index {

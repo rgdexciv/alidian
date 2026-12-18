@@ -85,6 +85,13 @@ export class Engine {
      */
     crs_export(): string;
     /**
+     * The file was read: open it as a scene. Returns the scene's id.
+     * A file's coordinate system records (JSON from `Importer.crs_records`),
+     * handed over before `job_ready` so the cloud's opening can say what they
+     * state. Records that cannot be read count as none.
+     */
+    crs_file_records(name: string, records: string): void;
+    /**
      * Where a panel dragged over part of the layout would land: "left",
      * "right", "top", "bottom", or "tab" for the target's own stack.
      */
@@ -153,9 +160,6 @@ export class Engine {
      */
     job_note(job: number, note: string): void;
     job_progress(job: number, value: number): void;
-    /**
-     * The file was read: open it as a scene. Returns the scene's id.
-     */
     job_ready(job: number, name: string, tree: Uint8Array | number[], points: number, format: string, warnings: string[]): number;
     /**
      * Projects to keep in the browser again: they changed and stopped changing.
@@ -411,6 +415,10 @@ export class Importer {
      */
     colour(spec: string, rgba: Uint8Array | number[], width: number, height: number, on_progress: Function): string;
     /**
+     * The file's coordinate system records as JSON, for `Engine.crs_file_records`.
+     */
+    crs_records(): string;
+    /**
      * Write every point that passes the clips as a file of the given kind
      * ("las", "ply", "pcd" or "xyz"). `clips` is the JSON from
      * `Engine.clips_json`; `crs`, from `Engine.crs_export`, is the project's
@@ -540,6 +548,7 @@ export interface InitOutput {
     readonly engine_context_lost: (a: number) => void;
     readonly engine_context_restored: (a: number) => [number, number];
     readonly engine_crs_export: (a: number) => [number, number];
+    readonly engine_crs_file_records: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly engine_dock_side: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly engine_drawing_dxf: (a: number) => [number, number];
     readonly engine_drawing_geojson: (a: number) => [number, number];
@@ -623,6 +632,7 @@ export interface InitOutput {
     readonly importer_analyse_large: (a: number, b: number, c: number, d: any, e: any, f: any) => [number, number, number, number];
     readonly importer_cache_name: (a: number) => [number, number];
     readonly importer_colour: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any) => [number, number, number, number];
+    readonly importer_crs_records: (a: number) => [number, number];
     readonly importer_export: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: any) => [number, number, number];
     readonly importer_export_note: (a: number, b: number, c: number) => [number, number];
     readonly importer_files_for: (a: number, b: number, c: number) => [number, number];

@@ -499,6 +499,14 @@ impl Engine {
     }
 
     /// The file was read: open it as a scene. Returns the scene's id.
+    /// A file's coordinate system records (JSON from `Importer.crs_records`),
+    /// handed over before `job_ready` so the cloud's opening can say what they
+    /// state. Records that cannot be read count as none.
+    pub fn crs_file_records(&mut self, name: &str, records: &str) {
+        let records: Vec<alidian_core::io::Vlr> = serde_json::from_str(records).unwrap_or_default();
+        self.ws.session.crs_file_records(name, &records);
+    }
+
     pub fn job_ready(&mut self, job: u32, name: &str, tree: &[u8], points: f64, format: &str, warnings: Vec<String>) -> Result<u32, JsValue> {
         match self.scene_open(name, tree) {
             Ok(scene) => {

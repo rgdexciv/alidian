@@ -4,7 +4,7 @@
  * Rolling hills over a 100 m square: `n` points as a LAS 1.2 file with
  * colour. With `noiseEvery`, every so many points is a stray return 30 m up.
  */
-export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0], noiseEvery = 0): Buffer {
+export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0], noiseEvery = 0, wkt?: string): Buffer {
   const header = Buffer.alloc(227);
   header.write("LASF", 0, "latin1");
   header[24] = 1;
@@ -52,7 +52,17 @@ export function lasHills(n: number, origin: [number, number, number] = [0, 0, 0]
     header.writeDoubleLE(max[axis], 179 + axis * 16);
     header.writeDoubleLE(min[axis], 187 + axis * 16);
   }
-  return Buffer.concat([header, body]);
+  if (wkt === undefined) return Buffer.concat([header, body]);
+  // One record saying the coordinate system: OGC WKT ending in a zero byte.
+  const data = Buffer.from(`${wkt}\0`, "latin1");
+  const record = Buffer.alloc(54);
+  record.write("LASF_Projection", 2, "latin1");
+  record.writeUInt16LE(2112, 18);
+  record.writeUInt16LE(data.length, 20);
+  record.write("OGC WKT", 22, "latin1");
+  header.writeUInt32LE(227 + 54 + data.length, 96);
+  header.writeUInt32LE(1, 100);
+  return Buffer.concat([header, record, data, body]);
 }
 
 /** `n` points on a slope as comma-separated text with a header row. */

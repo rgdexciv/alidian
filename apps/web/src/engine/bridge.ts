@@ -159,6 +159,8 @@ export class Bridge {
           break;
         case "ready":
           try {
+            // What the file says of its coordinate system, before the cloud opens and is compared with the project's.
+            engine.crs_file_records(file.name, message.crs);
             scene = engine.job_ready(job, file.name, message.tree, message.points, message.format, message.warnings);
             sceneIs(scene);
             if (agentStep !== undefined) engine.agent_opened(agentStep, scene);

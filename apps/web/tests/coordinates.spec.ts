@@ -7,10 +7,14 @@ import { ready, run, stats, topic } from "./helpers";
 const SITE: [number, number, number] = [501_600, 1_589_600, 60];
 const POINTS = 20_000;
 
-async function openSite(page: Page) {
+/** PTM zone 3 as a LAS file's WKT record says it, with no heights. */
+const PTM3_WKT = 'PROJCS["PRS92 / Philippines zone 3",GEOGCS["PRS92",AUTHORITY["EPSG","4683"]],PROJECTION["Transverse_Mercator"],PARAMETER["central_meridian",121],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","3123"]]';
+
+async function openSite(page: Page, wkt?: string, project?: { horizontal: number; vertical: number }) {
   await ready(page);
   await run(page, "view.motion", { on: false });
-  await page.getByTestId("file-input").setInputFiles({ name: "site.las", mimeType: "application/octet-stream", buffer: lasHills(POINTS, SITE) });
+  if (project) await run(page, "crs.set", project);
+  await page.getByTestId("file-input").setInputFiles({ name: "site.las", mimeType: "application/octet-stream", buffer: lasHills(POINTS, SITE, 0, wkt) });
   await expect
     .poll(
       async () => {
@@ -25,6 +29,16 @@ async function openSite(page: Page) {
 }
 
 const said = async (page: Page) => (await topic<{ message: string }>(page, "status")).message;
+
+/** The smallest easting and northing of the open cloud, from a LAS export's header. */
+async function exportedMin(page: Page): Promise<[number, number]> {
+  const dialog = page.getByTestId("files-panel");
+  await run(page, "layout.show_files");
+  await dialog.getByRole("radio", { name: "LAS" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Export points" }).click()]);
+  const file = await readFile((await download.path())!);
+  return [file.readDoubleLE(187), file.readDoubleLE(203)];
+}
 
 test("the Survey panel says the project's system, converts the cloud, and a LAS export says the new one", async ({ page }) => {
   const errors: string[] = [];
@@ -58,6 +72,28 @@ test("the Survey panel says the project's system, converts the cloud, and a LAS 
   const minX = file.readDoubleLE(187);
   const minY = file.readDoubleLE(203);
   // PTM zone 3 at 501,600 E lies about 217 km west of UTM 51N's meridian.
+  expect(minX).toBeGreaterThan(284_000);
+  expect(minX).toBeLessThan(286_500);
+  expect(minY).toBeGreaterThan(1_589_000);
+  expect(minY).toBeLessThan(1_590_500);
+  expect(errors).toEqual([]);
+});
+
+test("a LAS that says it is in PTM zone 3, opened into a UTM 51N project, is converted only when asked", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openSite(page, PTM3_WKT, { horizontal: 32651, vertical: 3855 });
+  await expect.poll(() => said(page)).toContain("site.las says it is in PRS92 / Philippines zone 3 (EPSG:3123), heights not stated, but the project is in WGS 84 / UTM zone 51N");
+  // Nothing moved: the cloud is where its file holds it.
+  const [before] = await exportedMin(page);
+  expect(Math.abs(before - SITE[0])).toBeLessThan(1);
+  // The file is right: convert it from the Survey panel.
+  await run(page, "layout.show_survey");
+  await expect(page.getByText("site.las says it is in PRS92 / Philippines zone 3 (EPSG:3123), heights not stated.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: /^The file is right: convert site\.las from PRS92 \/ Philippines zone 3/ }).click();
+  await expect.poll(() => said(page), { timeout: 60_000 }).toContain("site.las is converted to WGS 84 / UTM zone 51N");
+  await expect.poll(async () => (await stats(page)).total, { timeout: 30_000 }).toBe(POINTS);
+  const [minX, minY] = await exportedMin(page);
   expect(minX).toBeGreaterThan(284_000);
   expect(minX).toBeLessThan(286_500);
   expect(minY).toBeGreaterThan(1_589_000);

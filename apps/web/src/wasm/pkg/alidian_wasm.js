@@ -277,6 +277,28 @@ export class Engine {
         }
     }
     /**
+     * The file was read: open it as a scene. Returns the scene's id.
+     * A file's coordinate system records (JSON from `Importer.crs_records`),
+     * handed over before `job_ready` so the cloud's opening can say what they
+     * state. Records that cannot be read count as none.
+     * @param {string} name
+     * @param {string} records
+     */
+    crs_file_records(name, records) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(records, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        wasm.engine_crs_file_records(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+    }
+    /**
      * Where a panel dragged over part of the layout would land: "left",
      * "right", "top", "bottom", or "tab" for the target's own stack.
      * @param {number} x
@@ -495,7 +517,6 @@ export class Engine {
         wasm.engine_job_progress(this.__wbg_ptr, job, value);
     }
     /**
-     * The file was read: open it as a scene. Returns the scene's id.
      * @param {number} job
      * @param {string} name
      * @param {Uint8Array | number[]} tree
@@ -1472,6 +1493,22 @@ export class Importer {
             return getStringFromWasm0(ptr5, len5);
         } finally {
             wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+        }
+    }
+    /**
+     * The file's coordinate system records as JSON, for `Engine.crs_file_records`.
+     * @returns {string}
+     */
+    crs_records() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.importer_crs_records(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
     }
     /**
