@@ -548,3 +548,27 @@ fn work_inside_other_work_never_changes_tabs() {
     w.run("project.switch", &json!({ "id": 1 })).unwrap();
     assert_eq!(w.front(), 1);
 }
+
+#[test]
+fn any_change_the_user_makes_by_the_pointer_or_a_key_marks_the_tab_theirs() {
+    let mut w = ws();
+    allow(&mut w, "work");
+    call(&mut w, "Claude", "state", json!({}));
+    call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    assert!(!w.session.agents.user_changed, "an agent's new tab starts its own");
+    // A change through the workspace's user entry (as the pointer and imports come in).
+    w.user(|s| {
+        s.run("measure.add", &json!({ "kind": "distance", "points": [[0, 0, 0], [3, 4, 0]] })).unwrap();
+    });
+    assert!(w.session.agents.user_changed);
+    let no = call(&mut w, "Claude", "run", json!({ "id": "project.close" }));
+    assert!(no["error"].as_str().unwrap().contains("Full control"), "{no}");
+    // The agent's own changes never mark it.
+    call(&mut w, "Claude", "run", json!({ "id": "project.new" }));
+    call(&mut w, "Claude", "run", json!({ "id": "measure.add", "args": { "kind": "distance", "points": [[0, 0, 0], [3, 4, 0]] } }));
+    assert!(!w.session.agents.user_changed);
+    // Nor does time passing (the work timer touches the work topic).
+    wait(&mut w, 2_000.0);
+    assert!(!w.session.agents.user_changed);
+}
+

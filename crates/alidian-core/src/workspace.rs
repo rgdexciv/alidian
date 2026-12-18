@@ -530,16 +530,29 @@ impl Workspace {
             self.share();
             return done;
         }
-        let done = self.session.run(id, args);
+        let done = self.user(|s| s.run(id, args));
         self.settle();
         done
     }
 
     /// A key went down in the project in front.
     pub fn key(&mut self, key: &str, code: &str, mods: u8, typing: bool) -> bool {
-        let used = self.session.key(key, code, mods, typing);
+        let used = self.user(|s| s.key(key, code, mods, typing));
         self.settle();
         used
+    }
+
+    /// Something the user does in the project in `session` (a command, a key,
+    /// the pointer, a file of labels): when it changed the project, the
+    /// project is marked as the user's too, so a tab an agent opened is no
+    /// longer only the agent's.
+    pub fn user<T>(&mut self, act: impl FnOnce(&mut Session) -> T) -> T {
+        let before = self.session.project_rev();
+        let out = act(&mut self.session);
+        if self.session.project_rev() != before && !self.session.by_agent() {
+            self.session.agents.user_changed = true;
+        }
+        out
     }
 
     /// Carry out the tab commands a key or the command list ran, and share what changed of the user's own.
@@ -665,7 +678,7 @@ impl Workspace {
             "project.close" => {
                 let which = self.named(args, home)?;
                 // Its own: a tab it opened in which the user has changed nothing and opened nothing,
-                // by any way in (commands, keys, the pointer, files).
+                // by any way in (commands, keys, the pointer, imports, logged steps, files).
                 let user_changed = self.session_of(which).is_none_or(|s| s.agents.user_changed);
                 let own = self.tab(which).is_some_and(|t| t.by.as_deref() == Some(agent)) && !user_changed;
                 needs(if own { Effect::Edit } else { Effect::Destroy }, "closes a project", "Full control")?;
