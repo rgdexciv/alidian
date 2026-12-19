@@ -106,7 +106,7 @@ function Tab({ tab, index, onDrop }: { tab: TabInfo; index: number; onDrop: (id:
           type="button"
           aria-label={`Close ${tab.name}`}
           data-testid="tab-close"
-          className={`relative grid h-5 w-5 place-items-center rounded text-[var(--ink-dim)] transition-opacity hover:bg-[var(--hover)] hover:text-[var(--ink)] ${tab.dirty ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : tab.front ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover:opacity-60 focus-visible:opacity-100"} ${ring}`}
+          className={`relative grid h-5 w-5 place-items-center rounded text-[var(--ink-dim)] transition-opacity hover:bg-[var(--hover)] hover:text-[var(--ink)] ${tab.dirty ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : tab.front ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover:opacity-60 focus-visible:opacity-100 touch:opacity-60"} ${ring}`}
           onClick={(e) => {
             e.stopPropagation();
             run("project.close", { id: tab.id });

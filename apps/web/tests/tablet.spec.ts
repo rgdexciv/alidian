@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { lasHills } from "./files";
 import { ready } from "./helpers";
 
 // iPad Chrome asks for desktop sites, so it names itself a Mac (CriOS is Chrome on iOS).
@@ -13,6 +14,30 @@ test.describe("on an iPad", () => {
     await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => 5 }));
     await ready(page);
     for (const id of INPUTS) await expect(page.getByTestId(id)).not.toHaveAttribute("accept");
+  });
+});
+
+test.describe("with a finger, not a mouse", () => {
+  test.use({ userAgent: IPAD_CHROME, hasTouch: true, isMobile: true, viewport: { width: 1180, height: 820 } });
+
+  test("what a mouse finds by hovering is shown, and dividers are wide enough to take hold of", async ({ page }) => {
+    await ready(page);
+    // The panels come with a cloud.
+    await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(20_000) });
+    await expect(page.getByTestId("job")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+    const opacity = (locator: ReturnType<typeof page.getByTestId>) => locator.evaluate((el) => Number(getComputedStyle(el).opacity));
+    // A panel behind another in its group can still be closed.
+    expect(await opacity(page.getByRole("button", { name: "Close the Labels panel" }))).toBeGreaterThan(0.3);
+    // A divider is six pixels; a finger takes hold of more than twenty.
+    const reach = await page.getByTestId("divider").first().evaluate((el) => {
+      const before = getComputedStyle(el, "::before");
+      return Math.max(parseFloat(before.width) || 0, parseFloat(before.height) || 0);
+    });
+    expect(reach).toBeGreaterThan(20);
+    // So can a project tab that is not in front.
+    await page.getByTestId("tab-new").click();
+    await expect(page.getByTestId("project-tab")).toHaveCount(2);
+    expect(await opacity(page.getByTestId("tab-close").first())).toBeGreaterThan(0.3);
   });
 });
 

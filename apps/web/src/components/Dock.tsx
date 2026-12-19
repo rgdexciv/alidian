@@ -71,7 +71,7 @@ function Divider({ path, row, ratio, box }: { path: number[]; row: boolean; rati
       aria-valuenow={Math.round(ratio * 100)}
       aria-label="Resize the panels on either side"
       data-testid="divider"
-      className={`group relative shrink-0 touch-none ${row ? "w-1.5 cursor-col-resize" : "h-1.5 cursor-row-resize"} ${ring}`}
+      className={`group relative shrink-0 touch-none ${row ? "w-1.5 cursor-col-resize touch:before:-inset-x-2.5" : "h-1.5 cursor-row-resize touch:before:-inset-y-2.5"} touch:before:absolute touch:before:inset-0 touch:before:content-[''] ${ring}`}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -88,7 +88,7 @@ function Divider({ path, row, ratio, box }: { path: number[]; row: boolean; rati
         run("layout.resize", { path, ratio: ratio + step });
       }}
     >
-      <span className={`absolute rounded-full bg-[var(--line-strong)] opacity-0 transition-opacity group-hover:opacity-100 group-active:bg-[var(--focus)] group-active:opacity-100 ${row ? "inset-y-0 left-1/2 w-px -translate-x-1/2" : "inset-x-0 top-1/2 h-px -translate-y-1/2"}`} />
+      <span className={`absolute rounded-full bg-[var(--line-strong)] opacity-0 transition-opacity group-hover:opacity-100 group-active:bg-[var(--focus)] group-active:opacity-100 touch:opacity-60 ${row ? "inset-y-0 left-1/2 w-px -translate-x-1/2" : "inset-x-0 top-1/2 h-px -translate-y-1/2"}`} />
     </div>
   );
 }
@@ -280,7 +280,7 @@ function Stack({ node }: { node: Extract<Tree, { kind: "tabs" }> }) {
               <button
                 type="button"
                 aria-label={`Close the ${title(panel)} panel`}
-                className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--ink-dim)] transition-opacity hover:bg-[var(--hover)] hover:text-[var(--ink)] focus-visible:opacity-100 ${on ? "opacity-60" : "opacity-0 group-hover:opacity-60"} ${ring}`}
+                className={`grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--ink-dim)] transition-opacity hover:bg-[var(--hover)] hover:text-[var(--ink)] focus-visible:opacity-100 ${on ? "opacity-60" : "opacity-0 group-hover:opacity-60 touch:opacity-40"} ${ring}`}
                 onClick={() => run("layout.close", { panel })}
               >
                 <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">

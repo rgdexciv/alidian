@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* A finger, not a mouse (an iPad, a phone): nothing is hovered, so what
+   hovering shows is shown, and what is dragged is wider to take hold of. */
+@custom-variant touch {
+  @media (hover: none) and (pointer: coarse) {
+    @slot;
+  }
+}
+
 :root {
   --stage: #0b0d10;
   --ink: #e6e9ee;
