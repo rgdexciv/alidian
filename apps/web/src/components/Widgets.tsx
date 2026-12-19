@@ -202,9 +202,11 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "row":
       return (
-        <div className="flex items-center justify-between gap-3 self-stretch py-0.5">
-          <span className="min-w-0 flex-1 text-[11.5px] leading-snug text-[var(--ink-dim)]">{w.label}</span>
-          <div className="flex shrink-0 items-center gap-1.5 [&>*]:self-center">
+        // In a narrow panel (an iPad's) the controls go under their label rather than over it:
+        // a label never shrinks below its longest word.
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 self-stretch py-0.5">
+          <span className="min-w-min flex-1 text-[11.5px] leading-snug text-[var(--ink-dim)]">{w.label}</span>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 [&>*]:self-center">
             <Widgets items={w.items ?? []} />
           </div>
         </div>

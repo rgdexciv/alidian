@@ -70,6 +70,26 @@ test.describe("on an iPad mini on its side", () => {
   });
 });
 
+test.describe("in an iPad's narrow panels", () => {
+  test.use({ userAgent: IPAD_CHROME, hasTouch: true, viewport: { width: 1180, height: 820 } });
+
+  test("a label never runs into its buttons: they go under it", async ({ page }) => {
+    await ready(page);
+    await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(20_000) });
+    await expect(page.getByTestId("job")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+    // The words themselves, not the label's box: a squeezed box lets its text spill out of it.
+    const words = await page.getByText("Steering", { exact: true }).evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()];
+      return { right: Math.max(...rects.map((r) => r.right)), bottom: Math.max(...rects.map((r) => r.bottom)) };
+    });
+    const orbit = (await page.getByRole("button").filter({ hasText: /^Orbit$/ }).boundingBox())!;
+    const apart = words.right <= orbit.x + 0.5 || words.bottom <= orbit.y + 0.5;
+    expect(apart, `Steering ends at ${words.right}, Orbit starts at ${orbit.x}`).toBe(true);
+  });
+});
+
 test("the page never zooms itself: not into a field typed in, not on a double tap", async ({ page }) => {
   await ready(page);
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1(,|$)/);
