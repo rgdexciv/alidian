@@ -431,6 +431,8 @@ pub fn effect(id: &str) -> Effect {
     const DESTROYS: &[&str] = &["scene.close", "job.dismiss", "frame.close", "who.set", "keys.bind", "keys.unbind", "keys.capture", "keys.profile_save", "keys.profile_use"];
     const VIEWS: &[&str] = &[
         "tool.select",
+        "measure.back",
+        "draw.back",
         "measure.distance",
         "measure.path",
         "measure.area",

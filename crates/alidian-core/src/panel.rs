@@ -227,6 +227,15 @@ impl Session {
         let mut out = vec![Widget::Choice { label: "Measuring tool".into(), columns: 4, options: kinds.to_vec() }];
         if let Some(kind) = self.tool {
             out.push(Widget::Text { text: kind.hint(self.draft.len()).to_string(), tone: "plain", testid: "measure-hint" });
+            // Enter and Backspace as buttons: a tablet may have no keyboard.
+            if !self.draft.is_empty() {
+                let mut being_made = Vec::new();
+                if kind.takes().is_none() {
+                    being_made.push(unless(button("Finish", &format!("Finish the {} (Enter)", kind.id()), run("measure.finish", Value::Null)), self.draft.len() < kind.needs()));
+                }
+                being_made.push(button("Back a point", "Take back the last point (Backspace)", run("measure.back", Value::Null)));
+                out.push(group("The measurement being made", being_made));
+            }
         }
         for m in &self.measures {
             let mut items = vec![Widget::Pairs { rows: self.units.describe(m).into_iter().map(|(label, value)| [label.to_string(), value]).collect() }];

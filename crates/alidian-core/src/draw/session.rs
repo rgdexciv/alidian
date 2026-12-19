@@ -1090,6 +1090,15 @@ impl Session {
         } else {
             match id {
                 "draw.finish" => self.finish_draw(),
+                // Backspace, for a hand with no keyboard.
+                "draw.back" => {
+                    if self.drawing.tool.is_some() && self.drawing.draft.pop().is_some() {
+                        self.touch("draw");
+                        Ok(())
+                    } else {
+                        Err("There is no point to take back.".into())
+                    }
+                }
                 "edit.undo" | "edit.redo" if self.undo_allowed(id == "edit.redo").is_err() => self.undo_allowed(id == "edit.redo"),
                 "edit.undo" if self.drawing.history.next_undo_is_mark() && self.drawing.before_open.is_some() => self.undo_open(),
                 "edit.undo" => match self.drawing.history.undo(&mut self.drawing.objects) {

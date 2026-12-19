@@ -185,7 +185,20 @@ impl Session {
         let set = d.settings;
         let mut out = Vec::new();
         match d.tool {
-            Some(kind) => out.push(Widget::Text { text: kind.hint(d.draft.len()).to_string(), tone: "plain", testid: "draw-hint" }),
+            Some(kind) => {
+                out.push(Widget::Text { text: kind.hint(d.draft.len()).to_string(), tone: "plain", testid: "draw-hint" });
+                // Enter and Backspace as buttons: a tablet may have no keyboard, and
+                // fingers seldom land twice close enough for a double click.
+                if !d.draft.is_empty() {
+                    let mut being_made = Vec::new();
+                    if matches!(kind, ToolKind::Polyline | ToolKind::Polygon | ToolKind::Spline) {
+                        let needs = if kind == ToolKind::Polygon { 3 } else { 2 };
+                        being_made.push(unless(button("Finish", "Finish the drawing (Enter)", run("draw.finish", Value::Null)), d.draft.len() < needs));
+                    }
+                    being_made.push(button("Back a point", "Take back the last point (Backspace)", run("draw.back", Value::Null)));
+                    out.push(group("The drawing being made", being_made));
+                }
+            }
             None => out.push(text("Pick a drawing tool in the bar over the view: L draws a line, O a polygon, B a box, V selects.", "dim")),
         }
 

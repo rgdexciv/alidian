@@ -89,6 +89,7 @@ static COMMANDS: &[Spec] = &[
     spec("measure.point", "Read the coordinates of a point, and mark it in the photos", "Measure", &["I"], true),
     spec("measure.add", "Add a measurement from its points", "Measure", &[], false),
     spec("measure.finish", "Finish the measurement", "Measure", &[], false),
+    spec("measure.back", "Take back the last point measured", "Measure", &[], false),
     spec("draw.polyline", "Draw a line", "Draw", &["L"], true),
     spec("draw.polygon", "Draw a polygon", "Draw", &["O"], true),
     spec("draw.cuboid", "Draw a box", "Draw", &["B"], true),
@@ -98,6 +99,7 @@ static COMMANDS: &[Spec] = &[
     spec("draw.cut", "Cut a line or polygon", "Draw", &["X"], true),
     spec("draw.add", "Add a drawing from its coordinates", "Draw", &[], false),
     spec("draw.finish", "Finish the drawing", "Draw", &[], false),
+    spec("draw.back", "Take back the last point drawn", "Draw", &[], false),
     spec("seg.brush", "Paint points with a brush", "Paint", &["K"], true),
     spec("seg.lasso", "Paint the points inside a loop", "Paint", &["Shift+K"], true),
     spec("seg.box", "Paint the points inside a rectangle", "Paint", &["Alt+K"], true),
@@ -604,6 +606,13 @@ impl Session {
                 self.take_tool(id.strip_prefix("measure.").and_then(Kind::parse));
             }
             "measure.finish" => self.finish_measure()?,
+            // Backspace, for a hand with no keyboard.
+            "measure.back" => {
+                if self.tool.is_none() || self.draft.pop().is_none() {
+                    return Err("There is no point to take back.".into());
+                }
+                self.touch("measure");
+            }
             "measure.add" => {
                 let kind = text(args, "kind")?;
                 let kind = Kind::parse(kind).ok_or("A measurement is a point, distance, path, area, height, angle or slope.")?;

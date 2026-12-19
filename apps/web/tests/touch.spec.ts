@@ -126,6 +126,22 @@ test("one finger dragged turns the view", async ({ page }) => {
   expect(await preset(page)).toBeNull();
 });
 
+test("with no keyboard, a path is measured by taps and ended with Finish; Back a point takes one back", async ({ page }) => {
+  const { cx, cy } = await hillsFromAbove(page);
+  await run(page, "measure.path");
+  for (const [dx, dy, id] of [[-80, 0, 11], [0, 0, 12], [80, 40, 13]]) {
+    await finger(page, "pointerdown", id, cx + dx, cy + dy);
+    await finger(page, "pointerup", id, cx + dx, cy + dy);
+  }
+  expect((await topic<{ draft: { points: number } }>(page, "measure")).draft.points).toBe(3);
+  await page.getByRole("button", { name: "Take back the last point (Backspace)" }).click();
+  expect((await topic<{ draft: { points: number } }>(page, "measure")).draft.points).toBe(2);
+  await page.getByRole("button", { name: "Finish the path (Enter)" }).click();
+  const measured = await topic<{ items: Array<{ kind: string }>; draft: unknown }>(page, "measure");
+  expect(measured.items.map((m) => m.kind)).toEqual(["path"]);
+  expect(measured.draft).toBeNull();
+});
+
 test("a tap is a click; fingers landing for a pinch are not", async ({ page }) => {
   const { cx, cy } = await hillsFromAbove(page);
   await run(page, "measure.point");
