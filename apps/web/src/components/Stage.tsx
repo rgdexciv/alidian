@@ -133,13 +133,94 @@ export function Stage() {
           const [x, y] = place(e);
           made.pointer(kind, x, y, e.button, e.buttons, modifiers(e));
         };
+        const capture = (e: PointerEvent) => {
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch {
+            // A pointer the browser no longer knows: nothing to hold.
+          }
+        };
+
+        // Fingers are told to the engine as the mouse it already knows. One
+        // finger is the left button. Its press is held back until it moves or
+        // lifts: a second finger landing then is the start of a pinch, not a
+        // click. Two fingers slide the view (the middle button, at their
+        // middle) and pinch to zoom (the wheel). Fingers left after a pinch
+        // do nothing until all have lifted.
+        const fingers = new Map<number, [number, number]>();
+        let first: { id: number; at: [number, number]; told: boolean } | null = null;
+        let pair: { mid: [number, number]; span: number } | null = null;
+        let spent = false;
+        // nav.rs zooms by exp(wheel pixels × 0.0015): the wheel that zooms as far as the fingers spread.
+        const WHEEL_ZOOM = 0.0015;
+        const HOLD_PX = 8;
+        const twoFingers = (): { mid: [number, number]; span: number } => {
+          const [[ax, ay], [bx, by]] = [...fingers.values()];
+          return { mid: [(ax + bx) / 2, (ay + by) / 2], span: Math.max(1, Math.hypot(bx - ax, by - ay)) };
+        };
+        const finger = (e: PointerEvent) => e.pointerType === "touch";
+
         listen("pointerdown", (e) => {
-          canvas.setPointerCapture(e.pointerId);
-          report(0)(e);
+          capture(e);
+          if (!finger(e)) return report(0)(e);
+          fingers.set(e.pointerId, place(e));
+          if (fingers.size === 1 && !spent) {
+            first = { id: e.pointerId, at: place(e), told: false };
+          } else if (fingers.size === 2 && !pair) {
+            // A one-finger turn already under way ends where that finger is.
+            if (first?.told) {
+              const [x, y] = fingers.get(first.id) ?? first.at;
+              made.pointer(2, x, y, 0, 0, 0);
+            }
+            first = null;
+            spent = true;
+            pair = twoFingers();
+            made.pointer(0, pair.mid[0], pair.mid[1], 1, 4, 0);
+          }
         });
-        listen("pointermove", report(1));
-        listen("pointerup", report(2));
-        listen("pointercancel", report(2));
+        listen("pointermove", (e) => {
+          if (!finger(e)) return report(1)(e);
+          if (!fingers.has(e.pointerId)) return;
+          const [x, y] = place(e);
+          fingers.set(e.pointerId, [x, y]);
+          if (pair) {
+            if (fingers.size < 2) return;
+            const now = twoFingers();
+            if (now.span !== pair.span) made.wheel(now.mid[0], now.mid[1], Math.log(pair.span / now.span) / WHEEL_ZOOM, 0, 0);
+            made.pointer(1, now.mid[0], now.mid[1], -1, 4, 0);
+            pair = now;
+          } else if (first?.id === e.pointerId) {
+            if (!first.told) {
+              if (Math.hypot(x - first.at[0], y - first.at[1]) < HOLD_PX) return;
+              made.pointer(0, first.at[0], first.at[1], 0, 1, 0);
+              first.told = true;
+            }
+            made.pointer(1, x, y, -1, 1, 0);
+          }
+        });
+        const lift = (e: PointerEvent) => {
+          if (!finger(e)) return report(2)(e);
+          if (!fingers.has(e.pointerId)) return;
+          const [x, y] = place(e);
+          fingers.delete(e.pointerId);
+          if (pair) {
+            // Any finger lifting ends the pinch: the two it was measured on are no longer both down.
+            made.pointer(2, pair.mid[0], pair.mid[1], 1, 0, 0);
+            pair = null;
+          } else if (first?.id === e.pointerId) {
+            // A finger that never moved is a tap; a cancelled one is nothing.
+            if (!first.told && e.type === "pointerup") made.pointer(0, first.at[0], first.at[1], 0, 1, 0);
+            if (first.told || e.type === "pointerup") made.pointer(2, x, y, 0, 0, 0);
+            first = null;
+          }
+          if (fingers.size === 0) spent = false;
+        };
+        listen("pointerup", lift);
+        listen("pointercancel", lift);
+        // Safari's own pinch must not zoom the page over the view.
+        const noPageZoom = (e: Event) => e.preventDefault();
+        canvas.addEventListener("gesturestart", noPageZoom);
+        undo.push(() => canvas.removeEventListener("gesturestart", noPageZoom));
         listen(
           "wheel",
           (e) => {
