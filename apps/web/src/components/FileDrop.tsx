@@ -1,9 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useStore, useTopic } from "@/engine/store";
 
 const ACCEPT = ".las,.laz,.ply,.pcd,.e57,.xyz,.txt,.csv,.pts,.asc,.alidian,.datum";
+
+/**
+ * Phones and tablets grey out every file whose type their picker does not
+ * know, and an iPad knows no .ply, .xyz, .las or .alidian. There the pickers
+ * offer every file; what is picked is read by its contents anyway.
+ */
+function greysOutUnknownTypes(): boolean {
+  const agent = navigator.userAgent;
+  // An iPad asks for desktop sites, so it calls itself a Mac; a Mac has no touch screen.
+  return /iPhone|iPad|iPod|Android/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+}
+const never = () => () => {};
 
 /** Open the file picker. The one hidden input lives in `FileDrop`. */
 export function chooseFiles() {
@@ -67,6 +79,9 @@ export function FileDrop() {
   const scenes = useTopic("scene")?.scenes.length ?? 0;
   const empty = jobs === 0 && scenes === 0;
   const [over, setOver] = useState(false);
+  // The server cannot know the device: it renders the filtered pickers.
+  const anyFile = useSyncExternalStore(never, greysOutUnknownTypes, () => false);
+  const only = (types: string) => (anyFile ? undefined : types);
   const latest = useRef(openFiles);
   latest.current = openFiles;
   const latestFolder = useRef(openFolder);
@@ -116,7 +131,7 @@ export function FileDrop() {
     <div className="pointer-events-none absolute inset-0" data-testid="drop-zone" data-over={over}>
       <input
         type="file"
-        accept={ACCEPT}
+        accept={only(ACCEPT)}
         multiple
         className="hidden"
         data-testid="file-input"
@@ -127,7 +142,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".json"
+        accept={only(".json")}
         className="hidden"
         data-testid="labels-input"
         onChange={(e) => {
@@ -142,7 +157,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".alidian,.datum"
+        accept={only(".alidian,.datum")}
         className="hidden"
         data-testid="project-input"
         onChange={(e) => {
@@ -159,7 +174,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".alidian,.datum"
+        accept={only(".alidian,.datum")}
         multiple
         className="hidden"
         data-testid="packages-input"
@@ -175,7 +190,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".csv,.txt"
+        accept={only(".csv,.txt")}
         className="hidden"
         data-testid="controls-input"
         onChange={(e) => {
@@ -190,7 +205,7 @@ export function FileDrop() {
       />
       <input
         type="file"
-        accept=".png,.jpg,.jpeg,.jgw,.jpgw,.pgw,.pngw,.wld,.tif,.tiff,.tfw"
+        accept={only(".png,.jpg,.jpeg,.jgw,.jpgw,.pgw,.pngw,.wld,.tif,.tiff,.tfw")}
         multiple
         className="hidden"
         data-testid="ortho-input"
