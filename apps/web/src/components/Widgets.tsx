@@ -184,6 +184,11 @@ const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outlin
 const look = (primary: boolean | undefined, on: boolean) =>
   primary ? "w-full border-transparent bg-[var(--ink)] font-medium text-[var(--stage)] enabled:hover:bg-[var(--ink-dim)]" : chip(on);
 const press = "transition-[background-color,color,transform] duration-100 active:enabled:translate-y-px";
+/**
+ * A grid of `n` options, n across where they fit; in a narrow panel (an iPad
+ * standing up) fewer across, none squeezed below 4rem.
+ */
+const columnsOf = (n: number) => `repeat(auto-fill, minmax(max(4rem, calc((100% - ${n - 1} * 0.25rem) / ${n})), 1fr))`;
 const chip = (on: boolean) => (on ? "border-[var(--line-strong)] bg-[var(--pressed)] text-[var(--ink)]" : "border-[var(--line)] text-[var(--ink-dim)] enabled:hover:bg-[var(--hover)] enabled:hover:text-[var(--ink)]");
 
 function hex(rgb: [number, number, number]): string {
@@ -206,7 +211,7 @@ function One({ widget: w }: { widget: Widget }) {
         // a label never shrinks below its longest word.
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 self-stretch py-0.5">
           <span className="min-w-min flex-1 text-[11.5px] leading-snug text-[var(--ink-dim)]">{w.label}</span>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 [&>*]:self-center">
+          <div className="ml-auto flex max-w-full shrink-0 items-center gap-1.5 [&>*]:min-w-0 [&>*]:self-center">
             <Widgets items={w.items ?? []} />
           </div>
         </div>
@@ -224,7 +229,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "choice":
       return (
-        <div role="radiogroup" aria-label={w.label} className={w.columns ? "grid gap-1 self-stretch" : "flex gap-1"} style={w.columns ? { gridTemplateColumns: `repeat(${w.columns}, minmax(0, 1fr))` } : undefined}>
+        <div role="radiogroup" aria-label={w.label} className={w.columns ? "grid gap-1 self-stretch" : "flex flex-wrap gap-1"} style={w.columns ? { gridTemplateColumns: columnsOf(w.columns) } : undefined}>
           {(w.options as Option[]).map((option) => (
             <button key={option.label} type="button" role="radio" aria-checked={option.on} disabled={option.disabled} title={option.title || undefined} className={`h-7 min-w-7 truncate rounded border px-1.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-40 ${press} ${ring} ${chip(option.on)}`} onClick={() => fire(option.run)}>
               {option.label}
@@ -249,7 +254,7 @@ function One({ widget: w }: { widget: Widget }) {
       );
     case "button":
       return (
-        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} aria-pressed={w.pressed ?? undefined} disabled={w.disabled} className={`${(w.label?.length ?? 0) > 40 ? "h-auto min-h-7 py-1 text-left leading-snug" : "h-7"} rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, w.pressed === true)}`} onClick={() => fire(w.run)}>
+        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} aria-pressed={w.pressed ?? undefined} disabled={w.disabled} className={`${(w.label?.length ?? 0) > 40 ? "h-auto min-h-7 py-1 text-left leading-snug" : "min-h-7 py-0.5 leading-tight"} max-w-full shrink-0 rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, w.pressed === true)}`} onClick={() => fire(w.run)}>
           {w.label}
         </button>
       );
@@ -385,7 +390,7 @@ function One({ widget: w }: { widget: Widget }) {
       return <PhotoView w={w as unknown as PhotoWidget} />;
     case "action":
       return (
-        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} disabled={w.disabled} className={`h-7 rounded border px-2 text-[11.5px] disabled:opacity-40 ${press} ${ring} ${look(w.primary, false)}`} onClick={() => void act(w.what, (w as { args?: Record<string, unknown> | null }).args ?? null)}>
+        <button type="button" title={w.title || undefined} aria-label={w.title || undefined} disabled={w.disabled} className={`min-h-7 max-w-full shrink-0 rounded border px-2 py-0.5 text-[11.5px] leading-tight disabled:opacity-40 ${press} ${ring} ${look(w.primary, false)}`} onClick={() => void act(w.what, (w as { args?: Record<string, unknown> | null }).args ?? null)}>
           {w.label}
         </button>
       );
