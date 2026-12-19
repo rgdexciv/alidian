@@ -41,6 +41,12 @@ test.describe("with a finger, not a mouse", () => {
   });
 });
 
+test("the page never zooms itself: not into a field typed in, not on a double tap", async ({ page }) => {
+  await ready(page);
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1(,|$)/);
+  expect(await page.evaluate(() => getComputedStyle(document.body).touchAction)).toBe("manipulation");
+});
+
 test.describe("on an iPhone", () => {
   test.use({ userAgent: IPHONE, hasTouch: true, viewport: { width: 390, height: 844 } });
 
