@@ -41,6 +41,35 @@ test.describe("with a finger, not a mouse", () => {
   });
 });
 
+test.describe("on an iPad mini on its side", () => {
+  test.use({ userAgent: IPAD_CHROME, hasTouch: true, viewport: { width: 1133, height: 744 } });
+
+  test("every tool stays in reach: the tools scroll within the view, down to the command list", async ({ page }) => {
+    await ready(page);
+    await page.getByTestId("file-input").setInputFiles({ name: "hills.las", mimeType: "application/octet-stream", buffer: lasHills(20_000) });
+    await expect(page.getByTestId("job")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+    const toolbar = page.getByTestId("toolbar");
+    const bars = await toolbar.evaluate((el) => {
+      const view = el.parentElement!.getBoundingClientRect();
+      const own = el.getBoundingClientRect();
+      return { bottom: own.bottom, viewBottom: view.bottom, scrolls: el.scrollHeight > el.clientHeight, overflow: getComputedStyle(el).overflowY };
+    });
+    expect(bars.bottom).toBeLessThanOrEqual(bars.viewBottom);
+    expect(bars.overflow).toBe("auto");
+    // The last tool is reached by sliding the tools up, and opens the command list.
+    await toolbar.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const last = toolbar.getByRole("button").last();
+    const inside = await last.evaluate((button) => {
+      const rail = button.closest('[data-testid="toolbar"]')!.getBoundingClientRect();
+      const own = button.getBoundingClientRect();
+      return own.top >= rail.top && own.bottom <= rail.bottom;
+    });
+    expect(inside).toBe(true);
+    await last.click();
+    expect(JSON.parse(await page.evaluate(() => (window as unknown as { __alidian: { snapshot(t: string): string } }).__alidian.snapshot("palette"))).open).toBe(true);
+  });
+});
+
 test("the page never zooms itself: not into a field typed in, not on a double tap", async ({ page }) => {
   await ready(page);
   await expect(page.locator('meta[name="viewport"]')).toHaveAttribute("content", /maximum-scale=1(,|$)/);

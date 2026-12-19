@@ -24,8 +24,10 @@ interface Group {
 export function Toolbar() {
   const groups = useTopic("toolbar") as Group[] | undefined;
   if (!groups?.length) return null;
+  // On a short screen (an iPad on its side) the tools outrun the view: they
+  // scroll within it, so the last ones (the command list) stay in reach.
   return (
-    <div role="toolbar" aria-label="Tools" aria-orientation="vertical" className="absolute left-2 top-2 flex flex-col rounded-md border border-[var(--line)] bg-[var(--panel)] p-0.5 shadow-[0_2px_12px_rgb(0_0_0/0.22)]" data-testid="toolbar">
+    <div role="toolbar" aria-label="Tools" aria-orientation="vertical" className="absolute left-2 top-2 flex max-h-[calc(100%-1rem)] flex-col overflow-y-auto overscroll-contain rounded-md border border-[var(--line)] bg-[var(--panel)] p-0.5 shadow-[0_2px_12px_rgb(0_0_0/0.22)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" data-testid="toolbar">
       {groups.map((group, index) => (
         <div key={group.label} role="group" aria-label={group.label} className={`flex flex-col gap-px ${index ? "mt-0.5 border-t border-[var(--line)] pt-0.5" : ""}`}>
           {group.tools.map((tool) => (
